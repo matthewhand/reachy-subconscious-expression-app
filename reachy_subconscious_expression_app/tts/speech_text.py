@@ -46,12 +46,21 @@ _EMOJI_ONE = re.compile(
     r")"
 )
 
+# Hold a URL (or its scheme / www prefix) until the next whitespace so
+# streamed ' https' + '://' + host matches whole-text "link".
 _INCOMPLETE_SUFFIX = re.compile(
     r"("
     r"\[[^\]]*$"
     r"|\[[^\]]+\]\([^)]*$"
-    r"|(?<!\]\()https?://\S*$"
+    r"|(?<!\]\()https?(?::/{0,2}\S*)?$"
+    r"|(?<!\]\()(?<!\w)htt$"
+    r"|(?<!\]\()(?<!\w)ht$"
+    r"|(?<!\]\()(?<!\w)h$"
+    r"|(?<!https)(?<!http)(?<!\]\()://\S*$"
     r"|(?<!\]\()www\.\S*$"
+    r"|(?<!\]\()(?<!\w)www\.?$"
+    r"|(?<!\]\()(?<!\w)ww$"
+    r"|(?<!\]\()(?<!\w)w$"
     r"|<[^>]*$"
     r"|:[a-zA-Z0-9_+-]{0,32}$"
     r")$",
@@ -147,6 +156,38 @@ def _hold_from(buf: str, idx: int, cap: int) -> tuple[str, str] | None:
     if "\n" in hold or len(hold) > cap:
         return None
     return buf[:idx], hold
+
+
+def _hold_suffix_from(buf: str, idx: int) -> tuple[str, str]:
+    """Hold ``buf[idx:]`` plus any immediate leading spaces (no length cap)."""
+    while idx > 0 and buf[idx - 1] in " \t":
+        idx -= 1
+    return buf[:idx], buf[idx:]
+
+
+def _hold_marker_from(buf: str, idx: int) -> tuple[str, str]:
+    """Hold a fence / tick / tilde plus a preceding newline so it is one chunk."""
+    while idx > 0 and buf[idx - 1] in " \t":
+        idx -= 1
+    if idx > 0 and buf[idx - 1] == "\n":
+        idx -= 1
+        while idx > 0 and buf[idx - 1] in " \t":
+            idx -= 1
+    return buf[:idx], buf[idx:]
+
+
+def _split_trailing_emoji(buf: str) -> tuple[str, str] | None:
+    """Hold a trailing emoji (and VS16 / ZWJ) so the grapheme can complete."""
+    if not buf:
+        return None
+    last = None
+    for m in _EMOJI_ONE.finditer(buf):
+        last = m
+    if last is not None and last.end() == len(buf):
+        return _hold_suffix_from(buf, last.start())
+    if buf[-1] in "\uFE0F\u200d":
+        return _hold_suffix_from(buf, len(buf) - 1)
+    return None
 
 
 def _looks_like_json_prefix(s: str) -> bool:
@@ -386,8 +427,7 @@ def _split_incomplete(buf: str, *, at_line_start: bool = True) -> tuple[str, str
     if not buf:
         return "", ""
     if _count_nonoverlap(buf, "```") % 2 == 1:
-        idx = buf.rfind("```")
-        return buf[:idx], buf[idx:]
+        return _hold_marker_from(buf, buf.rfind("```"))
     if buf.count("{") > buf.count("}"):
         idx = buf.find("{")
         if idx == 0 or buf[idx - 1].isspace() or buf[idx - 1] in ".!?:":
@@ -420,9 +460,18 @@ def _split_incomplete(buf: str, *, at_line_start: bool = True) -> tuple[str, str
             if held:
                 return held
     if _count_lone(buf, "`", ("```",)) % 2 == 1:
-        held = _hold_from(buf, _rfind_lone(buf, "`", ("```",)), _HOLD_SPAN)
-        if held:
-            return held
+        return _hold_marker_from(buf, _rfind_lone(buf, "`", ("```",)))
+    # Partial fence opener: `` of ``` must not emit as leftover ticks.
+    if buf.endswith("``") and not buf.endswith("```"):
+        return _hold_marker_from(buf, len(buf) - 2)
+    if _count_nonoverlap(buf, "~~") % 2 == 1:
+        return _hold_marker_from(buf, buf.rfind("~~"))
+    if buf.endswith("~") and not buf.endswith("~~"):
+        return _hold_marker_from(buf, len(buf) - 1)
+    # Hold a trailing "_" so snake_case (`hello_` + `world`) stays intact
+    # and the I*m-style context prefix sees `o_w`, not a lone `_`.
+    if buf.endswith("_") and not buf.endswith("__"):
+        return _hold_suffix_from(buf, len(buf) - 1)
     # Unclosed "3 *" must stay with the digit so "3 * 4" becomes "times".
     m = re.search(r"\d(?:\s*[*×]\s*)$", buf)
     if m:
@@ -440,16 +489,26 @@ def _split_incomplete(buf: str, *, at_line_start: bool = True) -> tuple[str, str
     m = re.search(r"[ \t]*#$", buf)
     if m:
         return buf[:m.start()], buf[m.start():]
+    m = _INCOMPLETE_SUFFIX.search(buf)
+    if m:
+        # Do not pull a preceding space into the hold: "# H" + "ello"
+        # would strip the heading and leave a leading spoken space.
+        return buf[:m.start()], buf[m.start():]
     # Hold a short trailing integer (and its following spaces) so the
     # next token can complete "3 * 4" even when `*` is its own chunk.
     m = re.search(r"(?<![\d.])\d{1,4}[ \t]*$", buf)
     if m:
         left = buf[:m.start()].rstrip()
-        if not (left and left[-1] in "*×#"):
+        if not (left and left[-1] in "*×#_"):
             return buf[:m.start()], buf[m.start():]
-    m = _INCOMPLETE_SUFFIX.search(buf)
+    # A lone trailing newline must wait for a second \n (paragraph) or
+    # the next line; emitting it now becomes ", " and doubles the pause.
+    m = re.search(r"\n+$", buf)
     if m:
         return buf[:m.start()], buf[m.start():]
+    held = _split_trailing_emoji(buf)
+    if held:
+        return held
     return buf, ""
 
 
@@ -484,6 +543,14 @@ class SpeechTextSanitizer:
             out = out[len(prefix):]
         return SpeechSanitizeResult(text=out, emoji=result.emoji)
 
+    def _join_text(self, text: str) -> str:
+        """Collapse spaces / comma-pauses that ``_collapse_ws`` would merge."""
+        if text.startswith((" ", "\t")) and self._last_out.endswith((" ", "\t")):
+            text = text.lstrip(" \t")
+        if re.match(r",\s*", text) and re.search(r",\s*$", self._last_out):
+            text = re.sub(r"^,\s*", "", text)
+        return text
+
     def feed(self, chunk: str) -> SpeechSanitizeResult:
         buf = self._carry + (chunk or "")
         safe, self._carry = _split_incomplete(
@@ -501,10 +568,9 @@ class SpeechTextSanitizer:
         text = result.text
         # Dropped stage-direction / markup that collapsed to spaces would
         # double up with the next token's leading space ("Sure!  Let's").
-        if text.strip() == "" and any(ch in safe for ch in "*`"):
+        if text.strip(" \t,") == "" and any(ch in safe for ch in "*`~"):
             text = ""
-        if text.startswith((" ", "\t")) and self._last_out.endswith((" ", "\t")):
-            text = text.lstrip(" \t")
+        text = self._join_text(text)
         if text:
             self._last_out = text
         return SpeechSanitizeResult(text=text, emoji=result.emoji)
@@ -521,8 +587,10 @@ class SpeechTextSanitizer:
         text = result.text
         if not any(ch.isalnum() for ch in leftover):
             # Marker-only leftover (`***`, ```) — keep trailing punctuation
-            # so ``***both***.`` still ends with a period.
+            # so ``***both***.`` still ends with a period. Drop emoji / VS16.
             text = _MARKER_ONLY.sub("", leftover)
+            text = _EMOJI_ONE.sub("", text)
+            text = text.replace("\uFE0F", "").replace("\u200d", "")
         elif (
             self._at_line_start
             and _LIST_ITEM.match(leftover)
@@ -537,8 +605,7 @@ class SpeechTextSanitizer:
             )
             if verbish and not _LIST_ITEM.match(leftover):
                 text = ""
-        if text.startswith((" ", "\t")) and self._last_out.endswith((" ", "\t")):
-            text = text.lstrip(" \t")
+        text = self._join_text(text)
         if text:
             self._last_out = text
         return SpeechSanitizeResult(text=text, emoji=result.emoji)
