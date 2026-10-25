@@ -850,9 +850,14 @@ class PipecatClient:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                if self._closed or gen != self._media_gen:
+                if self._closed:
                     logger.info(
                         "pipecat client: remote track ended after local close"
+                    )
+                    break
+                if gen != self._media_gen:
+                    logger.info(
+                        "pipecat client: remote track ended (stale generation)"
                     )
                     break
                 logger.error("pipecat client: remote track ended", exc_info=True)

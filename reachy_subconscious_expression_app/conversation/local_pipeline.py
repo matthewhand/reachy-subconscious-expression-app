@@ -1635,8 +1635,8 @@ class LocalPipelineHandler(ConversationHandler):
             if not client.ready:
                 if getattr(client, "_closed", False):
                     logger.info(
-                        "pipecat client: local close; pump stopping without "
-                        "reconnect or sleep"
+                        "pipecat client: local close before wait_until_ready; "
+                        "pump stopping without reconnect or sleep"
                     )
                     break
                 try:
@@ -1647,8 +1647,8 @@ class LocalPipelineHandler(ConversationHandler):
                     continue
                 if getattr(client, "_closed", False):
                     logger.info(
-                        "pipecat client: local close; pump stopping without "
-                        "reconnect or sleep"
+                        "pipecat client: local close during wait_until_ready; "
+                        "pump stopping without reconnect or sleep"
                     )
                     break
                 recovered = False
