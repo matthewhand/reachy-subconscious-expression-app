@@ -796,7 +796,7 @@ class PipecatClient:
             logger.info("pipecat client: connectionState=%s", state)
             if state == "connected":
                 self._ice_connected = True
-            if state in ("failed", "closed"):
+            if state in ("failed", "closed", "disconnected"):
                 self.note_drop(f"connectionState={state}")
 
         @peer.on("iceconnectionstatechange")
@@ -805,7 +805,7 @@ class PipecatClient:
             logger.info("pipecat client: iceConnectionState=%s", state)
             if state in ("connected", "completed"):
                 self._ice_connected = True
-            if state in ("failed", "closed"):
+            if state in ("failed", "closed", "disconnected"):
                 self.note_drop(f"iceConnectionState={state}")
 
         @peer.on("icegatheringstatechange")
@@ -904,8 +904,6 @@ class PipecatClient:
             )
             if backoff and i:
                 await asyncio.sleep(backoff * (2 ** (i - 1)))
-            elif backoff and i == 0:
-                await asyncio.sleep(backoff)
             try:
                 if await self._restart_session():
                     logger.info("pipecat client: reconnect succeeded")

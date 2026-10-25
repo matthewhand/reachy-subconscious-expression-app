@@ -37,6 +37,7 @@ class _RecordingHTTP:
         self.patch_bodies = patch_bodies if patch_bodies is not None else []
         self.patch_status = patch_status
         self.start_payload = start_payload or {"sessionId": "sess-1"}
+        self._offers = 0
 
     def __call__(self, *a, **k):
         return self
@@ -56,10 +57,11 @@ class _RecordingHTTP:
         self.calls.append(("POST", str(url), body))
         if str(url).endswith("/start"):
             return _Resp(200, self.start_payload)
+        self._offers += 1
         return _Resp(200, {
             "sdp": body.get("sdp") or "v=0",
             "type": "answer",
-            "pc_id": "pc-1",
+            "pc_id": f"pc-{self._offers}",
         })
 
     async def patch(self, url, **k):
@@ -498,7 +500,13 @@ async def test_second_start_after_close_opens_new_session(monkeypatch):
     await client.ensure_running()
     assert await _wait_ready(client)
     assert len(peers) == 2
-    assert client.pc_id == first_pc_id
+    starts = [c for c in http.calls if c[0] == "POST" and "/start" in c[1]]
+    offers = [c for c in http.calls if c[0] == "POST" and "api/offer" in c[1]]
+    assert len(starts) == 2
+    assert len(offers) == 2
+    assert first_pc_id == "pc-1"
+    assert client.pc_id == "pc-2"
+    assert client.pc_id != first_pc_id
     await client.close()
 
 
@@ -621,6 +629,57 @@ async def test_reconnect_after_drop_is_bounded(monkeypatch):
     monkeypatch.setenv("REACHY_PIPECAT_RECONNECT_BACKOFF_S", "0")
     assert await client.reconnect_after_drop() is False
     assert calls["n"] == 2
+
+
+@pytest.mark.asyncio
+async def test_reconnect_backoff_skips_sleep_on_first_attempt(monkeypatch):
+    """Attempt 0 fires immediately; later attempts are exponential."""
+    client = pc.PipecatClient()
+    client._closed = False
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay):
+        sleeps.append(float(delay))
+
+    async def boom():
+        return False
+
+    client._restart_session = boom
+    monkeypatch.setattr(pc.asyncio, "sleep", fake_sleep)
+    monkeypatch.setenv("REACHY_PIPECAT_RECONNECT", "3")
+    monkeypatch.setenv("REACHY_PIPECAT_RECONNECT_BACKOFF_S", "0.4")
+    assert await client.reconnect_after_drop() is False
+    assert sleeps == [0.4, 0.8]
+
+
+@pytest.mark.asyncio
+async def test_connection_disconnected_notes_drop():
+    client = pc.PipecatClient()
+    client._closed = False
+    client._ready = True
+    client._set_state("connected")
+    peer = _OfferPC()
+    client._bind_peer_state_logs(peer)
+    peer.connectionState = "disconnected"
+    peer._handlers["connectionstatechange"]()
+    assert client.ready is False
+    assert client._closed is False
+    assert client.state == "disconnected"
+
+
+@pytest.mark.asyncio
+async def test_ice_disconnected_notes_drop():
+    client = pc.PipecatClient()
+    client._closed = False
+    client._ready = True
+    client._set_state("connected")
+    peer = _OfferPC()
+    client._bind_peer_state_logs(peer)
+    peer.iceConnectionState = "disconnected"
+    peer._handlers["iceconnectionstatechange"]()
+    assert client.ready is False
+    assert client._closed is False
+    assert client.state == "disconnected"
 
 
 def test_should_request_sleep_after_drop_writes_sleep_verb():
