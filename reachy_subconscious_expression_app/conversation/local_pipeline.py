@@ -1605,6 +1605,22 @@ class LocalPipelineHandler(ConversationHandler):
         from . import voice_mode
         self._voice_session = voice_mode.unavailable_pipecat_session(reason)
 
+    async def _abandon_dead_pipecat(self, reason: str) -> None:
+        """Reconnect failed: leave chat. Never sit LISTENING with Pipecat dead."""
+        from . import voice_mode
+        logger.error(
+            "pipecat connection dropped — leaving chat via sleep (%s); "
+            "not falling back to local",
+            reason,
+        )
+        self._mark_pipecat_unavailable(reason)
+        try:
+            voice_mode.request_sleep_after_pipecat_drop(reason=reason)
+        except Exception:
+            logger.exception("pipecat drop: sleep request failed")
+        # Do not block recovery on TTS. The ERROR log + sleep verb is
+        # the contract; PIPECAT_DROP_LINE is for an opt-in speaker.
+
     async def _pump_pipecat_playback(self) -> None:
         try:
             from . import pipecat_client
@@ -1623,7 +1639,18 @@ class LocalPipelineHandler(ConversationHandler):
                     ready = False
                 if ready:
                     continue
-                self._mark_pipecat_unavailable("pipecat connection dropped")
+                recovered = False
+                reconnect = getattr(client, "reconnect_after_drop", None)
+                if callable(reconnect):
+                    try:
+                        recovered = bool(await reconnect())
+                    except Exception:
+                        logger.exception("pipecat reconnect after drop failed")
+                        recovered = False
+                if recovered:
+                    logger.error("pipecat client: reconnected after drop")
+                    continue
+                await self._abandon_dead_pipecat("pipecat connection dropped")
                 break
             item = await client.take_remote_pcm(timeout=0.1)
             if item is None:

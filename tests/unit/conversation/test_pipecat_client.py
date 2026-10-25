@@ -593,8 +593,8 @@ async def test_remote_track_error_closes_client():
     client._set_state("connected")
     await client._consume_remote(_DeadTrack())
     assert client.ready is False
-    assert client._closed is True
-    assert client.state == "closed"
+    assert client._closed is False
+    assert client.state == "disconnected"
 
 
 class _FakeLayout:

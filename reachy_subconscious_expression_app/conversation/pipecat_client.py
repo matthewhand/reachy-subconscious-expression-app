@@ -5,12 +5,23 @@ is allowed by processing_scope. Handshake:
 
 1. GET /status — require ``webrtc``
 2. POST /start {transport: webrtc, body: {voice_mode, persona, …}}
-3. createDataChannel("chat", ordered=True) — Pipecat SmallWebRTC label
-4. createOffer (aiortc); SDP must include ``m=application``
-5. setLocalDescription; send once a host ICE candidate is in (trickle
-   the rest). Do not wait for a full STUN gather on a LAN.
-6. POST /api/offer {sdp, type, request_data}
-7. PATCH /api/offer {pc_id, candidates}
+3. Host-only ICE unless the runner returned ``iceConfig`` *and* cloud
+   ICE is allowed (``cloud`` scope or ``REACHY_PIPECAT_ALLOW_CLOUD``).
+   ``iceServers=None`` is Google STUN in aiortc — never do that on LAN.
+4. createDataChannel("chat", ordered=True) — Pipecat SmallWebRTC label
+5. createOffer (aiortc); SDP must include ``m=application``
+6. setLocalDescription; send once a host ICE candidate is in. Do not
+   wait for a full STUN gather on a LAN. Cancel leftover gather once
+   connected so aioice STUN retries cannot ``InvalidStateError``.
+7. POST /api/offer {sdp, type, request_data}
+8. PATCH /api/offer {pc_id, candidates} — real candidates only, and
+   only before ICE is connected. Never the empty end-of-candidates
+   marker (Pipecat 1.14.0 500s). Stop trickling once connected.
+
+After an unexpected drop: bounded reconnect
+(``REACHY_PIPECAT_RECONNECT``, default 2) with backoff, logged ERROR.
+If reconnect fails, leave chat via ``VERB_SLEEP`` (wake-word re-arms).
+Never silently fall back to another voice path.
 
 Do not install ``pipecat-ai`` on the robot. ``aiortc`` is the optional
 ``[webrtc]`` extra.
@@ -56,12 +67,129 @@ def sdp_has_application_mline(sdp: str) -> bool:
 
 def _has_host_ice(candidates: list[dict[str, Any]]) -> bool:
     for item in candidates:
+        if is_end_of_candidates(item):
+            continue
         cand = str(item.get("candidate") or "")
         if " typ host" in f" {cand} ":
             return True
         if cand.rstrip().endswith("typ host"):
             return True
     return False
+
+
+def _strip_candidate_prefix(raw: str) -> str:
+    line = (raw or "").strip()
+    if line.lower().startswith("candidate:"):
+        return line.split(":", 1)[1].strip()
+    return line
+
+
+def is_end_of_candidates(payload: dict[str, Any] | None) -> bool:
+    if not payload:
+        return False
+    return str(payload.get("candidate") or "") == ""
+
+
+def ice_servers_from_start(start_body: dict[str, Any] | None) -> list[str]:
+    """STUN/TURN URLs from ``POST /start``. Host-only unless cloud ICE is allowed.
+
+    aiortc treats ``iceServers=None`` as Google STUN. LAN stays fail-closed:
+    ignore runner ``iceConfig`` unless the scope is cloud or
+    ``REACHY_PIPECAT_ALLOW_CLOUD`` is set.
+    """
+    if not ice_config_allowed():
+        return []
+    body = start_body if isinstance(start_body, dict) else {}
+    cfg = body.get("iceConfig") or body.get("ice_config") or {}
+    if not isinstance(cfg, dict):
+        return []
+    servers = cfg.get("iceServers") or cfg.get("ice_servers") or []
+    urls: list[str] = []
+    if isinstance(servers, dict):
+        servers = [servers]
+    for item in servers:
+        if isinstance(item, str) and item.strip():
+            urls.append(item.strip())
+            continue
+        if not isinstance(item, dict):
+            continue
+        raw = item.get("urls") or item.get("url")
+        if isinstance(raw, list):
+            urls.extend(str(u).strip() for u in raw if str(u).strip())
+        elif raw:
+            urls.append(str(raw).strip())
+    return urls
+
+
+def ice_config_allowed() -> bool:
+    try:
+        from ..core.processing_scope import current as scope_now
+        from ..core.processing_scope import pipecat_allow_cloud
+        if scope_now() == "cloud" or pipecat_allow_cloud():
+            return True
+    except Exception:
+        return False
+    return False
+
+
+def peer_connection_usable(pc: Any) -> bool | None:
+    """True/False when the peer exposes ICE state; None if it does not."""
+    cs = getattr(pc, "connectionState", None)
+    if cs == "connected":
+        return True
+    if cs in ("failed", "closed", "disconnected"):
+        return False
+    ice = getattr(pc, "iceConnectionState", None)
+    if ice in ("connected", "completed"):
+        return True
+    if ice in ("failed", "closed", "disconnected"):
+        return False
+    if cs is None and ice is None:
+        return None
+    return False
+
+
+async def wait_local_description_applied(pc: Any) -> None:
+    """Finish ``setLocalDescription`` before applying the remote answer."""
+    task = getattr(pc, "_ice_gather_task", None)
+    if task is None:
+        return
+    await task
+
+
+async def wait_peer_connected(pc: Any, stop: asyncio.Event, timeout: float) -> bool:
+    """Wait until the peer is usable, or succeed if it has no ICE state.
+
+    Polls only — do not register ``pc.on`` handlers here. aiortc keeps
+    one handler per event; extra binds would replace ICE/DC INFO logs.
+    """
+    usable = peer_connection_usable(pc)
+    if usable is True or usable is None:
+        return True
+    if usable is False and getattr(pc, "connectionState", None) in (
+        "failed", "closed", "disconnected",
+    ):
+        return False
+    deadline = time.monotonic() + max(0.0, timeout)
+    while time.monotonic() < deadline:
+        flag = peer_connection_usable(pc)
+        if flag is True or flag is None:
+            return True
+        if flag is False and getattr(pc, "connectionState", None) in (
+            "failed", "closed", "disconnected",
+        ):
+            return False
+        if stop.is_set():
+            return False
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=min(0.05, remaining))
+            return False
+        except asyncio.TimeoutError:
+            continue
+    return peer_connection_usable(pc) is not False
 
 
 def attach_data_channel(pc: Any, *, on_open: Any | None = None) -> Any:
@@ -90,7 +218,7 @@ def _bind_data_channel_events(channel: Any, *, on_open: Any | None = None) -> No
 
     @channel.on("open")
     def _on_open(*_a: Any) -> None:
-        logger.debug("pipecat client: data channel open")
+        logger.info("pipecat client: data channel open")
         if on_open is not None:
             try:
                 on_open()
@@ -102,7 +230,7 @@ def _bind_data_channel_events(channel: Any, *, on_open: Any | None = None) -> No
 
     @channel.on("close")
     def _on_close(*_a: Any) -> None:
-        logger.debug("pipecat client: data channel closed")
+        logger.info("pipecat client: data channel closed")
 
     @channel.on("message")
     def _on_message(message: Any = None, *_a: Any) -> None:
@@ -193,13 +321,29 @@ def aiortc_available() -> bool:
         return False
 
 
+def should_trickle_ice(
+    payload: dict[str, Any] | None, *, ice_connected: bool,
+) -> bool:
+    """Send a candidate PATCH only before ICE is up, never the empty marker.
+
+    A late PATCH after ``connected`` can hit aioice ``InvalidStateError`` on
+    STUN retry (field: +12 s after a 0.7 s connect). Pipecat 1.14.0 500s on
+    an empty end-of-candidates string. The JS client also skips that marker.
+    """
+    if not payload or is_end_of_candidates(payload):
+        return False
+    if ice_connected:
+        return False
+    return bool(str(payload.get("candidate") or "").strip())
+
+
 def _new_peer_connection(ice=None):
     from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection
 
-    if ice:
-        servers = [RTCIceServer(urls=u) for u in ice]
-        return RTCPeerConnection(RTCConfiguration(iceServers=servers))
-    return RTCPeerConnection()
+    # iceServers=None means Google STUN in aiortc. Empty list is host-only.
+    urls = list(ice or [])
+    servers = [RTCIceServer(urls=u) for u in urls]
+    return RTCPeerConnection(RTCConfiguration(iceServers=servers))
 
 
 def pcm16_16k_to_48k_frames(
@@ -283,16 +427,49 @@ def remote_frame_to_mono_s16(frame: Any) -> Any:
     return work.astype(np.int16)
 
 
+def ice_candidate_sdp(candidate: Any) -> str:
+    """SDP candidate line for Pipecat ``candidate_from_sdp`` (no prefix)."""
+    raw = getattr(candidate, "candidate", None)
+    if raw:
+        return _strip_candidate_prefix(str(raw))
+    foundation = getattr(candidate, "foundation", None)
+    ip = getattr(candidate, "ip", None)
+    if foundation is None or ip is None:
+        return ""
+    component = getattr(candidate, "component", 1)
+    protocol = getattr(candidate, "protocol", None) or "udp"
+    priority = getattr(candidate, "priority", 0)
+    port = getattr(candidate, "port", 0)
+    kind = getattr(candidate, "type", None) or "host"
+    return f"{foundation} {component} {protocol} {priority} {ip} {port} typ {kind}"
+
+
 def ice_candidate_dict(candidate: Any) -> dict[str, Any] | None:
+    """SmallWebRTC PATCH item: ``{candidate, sdp_mid, sdp_mline_index}``.
+
+    ``None`` is the RFC 8840 end-of-candidates marker (empty ``candidate``).
+    ``sdp_mid`` / ``sdp_mline_index`` are always str/int — the runner's
+    ``IceCandidate`` dataclass 422s on null.
+    """
     if candidate is None:
+        return {"candidate": "", "sdp_mid": "0", "sdp_mline_index": 0}
+    line = ice_candidate_sdp(candidate)
+    if not line and not is_end_of_candidates({"candidate": line}):
         return None
-    cand = getattr(candidate, "candidate", None)
-    if not cand:
-        return None
+    mid = getattr(candidate, "sdpMid", None)
+    if mid is None:
+        mid = getattr(candidate, "sdp_mid", None)
+    index = getattr(candidate, "sdpMLineIndex", None)
+    if index is None:
+        index = getattr(candidate, "sdp_mline_index", None)
+    try:
+        index_i = int(index) if index is not None else 0
+    except (TypeError, ValueError):
+        index_i = 0
     return {
-        "candidate": cand,
-        "sdp_mid": getattr(candidate, "sdpMid", None),
-        "sdp_mline_index": getattr(candidate, "sdpMLineIndex", None),
+        "candidate": line,
+        "sdp_mid": str(mid) if mid is not None and str(mid) else "0",
+        "sdp_mline_index": index_i,
     }
 
 
@@ -310,24 +487,23 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
             self._pending = np.zeros(0, dtype=np.int16)
 
         async def recv(self):
-            while self._pending.size < 960:
-                try:
-                    chunk = await asyncio.wait_for(queue.get(), timeout=0.02)
-                except asyncio.TimeoutError:
-                    chunk = b""
-                if chunk:
-                    samples = np.frombuffer(chunk, dtype=np.int16)
-                    if samples.size:
-                        self._pending = np.concatenate([
-                            self._pending, np.repeat(samples, 3),
-                        ])
-                else:
-                    need = 960 - int(self._pending.size)
-                    if need > 0:
-                        self._pending = np.concatenate([
-                            self._pending, np.zeros(need, dtype=np.int16),
-                        ])
-                    break
+            # Never await the mic queue: under Pi load a 20 ms wait_for
+            # overruns the encoder tick and the server drops the track.
+            try:
+                chunk = queue.get_nowait()
+            except asyncio.QueueEmpty:
+                chunk = b""
+            if chunk:
+                samples = np.frombuffer(chunk, dtype=np.int16)
+                if samples.size:
+                    self._pending = np.concatenate([
+                        self._pending, np.repeat(samples, 3),
+                    ])
+            if self._pending.size < 960:
+                need = 960 - int(self._pending.size)
+                self._pending = np.concatenate([
+                    self._pending, np.zeros(need, dtype=np.int16),
+                ])
             up = self._pending[:960].copy()
             self._pending = self._pending[960:]
             if up.size == 0:
@@ -350,6 +526,10 @@ def session_options(*, voice_mode: str, persona: str = "") -> dict[str, str]:
 
 READY_TIMEOUT_ENV = "REACHY_PIPECAT_READY_TIMEOUT_S"
 DEFAULT_READY_TIMEOUT_S = 5.0
+RECONNECT_ENV = "REACHY_PIPECAT_RECONNECT"
+DEFAULT_RECONNECT_ATTEMPTS = 2
+RECONNECT_BACKOFF_ENV = "REACHY_PIPECAT_RECONNECT_BACKOFF_S"
+DEFAULT_RECONNECT_BACKOFF_S = 0.4
 
 
 def ready_timeout_s() -> float:
@@ -382,6 +562,10 @@ class PipecatClient:
         self._stop = asyncio.Event()
         self._dc: Any = None
         self._dc_ping_task: asyncio.Task[None] | None = None
+        self._remote_tasks: list[asyncio.Task[Any]] = []
+        self._media_gen = 0
+        self._ice_connected = False
+        self._trickle_q: asyncio.Queue[dict[str, Any]] | None = None
         self.session_id: str | None = None
         self.pc_id: str | None = None
 
@@ -442,10 +626,14 @@ class PipecatClient:
             self._set_state("disabled")
             logger.error("pipecat client: aiortc is not installed")
             return
+        if self._task is not None and not self._task.done():
+            if self._closed:
+                await self.close()
+            else:
+                return
         self._closed = False
         self._stop = asyncio.Event()
-        if self._task is not None and not self._task.done():
-            return
+        self._ice_connected = False
         self._audio = asyncio.Queue(maxsize=50)
         self._remote = asyncio.Queue(maxsize=50)
         self._task = asyncio.get_running_loop().create_task(
@@ -526,6 +714,16 @@ class PipecatClient:
         self._closed = True
         self._ready = False
         self._stop.set()
+        self._begin_media_generation()
+        remotes = list(self._remote_tasks)
+        self._remote_tasks = []
+        for remote in remotes:
+            if remote is not None and not remote.done():
+                remote.cancel()
+                try:
+                    await remote
+                except (asyncio.CancelledError, Exception):
+                    pass
         ping = self._dc_ping_task
         self._dc_ping_task = None
         if ping is not None and not ping.done():
@@ -573,8 +771,57 @@ class PipecatClient:
             pass
         self._set_state("closed")
 
-    async def _consume_remote(self, track: Any) -> None:
+    def _begin_media_generation(self) -> int:
+        self._media_gen += 1
+        return self._media_gen
+
+    def note_drop(self, reason: str) -> None:
+        """Unexpected media/ICE drop. Leaves the client reopenable."""
+        logger.error("pipecat client: media drop (%s)", reason)
+        self._ready = False
+        try:
+            self._stop.set()
+        except Exception:
+            pass
+        self._set_state("disconnected")
+
+    def _bind_peer_state_logs(self, peer: Any) -> None:
+        on = getattr(peer, "on", None)
+        if on is None:
+            return
+
+        @peer.on("connectionstatechange")
+        def _on_cs(*_a: Any) -> None:
+            state = getattr(peer, "connectionState", "?")
+            logger.info("pipecat client: connectionState=%s", state)
+            if state == "connected":
+                self._ice_connected = True
+            if state in ("failed", "closed"):
+                self.note_drop(f"connectionState={state}")
+
+        @peer.on("iceconnectionstatechange")
+        def _on_ice(*_a: Any) -> None:
+            state = getattr(peer, "iceConnectionState", "?")
+            logger.info("pipecat client: iceConnectionState=%s", state)
+            if state in ("connected", "completed"):
+                self._ice_connected = True
+            if state in ("failed", "closed"):
+                self.note_drop(f"iceConnectionState={state}")
+
+        @peer.on("icegatheringstatechange")
+        def _on_g(*_a: Any) -> None:
+            logger.info(
+                "pipecat client: iceGatheringState=%s",
+                getattr(peer, "iceGatheringState", "?"),
+            )
+
+    async def _consume_remote(
+        self, track: Any, *, generation: int | None = None,
+    ) -> None:
+        gen = self._media_gen if generation is None else int(generation)
         while not self._closed:
+            if gen != self._media_gen:
+                return
             try:
                 frame = await asyncio.wait_for(track.recv(), timeout=0.5)
             except asyncio.TimeoutError:
@@ -582,8 +829,9 @@ class PipecatClient:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.debug("pipecat client: remote track ended", exc_info=True)
-                self.request_close()
+                logger.error("pipecat client: remote track ended", exc_info=True)
+                if gen == self._media_gen:
+                    self.note_drop("remote track ended")
                 break
             try:
                 pcm = remote_frame_to_mono_s16(frame)
@@ -591,6 +839,83 @@ class PipecatClient:
                 self.push_remote_pcm(pcm.tobytes(), sr)
             except Exception:
                 logger.debug("pipecat client: remote frame skipped", exc_info=True)
+
+    def _reconnect_attempts(self) -> int:
+        raw = (os.environ.get(RECONNECT_ENV) or "").strip()
+        if not raw:
+            return DEFAULT_RECONNECT_ATTEMPTS
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            return DEFAULT_RECONNECT_ATTEMPTS
+
+    def _reconnect_backoff_s(self) -> float:
+        raw = (os.environ.get(RECONNECT_BACKOFF_ENV) or "").strip()
+        if not raw:
+            return DEFAULT_RECONNECT_BACKOFF_S
+        try:
+            return max(0.0, float(raw))
+        except ValueError:
+            return DEFAULT_RECONNECT_BACKOFF_S
+
+    async def _restart_session(self) -> bool:
+        if self._closed:
+            return False
+        await self.close()
+        self._closed = False
+        self._ready = False
+        self._ice_connected = False
+        self._stop = asyncio.Event()
+        self._audio = asyncio.Queue(maxsize=50)
+        self._remote = asyncio.Queue(maxsize=50)
+        self._task = asyncio.get_running_loop().create_task(
+            self._run(), name="pipecat-webrtc",
+        )
+        return await self.wait_until_ready()
+
+    async def wait_until_ready(self, timeout: float | None = None) -> bool:
+        """Poll this client until ready, or fail fast on a dead session."""
+        limit = ready_timeout_s() if timeout is None else float(timeout)
+        if self.ready:
+            return True
+        if self.state in ("disconnected", "disabled"):
+            return False
+        if limit <= 0:
+            return bool(self.ready)
+        deadline = time.monotonic() + limit
+        while time.monotonic() < deadline:
+            if self.ready:
+                return True
+            if self.state in ("disconnected", "disabled"):
+                return False
+            await asyncio.sleep(0.05)
+        return bool(self.ready)
+
+    async def reconnect_after_drop(self) -> bool:
+        """Bounded reopen after an unexpected drop. Logs each attempt."""
+        if self._closed:
+            return False
+        attempts = self._reconnect_attempts()
+        backoff = self._reconnect_backoff_s()
+        for i in range(attempts):
+            logger.error(
+                "pipecat client: reconnect %s/%s after drop",
+                i + 1, attempts,
+            )
+            if backoff and i:
+                await asyncio.sleep(backoff * (2 ** (i - 1)))
+            elif backoff and i == 0:
+                await asyncio.sleep(backoff)
+            try:
+                if await self._restart_session():
+                    logger.info("pipecat client: reconnect succeeded")
+                    return True
+            except Exception:
+                logger.exception("pipecat client: reconnect attempt failed")
+        logger.error(
+            "pipecat client: reconnect exhausted (%s attempts)", attempts,
+        )
+        return False
 
     async def _run(self) -> None:
         try:
@@ -602,6 +927,24 @@ class PipecatClient:
             logger.exception("pipecat client: session failed")
             self._ready = False
             self._set_state("disconnected")
+
+    async def _patch_ice(
+        self, http: Any, base: str, candidates: list[dict[str, Any]],
+    ) -> None:
+        if not self.pc_id:
+            return
+        real = [
+            dict(c) for c in candidates
+            if should_trickle_ice(c, ice_connected=self._ice_connected)
+        ]
+        if not real:
+            return
+        resp = await http.patch(
+            urljoin(base + "/", "api/offer"),
+            json={"pc_id": self.pc_id, "candidates": real},
+        )
+        if resp.status_code != 200:
+            raise RuntimeError(f"PATCH /api/offer HTTP {resp.status_code}")
 
     async def _session(self) -> None:
         base = self.base_url()
@@ -632,16 +975,20 @@ class PipecatClient:
                 raise RuntimeError(f"POST /start HTTP {started.status_code}")
             start_body = started.json()
             self.session_id = start_body.get("sessionId")
+            ice = ice_servers_from_start(start_body)
 
-            pc = _new_peer_connection()
+            pc = _new_peer_connection(ice)
             self._pc = pc
+            self._ice_connected = False
             ice_candidates: list[dict[str, Any]] = []
+            self._begin_media_generation()
+            self._bind_peer_state_logs(pc)
             on = getattr(pc, "on", None)
             if on is not None:
                 @pc.on("icecandidate")
                 def _on_ice(candidate):
                     payload = ice_candidate_dict(candidate)
-                    if payload:
+                    if should_trickle_ice(payload, ice_connected=self._ice_connected):
                         ice_candidates.append(payload)
 
                 @pc.on("track")
@@ -649,25 +996,31 @@ class PipecatClient:
                     if getattr(track, "kind", None) != "audio":
                         return
                     try:
-                        asyncio.get_running_loop().create_task(
-                            self._consume_remote(track),
+                        task = asyncio.get_running_loop().create_task(
+                            self._consume_remote(
+                                track, generation=self._media_gen,
+                            ),
                             name="pipecat-remote-audio",
                         )
+                        self._remote_tasks.append(task)
                     except Exception:
-                        logger.debug("pipecat client: remote track skip", exc_info=True)
+                        logger.error("pipecat client: remote track skip", exc_info=True)
 
-            if self._audio is not None:
-                try:
-                    track = _new_mic_track(self._audio)
-                    add_tr = getattr(pc, "addTransceiver", None)
-                    if add_tr is not None:
-                        add_tr(track, direction="sendrecv")
-                    else:
-                        adder = getattr(pc, "addTrack", None)
-                        if adder is not None:
-                            adder(track)
-                except Exception:
-                    logger.debug("pipecat client: mic track skipped", exc_info=True)
+            if self._audio is None:
+                raise RuntimeError("pipecat mic queue missing")
+            try:
+                track = _new_mic_track(self._audio)
+                add_tr = getattr(pc, "addTransceiver", None)
+                if add_tr is not None:
+                    add_tr(track, direction="sendrecv")
+                else:
+                    adder = getattr(pc, "addTrack", None)
+                    if adder is None:
+                        raise RuntimeError("peer connection cannot attach audio")
+                    adder(track)
+            except Exception:
+                logger.error("pipecat client: mic track attach failed", exc_info=True)
+                raise RuntimeError("pipecat mic track attach failed")
 
             try:
                 self._dc = attach_data_channel(
@@ -705,6 +1058,7 @@ class PipecatClient:
             remote = ans.get("sdp")
             if not remote:
                 raise RuntimeError("POST /api/offer returned no remote SDP")
+            await wait_local_description_applied(pc)
             applied_remote = False
             try:
                 from aiortc import RTCSessionDescription
@@ -725,10 +1079,16 @@ class PipecatClient:
                         applied_remote = False
             if not applied_remote:
                 raise RuntimeError("failed to apply remote SDP")
-            if self.pc_id:
-                await http.patch(
-                    urljoin(base + "/", "api/offer"),
-                    json={"pc_id": self.pc_id, "candidates": ice_candidates},
+            await self._patch_ice(http, base, list(ice_candidates))
+            ice_candidates.clear()
+            if not await wait_peer_connected(pc, self._stop, ready_timeout_s()):
+                raise RuntimeError("peer connection did not become connected")
+            self._ice_connected = True
+            leftover = getattr(pc, "_ice_gather_task", None)
+            if leftover is not None and not leftover.done():
+                leftover.cancel()
+                logger.info(
+                    "pipecat client: cancelled leftover ICE gather after connect"
                 )
         self._ready = True
         self._set_state("connected")
@@ -771,18 +1131,29 @@ async def wait_until_ready(timeout: float | None = None) -> bool:
 
     ``ensure_running`` only starts the handshake task. A conversation
     must wait here so a client that connects a moment later is used
-    instead of a sticky fallback.
+    instead of a sticky fallback. A session already ``disconnected`` or
+    ``disabled`` returns False immediately — do not sit in a dead chat.
     """
-    limit = ready_timeout_s() if timeout is None else float(timeout)
     client = get_client()
+    inst = getattr(client, "wait_until_ready", None)
+    if callable(inst):
+        try:
+            return bool(await inst(timeout))
+        except TypeError:
+            pass
+    limit = ready_timeout_s() if timeout is None else float(timeout)
     if getattr(client, "ready", False):
         return True
+    if getattr(client, "state", "") in ("disconnected", "disabled"):
+        return False
     if limit <= 0:
         return bool(getattr(client, "ready", False))
     deadline = time.monotonic() + limit
     while time.monotonic() < deadline:
         if getattr(client, "ready", False):
             return True
+        if getattr(client, "state", "") in ("disconnected", "disabled"):
+            return False
         await asyncio.sleep(0.05)
     return bool(getattr(client, "ready", False))
 
@@ -793,11 +1164,19 @@ async def start_for_conversation() -> None:
             return
         await get_client().ensure_running()
     except Exception:
-        logger.debug("pipecat client: start failed", exc_info=True)
+        logger.exception("pipecat client: start failed")
 
 
 async def stop_for_conversation() -> None:
     try:
         await get_client().close()
     except Exception:
-        logger.debug("pipecat client: stop failed", exc_info=True)
+        logger.exception("pipecat client: stop failed")
+
+
+def close_from_guardian() -> None:
+    """Sleep / hang-up hook. Sync, non-blocking, never raises."""
+    try:
+        get_client().request_close()
+    except Exception:
+        logger.error("pipecat client: guardian close failed", exc_info=True)

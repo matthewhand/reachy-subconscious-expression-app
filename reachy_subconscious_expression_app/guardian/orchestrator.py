@@ -6596,6 +6596,12 @@ class Guardian:
             log.debug("live diarize close on stop failed (reason=%s)",
                       reason, exc_info=True)
         try:
+            from ..conversation import pipecat_client
+            pipecat_client.close_from_guardian()
+        except Exception:
+            log.debug("pipecat close on stop failed (reason=%s)",
+                      reason, exc_info=True)
+        try:
             self.conscious.stop()
         except Exception:
             log.exception("conscious.stop failed (reason=%s)", reason)
