@@ -877,6 +877,7 @@ class LocalPipelineHandler(ConversationHandler):
         self._http_retry_backoff_s = 0.25
         self._voice_session = None
         self._voice_fallback_spoken = False
+        self._voice_path_touched_at = 0.0
         self._pipecat_pump_task: Optional[asyncio.Task[None]] = None
 
         # Duck-typed connection for conv_inject.py
@@ -1475,6 +1476,31 @@ class LocalPipelineHandler(ConversationHandler):
         except Exception as e:
             logger.warning("Local pipeline: barge-in candidate failed: %s", e, exc_info=True)
 
+    _VOICE_PATH_REFRESH_S = 20.0
+
+    def _touch_voice_path(self, *, force: bool = False) -> None:
+        """Refresh the live voice_path contract while a session is running.
+
+        ``/routing`` and ``/state`` treat a missing/dead-pid file as stale.
+        Age alone used to flip a conversation longer than 60 s to unknown;
+        rewrite about every 20 s (and keep the writer pid in the file) so a
+        long session stays visible.
+        """
+        now = time.monotonic()
+        last = float(getattr(self, "_voice_path_touched_at", 0.0) or 0.0)
+        if not force and last and (now - last) < self._VOICE_PATH_REFRESH_S:
+            return
+        session = getattr(self, "_voice_session", None)
+        path = getattr(session, "path", None) if session is not None else None
+        if not path:
+            return
+        try:
+            from . import voice_mode
+            voice_mode.record_voice_path(str(path), reason="live")
+        except Exception:
+            return
+        self._voice_path_touched_at = now
+
     def _prime_voice_session(self):
         """Read voice_mode. Default local — no extra sockets."""
         try:
@@ -1589,6 +1615,7 @@ class LocalPipelineHandler(ConversationHandler):
             session = getattr(self, "_voice_session", None)
             if session is None or getattr(session, "path", None) != "pipecat":
                 break
+            self._touch_voice_path()
             if not client.ready:
                 try:
                     ready = await pipecat_client.wait_until_ready()
@@ -1639,7 +1666,7 @@ class LocalPipelineHandler(ConversationHandler):
                     )
                     await self._speak_voice_fallback_once()
                 else:
-                    voice_mode.record_voice_path("pipecat")
+                    self._touch_voice_path(force=True)
                     self._start_pipecat_pump()
             except Exception:
                 from . import voice_mode
@@ -1649,16 +1676,13 @@ class LocalPipelineHandler(ConversationHandler):
                 )
                 await self._speak_voice_fallback_once()
             return
-        try:
-            from . import voice_mode
-            voice_mode.record_voice_path(session.path)
-        except Exception:
-            pass
+        self._touch_voice_path(force=True)
         if session.speak:
             await self._speak_voice_fallback_once()
 
     async def _process_turn(self, audio_bytes: bytes) -> None:
         """Process one speech turn: STT -> LLM -> Streaming TTS."""
+        self._touch_voice_path()
         gen = self._turn_gen
         if getattr(self, "_turn_lat", None) is None:
             self._begin_turn_latency()

@@ -70,7 +70,7 @@ EPHEMERAL_PATHS: dict[str, dict[str, Any]] = {
         "env": "REACHY_VOICE_PATH_FILE",
         "writer": "conversation pipeline (live_contracts.write_voice_path)",
         "reader": "webui routing/state (live_contracts.read_voice_path)",
-        "purpose": "Live voice path (pipecat / unavailable / local) + reason",
+        "purpose": "Live voice path + reason + writer pid (missing/dead → configured label)",
         "ephemeral": True,
     },
     "conv_pid": {

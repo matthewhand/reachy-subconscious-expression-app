@@ -24,7 +24,7 @@ Contracts
 guardian state   /tmp/reachy-guardian-state.json   {state, wake_word_armed, since_ts, updated_at}
 transcript feed  /tmp/reachy-transcript.jsonl       one JSON object per line (bounded, newest kept)
 conv backend     /tmp/reachy-conv-backend.json      {backend, display, model, connection_mode, updated_at}
-voice path       /tmp/reachy-voice-path.json        {voice_path, reason, updated_at}
+voice path       /tmp/reachy-voice-path.json        {voice_path, reason, updated_at, pid}
 conv pidfile     /tmp/reachy-conv.pid               bare PID int (for terminate-conversation)
 control channel  /tmp/reachy-guardian-request.txt   one verb per write (shared with the M8 sleep/wake routes)
 camera frame     /tmp/reachy-camera-frame.jpg        latest JPEG (Guard mode live view, atomic binary)
@@ -800,11 +800,22 @@ def voice_path_stale_s() -> float:
     return val if val >= 0 else VOICE_PATH_STALE_S
 
 
+def _voice_path_pid_alive(pid: Any) -> bool:
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except PermissionError:
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
 def write_voice_path(
     path: str,
     *,
     reason: str = "",
     updated_at: float | None = None,
+    pid: int | None = None,
     file: Path | None = None,
 ) -> bool:
     """Publish the live voice path for the WebUI (separate process)."""
@@ -812,6 +823,7 @@ def write_voice_path(
         "voice_path": str(path),
         "reason": str(reason or ""),
         "updated_at": float(updated_at) if updated_at is not None else time.time(),
+        "pid": int(pid) if pid is not None else os.getpid(),
     }
     return _atomic_write_json(file or voice_path_file(), payload)
 
@@ -822,7 +834,12 @@ def read_voice_path(
     now: float | None = None,
     path: Path | None = None,
 ) -> dict[str, Any] | None:
-    """Live voice-path snapshot. Missing/corrupt → None; stale → unknown."""
+    """Live voice-path snapshot. Missing/corrupt → None; stale → unknown.
+
+    A live writer pid keeps the snapshot even past ``stale_s`` so a
+    conversation longer than 60 s does not flip to unknown. A dead writer
+    is stale immediately.
+    """
     p = path or voice_path_file()
     try:
         if not p.exists():
@@ -832,6 +849,15 @@ def read_voice_path(
             return None
     except Exception:
         return None
+    pid = data.get("pid")
+    if pid is not None and _voice_path_pid_alive(pid):
+        return data
+    if pid is not None and not _voice_path_pid_alive(pid):
+        return {
+            "voice_path": "unknown",
+            "reason": "stale",
+            "updated_at": data.get("updated_at"),
+        }
     limit = voice_path_stale_s() if stale_s is None else float(stale_s)
     ts = data.get("updated_at")
     try:
@@ -847,6 +873,20 @@ def read_voice_path(
     return data
 
 
+def configured_voice_path_label() -> str:
+    """Configured path for /routing and /state before a live write exists."""
+    try:
+        from reachy_subconscious_expression_app.conversation import voice_mode as vm
+        mode = vm.current()
+        if mode == vm.MODE_PIPECAT:
+            return "pipecat (configured)"
+        if mode == vm.MODE_DIARIZE:
+            return "diarize (configured)"
+    except Exception:
+        pass
+    return "local (configured)"
+
+
 def published_voice_path(
     *,
     stale_s: float | None = None,
@@ -855,8 +895,10 @@ def published_voice_path(
 ) -> str:
     snap = read_voice_path(stale_s=stale_s, now=now, path=path)
     if not snap:
-        return "unknown"
-    raw = str(snap.get("voice_path") or "").strip() or "unknown"
+        return configured_voice_path_label()
+    raw = str(snap.get("voice_path") or "").strip()
+    if not raw or raw == "unknown" or snap.get("reason") == "stale":
+        return configured_voice_path_label()
     return raw
 
 

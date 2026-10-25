@@ -277,7 +277,7 @@ def test_conversation_corrupt_contract_falls_back(monkeypatch):
     assert row["active_backend"] == "huggingface"
 
 
-def test_conversation_row_voice_path_unknown_without_contract():
+def test_conversation_row_voice_path_configured_without_contract():
     from reachy_subconscious_expression_app.conversation import voice_mode as vm
     from reachy_subconscious_expression_app.core import user_settings as us
 
@@ -286,11 +286,11 @@ def test_conversation_row_voice_path_unknown_without_contract():
     vm.clear_session_override()
     vm.clear_voice_path()
     row = _row(routing_mod.build_routing_board(), "conversation")
-    assert row["voice_path"] == "unknown"
+    assert row["voice_path"] == "local (configured)"
 
 
-def test_conversation_row_does_not_derive_path_from_config(monkeypatch, tmp_path):
-    """WebUI is a separate process — set_voice_mode alone must not invent a path."""
+def test_conversation_row_shows_configured_pipecat_before_handshake(monkeypatch, tmp_path):
+    """Missing/stale file: show the configured path, not a live handshake result."""
     from reachy_subconscious_expression_app.conversation import voice_mode as vm
     from reachy_subconscious_expression_app.core import user_settings as us
 
@@ -301,7 +301,8 @@ def test_conversation_row_does_not_derive_path_from_config(monkeypatch, tmp_path
     vm.clear_voice_path()
     vm.set_mode(vm.MODE_PIPECAT)
     row = _row(routing_mod.build_routing_board(), "conversation")
-    assert row["voice_path"] == "unknown"
+    assert row["voice_path"] == "pipecat (configured)"
+    assert row.get("severity") != "warn"
     vm.clear_session_override()
     vm.clear_voice_path()
     us._cache["key"] = None

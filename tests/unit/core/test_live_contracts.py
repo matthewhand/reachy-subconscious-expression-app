@@ -185,30 +185,63 @@ def test_conv_backend_roundtrip():
     assert got["connection_mode"] == "deployed"
 
 
-def test_voice_path_roundtrip_and_stale_unknown():
+def test_voice_path_roundtrip_and_live_pid_survives_90s():
     assert lc.read_voice_path() is None
-    assert lc.published_voice_path() == "unknown"
+    assert lc.published_voice_path() == "local (configured)"
     assert lc.write_voice_path(
         "pipecat_unavailable", reason="handshake timeout",
     )
     got = lc.read_voice_path()
     assert got["voice_path"] == "pipecat_unavailable"
     assert got["reason"] == "handshake timeout"
+    assert got["pid"] == os.getpid()
     assert isinstance(got["updated_at"], float)
     assert lc.published_voice_path() == "pipecat_unavailable"
+    # Repro: a 90 s conversation used to flip to unknown at stale_s=60.
+    # Writer pid is this process, so the live path stays visible.
     lc.write_voice_path(
-        "pipecat", reason="ready", updated_at=time.time() - 120,
+        "pipecat", reason="ready", updated_at=time.time() - 90,
     )
-    stale = lc.read_voice_path(stale_s=30)
+    snap = lc.read_voice_path(stale_s=60)
+    assert snap["voice_path"] == "pipecat"
+    assert lc.published_voice_path(stale_s=60) == "pipecat"
+
+
+def test_voice_path_dead_pid_shows_configured():
+    lc.write_voice_path(
+        "pipecat", reason="ready", updated_at=time.time() - 90, pid=999999,
+    )
+    stale = lc.read_voice_path(stale_s=60)
     assert stale["voice_path"] == "unknown"
     assert stale["reason"] == "stale"
-    assert lc.published_voice_path(stale_s=30) == "unknown"
+    assert lc.published_voice_path(stale_s=60) == "local (configured)"
 
 
-def test_voice_path_corrupt_is_unknown():
+def test_voice_path_missing_or_corrupt_shows_configured():
+    assert lc.read_voice_path() is None
+    assert lc.published_voice_path() == "local (configured)"
     lc.voice_path_file().write_text("{not json")
     assert lc.read_voice_path() is None
-    assert lc.published_voice_path() == "unknown"
+    assert lc.published_voice_path() == "local (configured)"
+
+
+def test_voice_path_configured_label_follows_voice_mode(tmp_path, monkeypatch):
+    from reachy_subconscious_expression_app.conversation import voice_mode as vm
+    from reachy_subconscious_expression_app.core import user_settings as us
+
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us-vp.json"))
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    vm.clear_session_override()
+    vm.clear_voice_path()
+    vm.set_mode(vm.MODE_PIPECAT)
+    assert lc.published_voice_path() == "pipecat (configured)"
+    vm.set_mode(vm.MODE_DIARIZE)
+    assert lc.published_voice_path() == "diarize (configured)"
+    vm.clear_session_override()
+    vm.clear_voice_path()
+    us._cache["key"] = None
+    us._cache["data"] = {}
 
 
 # --- conv pidfile -------------------------------------------------------

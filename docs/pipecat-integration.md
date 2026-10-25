@@ -153,10 +153,16 @@ verifying the server uses LAN-only models). Stages: `pipecat`, `diarize`.
 - Read-back: `report_settings` includes the live value. `/state` and
   `/routing` (conversation row) expose `voice_path` from the live
   contract `/tmp/reachy-voice-path.json` (`REACHY_VOICE_PATH_FILE`):
-  `pipecat` / `pipecat_unavailable` / `local` plus `reason` and
-  `updated_at`. The WebUI is a separate process and must not derive the
-  path from config. Stale after `REACHY_VOICE_PATH_STALE_S` (default 60 s)
-  reads as `unknown`.
+  `pipecat` / `pipecat_unavailable` / `local` plus `reason`, `updated_at`,
+  and the writer `pid`. The WebUI is a separate process and must not
+  derive the live path from config. The pipeline rewrites the file about
+  every 20 s while a session is live. A live writer pid keeps the
+  snapshot even past `REACHY_VOICE_PATH_STALE_S` (default 60 s), so a
+  conversation longer than 60 s stays `pipecat` / `local`. Missing,
+  corrupt, or dead-pid files do **not** show a bare `unknown`: they
+  show the configured path labelled as configured (`pipecat (configured)`,
+  `diarize (configured)`, or `local (configured)`). Live
+  `pipecat_unavailable` still surfaces as itself (warn on `/routing`).
 - Which diarizer: env `REACHY_DIARIZER` (`moss` \| `nemo`). Not a keyword.
 - Web UI editor is **not** in this phase.
 

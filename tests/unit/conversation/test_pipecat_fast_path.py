@@ -59,6 +59,7 @@ def _stub_modules(monkeypatch):
 @pytest.fixture
 def lp(monkeypatch, tmp_path):
     monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    monkeypatch.setenv("REACHY_VOICE_PATH_FILE", str(tmp_path / "voice-path.json"))
     us._cache["key"] = None
     us._cache["data"] = {}
     vm.clear_session_override()
@@ -642,3 +643,70 @@ async def test_diarize_unavailable_line_silent_during_quiet_hours(lp, monkeypatc
     h._stream_tts_sentence = speak
     await h._process_turn(b"\x00\x00" * 320)
     assert spoken == []
+
+
+@pytest.mark.asyncio
+async def test_voice_path_refresh_keeps_90s_session_visible(lp, monkeypatch):
+    """A conversation longer than the 60 s stale window must stay 'pipecat'."""
+    import time as _time
+
+    from reachy_subconscious_expression_app.core import live_contracts as lc
+
+    clock = {"t": 0.0}
+    monkeypatch.setattr(_time, "monotonic", lambda: clock["t"])
+    h = _handler(lp)
+    h._running = True
+    h._voice_session = vm.VoiceSession(
+        mode=vm.MODE_PIPECAT, path="pipecat", speak=None, fail_closed=False,
+    )
+    vm.record_voice_path("pipecat", reason="ready")
+    lc.write_voice_path(
+        "pipecat", reason="ready", updated_at=_time.time() - 90,
+    )
+    assert lc.published_voice_path(stale_s=60) == "pipecat"
+
+    class _Client:
+        ready = True
+
+        async def take_remote_pcm(self, timeout=0.1):
+            clock["t"] += 20.0
+            if clock["t"] >= 90.0:
+                h._running = False
+            return None
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.get_client",
+        lambda: _Client(),
+    )
+    import asyncio
+    await asyncio.wait_for(h._pump_pipecat_playback(), timeout=1.0)
+    snap = lc.read_voice_path(stale_s=60)
+    assert snap["voice_path"] == "pipecat"
+    assert float(snap["updated_at"]) > _time.time() - 5
+    assert lc.published_voice_path(stale_s=60) == "pipecat"
+
+
+@pytest.mark.asyncio
+async def test_local_turn_refreshes_voice_path(lp, monkeypatch):
+    import time as _time
+
+    from reachy_subconscious_expression_app.core import live_contracts as lc
+
+    clock = {"t": 0.0}
+    monkeypatch.setattr(_time, "monotonic", lambda: clock["t"])
+    h = _handler(lp)
+    h._voice_session = vm.VoiceSession(
+        mode=vm.MODE_LOCAL, path="local", speak=None, fail_closed=False,
+    )
+    vm.record_voice_path("local")
+    lc.write_voice_path("local", reason="default", updated_at=_time.time() - 90)
+
+    async def skip_stt(*a, **k):
+        return ""
+
+    h._transcribe_audio = skip_stt
+    clock["t"] = 25.0
+    await h._process_turn(b"\x00\x00" * 320)
+    snap = lc.read_voice_path(stale_s=60)
+    assert snap["voice_path"] == "local"
+    assert float(snap["updated_at"]) > _time.time() - 5

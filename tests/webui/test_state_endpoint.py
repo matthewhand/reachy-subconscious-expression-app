@@ -296,7 +296,7 @@ def test_state_auto_quiet_history_malformed_lines_are_skipped(
     assert {h["ts"] for h in hist} == {1.0, 2.0}
 
 
-def test_state_voice_path_is_unknown_without_contract(client):
+def test_state_voice_path_is_configured_without_contract(client):
     from reachy_subconscious_expression_app.conversation import voice_mode as vm
     from reachy_subconscious_expression_app.core import user_settings as us
 
@@ -306,7 +306,7 @@ def test_state_voice_path_is_unknown_without_contract(client):
     vm.clear_voice_path()
     r = client.get("/state")
     assert r.status_code == 200
-    assert r.json()["voice_path"] == "unknown"
+    assert r.json()["voice_path"] == "local (configured)"
 
 
 def test_state_voice_path_reads_published_contract(client):
