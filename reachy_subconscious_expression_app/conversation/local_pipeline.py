@@ -1159,19 +1159,37 @@ class LocalPipelineHandler(ConversationHandler):
         self._ensure_http_client()
         logger.info("Local pipeline HTTP client reset (%s)", why)
 
+    def _think_cue_policy(self) -> str:
+        """``skip`` | ``motion`` | ``full`` — Pipecat must not speak the filler."""
+        session = getattr(self, "_voice_session", None)
+        if session is None:
+            return "full"
+        path = getattr(session, "path", None)
+        if getattr(session, "fail_closed", False) or path == "pipecat_unavailable":
+            return "skip"
+        if path == "pipecat":
+            return "motion"
+        return "full"
+
     def _arm_think_cue(self) -> None:
         """Start the thinking cue on the shared turn lifecycle.
 
         Idempotent: a second call while the cue is already active (the
         pre-existing transcript hook after VAD end-of-speech) must not
-        cancel and restart the filler timer.
+        cancel and restart the filler timer. Fail-closed / unavailable
+        paths skip the cue entirely. The Pipecat path is head-only and
+        ends at first remote audio.
         """
         try:
+            policy = self._think_cue_policy()
+            if policy == "skip":
+                return
             from ..expression import think_cue as _think_cue
             already = _think_cue.is_active()
-            if not turn_lifecycle.note_end_of_speech(self._turn_lat):
+            sound = False if policy == "motion" else None
+            if not turn_lifecycle.note_end_of_speech(self._turn_lat, sound=sound):
                 return
-            if already:
+            if already or policy == "motion":
                 return
             task = getattr(self, "_think_filler_task", None)
             if task is not None and not task.done():
@@ -1530,6 +1548,13 @@ class LocalPipelineHandler(ConversationHandler):
         self._voice_fallback_spoken = True
         await self._stream_tts_sentence(line)
 
+    async def _speak_unavailable_line(self, line: str) -> None:
+        if not line or not self._fallback_playback_allowed():
+            if line and not self._fallback_playback_allowed():
+                logger.info("unavailable line skipped (asleep/locked/e-stop/quiet)")
+            return
+        await self._stream_tts_sentence(line)
+
     async def _queue_pipecat_playback(
         self, pcm: bytes, sample_rate: int, gen: Optional[int] = None,
     ) -> None:
@@ -1559,6 +1584,10 @@ class LocalPipelineHandler(ConversationHandler):
         await self.output_queue.put((src, chunk))
         self._note_tts_queued(int(samples.size), src)
 
+    def _mark_pipecat_unavailable(self, reason: str) -> None:
+        from . import voice_mode
+        self._voice_session = voice_mode.unavailable_pipecat_session(reason)
+
     async def _pump_pipecat_playback(self) -> None:
         try:
             from . import pipecat_client
@@ -1570,6 +1599,13 @@ class LocalPipelineHandler(ConversationHandler):
             if session is None or getattr(session, "path", None) != "pipecat":
                 break
             if not client.ready:
+                try:
+                    ready = await pipecat_client.wait_until_ready()
+                except Exception:
+                    ready = False
+                if ready:
+                    continue
+                self._mark_pipecat_unavailable("pipecat connection dropped")
                 break
             item = await client.take_remote_pcm(timeout=0.1)
             if item is None:
@@ -1640,7 +1676,7 @@ class LocalPipelineHandler(ConversationHandler):
             if session is not None and session.fail_closed:
                 line = session.speak or ""
                 if line:
-                    await self._stream_tts_sentence(line)
+                    await self._speak_unavailable_line(line)
                 return
             if session is not None and getattr(session, "path", None) in (
                 "pipecat", "pipecat_unavailable",
@@ -1655,7 +1691,7 @@ class LocalPipelineHandler(ConversationHandler):
                 try:
                     result = await diarizer.get_diarizer().diarize_wav(wav_bytes)
                 except diarizer.DiarizerUnavailable:
-                    await self._stream_tts_sentence(voice_mode.DIARIZE_UNAVAILABLE_LINE)
+                    await self._speak_unavailable_line(voice_mode.DIARIZE_UNAVAILABLE_LINE)
                     return
                 transcript = (result.text_for_llm or "").strip()
                 if not transcript:

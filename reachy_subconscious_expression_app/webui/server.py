@@ -1248,8 +1248,10 @@ def _state_processing_plan() -> dict:
 
 
 def _state_voice_path() -> str:
-    from reachy_subconscious_expression_app.conversation.voice_mode import voice_path
-    return voice_path()
+    from reachy_subconscious_expression_app.core.live_contracts import (
+        published_voice_path,
+    )
+    return published_voice_path()
 
 
 def _state_think_cue() -> dict:

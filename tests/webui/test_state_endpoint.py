@@ -296,7 +296,7 @@ def test_state_auto_quiet_history_malformed_lines_are_skipped(
     assert {h["ts"] for h in hist} == {1.0, 2.0}
 
 
-def test_state_voice_path_is_local_by_default(client):
+def test_state_voice_path_is_unknown_without_contract(client):
     from reachy_subconscious_expression_app.conversation import voice_mode as vm
     from reachy_subconscious_expression_app.core import user_settings as us
 
@@ -306,23 +306,18 @@ def test_state_voice_path_is_local_by_default(client):
     vm.clear_voice_path()
     r = client.get("/state")
     assert r.status_code == 200
-    assert r.json()["voice_path"] == "local"
+    assert r.json()["voice_path"] == "unknown"
 
 
-def test_state_voice_path_surfaces_pipecat_unavailable(client, monkeypatch, tmp_path):
+def test_state_voice_path_reads_published_contract(client):
     from reachy_subconscious_expression_app.conversation import voice_mode as vm
-    from reachy_subconscious_expression_app.core import user_settings as us
+    from reachy_subconscious_expression_app.core import live_contracts
 
-    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us-state.json"))
-    us._cache["key"] = None
-    us._cache["data"] = {}
-    vm.clear_session_override()
     vm.clear_voice_path()
-    vm.set_mode(vm.MODE_PIPECAT)
+    live_contracts.write_voice_path(
+        "pipecat_unavailable", reason="handshake timeout",
+    )
     r = client.get("/state")
     assert r.status_code == 200
     assert r.json()["voice_path"] == "pipecat_unavailable"
-    vm.clear_session_override()
     vm.clear_voice_path()
-    us._cache["key"] = None
-    us._cache["data"] = {}

@@ -90,19 +90,30 @@ def clear_session_override() -> None:
 def clear_voice_path() -> None:
     global _last_voice_path
     _last_voice_path = None
+    try:
+        from ..core import live_contracts
+        live_contracts.clear_voice_path()
+    except Exception:
+        pass
 
 
-def record_voice_path(path: str | None) -> None:
+def record_voice_path(path: str | None, *, reason: str = "") -> None:
     global _last_voice_path
     _last_voice_path = path
+    if not path:
+        return
+    try:
+        from ..core import live_contracts
+        live_contracts.write_voice_path(path, reason=reason)
+    except Exception:
+        pass
 
 
 def voice_path() -> str:
-    """Live or resolved path for /routing and /state.
+    """In-process path: last primed session, else the resolved config.
 
-    A primed conversation records the path it actually took. Otherwise
-    this re-resolves the configured session so an unset Pipecat path
-    shows ``pipecat_unavailable`` before anyone speaks.
+    The WebUI is a separate process and must read
+    ``live_contracts.published_voice_path()`` instead.
     """
     if _last_voice_path:
         return _last_voice_path
@@ -195,7 +206,7 @@ def unavailable_pipecat_session(reason: str = "pipecat unavailable") -> VoiceSes
             mode=MODE_PIPECAT, path=PATH_PIPECAT_UNAVAILABLE, speak=None,
             fail_closed=True, log=reason,
         )
-    record_voice_path(session.path)
+    record_voice_path(session.path, reason=reason)
     return session
 
 

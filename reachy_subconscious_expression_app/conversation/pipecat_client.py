@@ -206,7 +206,7 @@ def ready_timeout_s() -> float:
     except ValueError:
         return DEFAULT_READY_TIMEOUT_S
     if val < 0:
-        return DEFAULT_READY_TIMEOUT_S
+        return 0.0
     return val
 
 

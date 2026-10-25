@@ -157,6 +157,18 @@ def test_motion_only_does_not_schedule_filler():
     assert played == []
 
 
+def test_start_sound_false_keeps_head_but_no_filler():
+    _awake_motors()
+    us.set_value("think_cue_lan", "motion+sound")
+    ps.set_scope("lan")
+    assert tc.start(_lat(), now=0.0, sound=False) is True
+    assert tc.is_active() is True
+    assert tc.want_sound() is False
+    played = []
+    assert tc.maybe_play_filler(now=5.0, play_fn=played.append) is False
+    assert played == []
+
+
 def test_stop_on_first_audio_returns_antennas_neutral(caplog):
     _awake_motors()
     ps.set_scope("lan")

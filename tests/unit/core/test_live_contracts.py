@@ -21,6 +21,7 @@ def _isolate_paths(tmp_path, monkeypatch):
     monkeypatch.setenv("REACHY_GUARDIAN_STATE_FILE", str(tmp_path / "guardian.json"))
     monkeypatch.setenv("REACHY_TRANSCRIPT_FILE", str(tmp_path / "transcript.jsonl"))
     monkeypatch.setenv("REACHY_CONV_BACKEND_FILE", str(tmp_path / "conv.json"))
+    monkeypatch.setenv("REACHY_VOICE_PATH_FILE", str(tmp_path / "voice-path.json"))
     monkeypatch.setenv("REACHY_CONV_PIDFILE", str(tmp_path / "conv.pid"))
     monkeypatch.setenv("REACHY_GUARDIAN_REQUEST_FILE", str(tmp_path / "req.txt"))
     monkeypatch.setenv("REACHY_LOOK_AT_REQUEST_FILE", str(tmp_path / "look-req.json"))
@@ -182,6 +183,32 @@ def test_conv_backend_roundtrip():
     assert got["backend"] == "huggingface"
     assert got["display"] == "Hugging Face"
     assert got["connection_mode"] == "deployed"
+
+
+def test_voice_path_roundtrip_and_stale_unknown():
+    assert lc.read_voice_path() is None
+    assert lc.published_voice_path() == "unknown"
+    assert lc.write_voice_path(
+        "pipecat_unavailable", reason="handshake timeout",
+    )
+    got = lc.read_voice_path()
+    assert got["voice_path"] == "pipecat_unavailable"
+    assert got["reason"] == "handshake timeout"
+    assert isinstance(got["updated_at"], float)
+    assert lc.published_voice_path() == "pipecat_unavailable"
+    lc.write_voice_path(
+        "pipecat", reason="ready", updated_at=time.time() - 120,
+    )
+    stale = lc.read_voice_path(stale_s=30)
+    assert stale["voice_path"] == "unknown"
+    assert stale["reason"] == "stale"
+    assert lc.published_voice_path(stale_s=30) == "unknown"
+
+
+def test_voice_path_corrupt_is_unknown():
+    lc.voice_path_file().write_text("{not json")
+    assert lc.read_voice_path() is None
+    assert lc.published_voice_path() == "unknown"
 
 
 # --- conv pidfile -------------------------------------------------------

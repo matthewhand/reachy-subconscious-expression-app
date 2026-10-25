@@ -277,7 +277,7 @@ def test_conversation_corrupt_contract_falls_back(monkeypatch):
     assert row["active_backend"] == "huggingface"
 
 
-def test_conversation_row_includes_voice_path_local_by_default():
+def test_conversation_row_voice_path_unknown_without_contract():
     from reachy_subconscious_expression_app.conversation import voice_mode as vm
     from reachy_subconscious_expression_app.core import user_settings as us
 
@@ -286,10 +286,11 @@ def test_conversation_row_includes_voice_path_local_by_default():
     vm.clear_session_override()
     vm.clear_voice_path()
     row = _row(routing_mod.build_routing_board(), "conversation")
-    assert row["voice_path"] == "local"
+    assert row["voice_path"] == "unknown"
 
 
-def test_conversation_row_surfaces_pipecat_unavailable(monkeypatch, tmp_path):
+def test_conversation_row_does_not_derive_path_from_config(monkeypatch, tmp_path):
+    """WebUI is a separate process — set_voice_mode alone must not invent a path."""
     from reachy_subconscious_expression_app.conversation import voice_mode as vm
     from reachy_subconscious_expression_app.core import user_settings as us
 
@@ -300,12 +301,24 @@ def test_conversation_row_surfaces_pipecat_unavailable(monkeypatch, tmp_path):
     vm.clear_voice_path()
     vm.set_mode(vm.MODE_PIPECAT)
     row = _row(routing_mod.build_routing_board(), "conversation")
-    assert row["voice_path"] == vm.PATH_PIPECAT_UNAVAILABLE
-    assert row.get("severity") == "warn"
+    assert row["voice_path"] == "unknown"
     vm.clear_session_override()
     vm.clear_voice_path()
     us._cache["key"] = None
     us._cache["data"] = {}
+
+
+def test_conversation_row_surfaces_published_pipecat_unavailable():
+    from reachy_subconscious_expression_app.conversation import voice_mode as vm
+
+    vm.clear_voice_path()
+    live_contracts.write_voice_path(
+        "pipecat_unavailable", reason="handshake timeout",
+    )
+    row = _row(routing_mod.build_routing_board(), "conversation")
+    assert row["voice_path"] == "pipecat_unavailable"
+    assert row.get("severity") == "warn"
+    vm.clear_voice_path()
 
 
 # ---------- wakeword/STT probe ----------------------------------------------

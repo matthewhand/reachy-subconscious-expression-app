@@ -158,12 +158,14 @@ def _probe_conversation() -> dict:
     from reachy_subconscious_expression_app.core import live_contracts
 
     data = live_contracts.read_conv_backend()
-    voice_path = "local"
+    voice_path = "unknown"
     try:
-        from reachy_subconscious_expression_app.conversation import voice_mode
-        voice_path = voice_mode.voice_path()
+        from reachy_subconscious_expression_app.core.live_contracts import (
+            published_voice_path,
+        )
+        voice_path = published_voice_path()
     except Exception:
-        voice_path = "local"
+        voice_path = "unknown"
     extra = {}
     if voice_path == "pipecat_unavailable":
         extra["severity"] = "warn"

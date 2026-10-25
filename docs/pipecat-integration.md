@@ -151,8 +151,12 @@ verifying the server uses LAN-only models). Stages: `pipecat`, `diarize`.
   The model must pick the enum, not parse keywords.
 - Persist: `user_settings.voice_mode` (allow-listed; no URLs or keys).
 - Read-back: `report_settings` includes the live value. `/state` and
-  `/routing` (conversation row) expose `voice_path` (`local` / `pipecat` /
-  `diarize` / `blocked` / `pipecat_unavailable`).
+  `/routing` (conversation row) expose `voice_path` from the live
+  contract `/tmp/reachy-voice-path.json` (`REACHY_VOICE_PATH_FILE`):
+  `pipecat` / `pipecat_unavailable` / `local` plus `reason` and
+  `updated_at`. The WebUI is a separate process and must not derive the
+  path from config. Stale after `REACHY_VOICE_PATH_STALE_S` (default 60 s)
+  reads as `unknown`.
 - Which diarizer: env `REACHY_DIARIZER` (`moss` \| `nemo`). Not a keyword.
 - Web UI editor is **not** in this phase.
 
@@ -185,6 +189,9 @@ voice_mode=pipecat_fast
           /routing and /state, do not run local STT/LLM/TTS, no spoken line.
       Subsequent conversations re-check ready (no process-lifetime sticky
       fallback or sticky unavailable).
+      Think cue: fail-closed / pipecat_unavailable skip it entirely (no
+      spoken filler). A live pipecat path may tilt the head only; that
+      cue ends at first remote audio so it never talks over the reply.
       lan/device without LAN_ONLY / ALLOW_CLOUD = cloud egress, same rule.
       never require a diarizer because this mode was chosen.
 

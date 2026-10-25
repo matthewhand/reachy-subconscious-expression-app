@@ -24,6 +24,7 @@ Contracts
 guardian state   /tmp/reachy-guardian-state.json   {state, wake_word_armed, since_ts, updated_at}
 transcript feed  /tmp/reachy-transcript.jsonl       one JSON object per line (bounded, newest kept)
 conv backend     /tmp/reachy-conv-backend.json      {backend, display, model, connection_mode, updated_at}
+voice path       /tmp/reachy-voice-path.json        {voice_path, reason, updated_at}
 conv pidfile     /tmp/reachy-conv.pid               bare PID int (for terminate-conversation)
 control channel  /tmp/reachy-guardian-request.txt   one verb per write (shared with the M8 sleep/wake routes)
 camera frame     /tmp/reachy-camera-frame.jpg        latest JPEG (Guard mode live view, atomic binary)
@@ -88,7 +89,10 @@ except ImportError:  # pragma: no cover — non-POSIX; best-effort
 GUARDIAN_STATE_FILE_DEFAULT = default_for("guardian_state")
 TRANSCRIPT_FILE_DEFAULT = default_for("transcript")
 CONV_BACKEND_FILE_DEFAULT = default_for("conv_backend")
+VOICE_PATH_FILE_DEFAULT = default_for("voice_path")
 CONV_PIDFILE_DEFAULT = default_for("conv_pid")
+VOICE_PATH_STALE_S = 60.0
+VOICE_PATH_STALE_ENV = "REACHY_VOICE_PATH_STALE_S"
 GUARDIAN_REQUEST_FILE_DEFAULT = default_for("guardian_request")
 # M86 (Guard mode) — latest camera JPEG the guardian publishes for the WebUI.
 CAMERA_FRAME_FILE_DEFAULT = default_for("camera_frame")
@@ -230,6 +234,10 @@ def transcript_file() -> Path:
 
 def conv_backend_file() -> Path:
     return path_for("conv_backend")
+
+
+def voice_path_file() -> Path:
+    return path_for("voice_path")
 
 
 def conv_pidfile() -> Path:
@@ -779,6 +787,85 @@ def read_conv_backend(path: Path | None = None) -> dict[str, Any] | None:
         return data if isinstance(data, dict) else None
     except Exception:
         return None
+
+
+def voice_path_stale_s() -> float:
+    raw = (os.environ.get(VOICE_PATH_STALE_ENV) or "").strip()
+    if not raw:
+        return VOICE_PATH_STALE_S
+    try:
+        val = float(raw)
+    except ValueError:
+        return VOICE_PATH_STALE_S
+    return val if val >= 0 else VOICE_PATH_STALE_S
+
+
+def write_voice_path(
+    path: str,
+    *,
+    reason: str = "",
+    updated_at: float | None = None,
+    file: Path | None = None,
+) -> bool:
+    """Publish the live voice path for the WebUI (separate process)."""
+    payload = {
+        "voice_path": str(path),
+        "reason": str(reason or ""),
+        "updated_at": float(updated_at) if updated_at is not None else time.time(),
+    }
+    return _atomic_write_json(file or voice_path_file(), payload)
+
+
+def read_voice_path(
+    *,
+    stale_s: float | None = None,
+    now: float | None = None,
+    path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Live voice-path snapshot. Missing/corrupt → None; stale → unknown."""
+    p = path or voice_path_file()
+    try:
+        if not p.exists():
+            return None
+        data = json.loads(p.read_text())
+        if not isinstance(data, dict):
+            return None
+    except Exception:
+        return None
+    limit = voice_path_stale_s() if stale_s is None else float(stale_s)
+    ts = data.get("updated_at")
+    try:
+        age = (time.time() if now is None else float(now)) - float(ts)
+    except (TypeError, ValueError):
+        age = limit + 1.0
+    if limit >= 0 and age > limit:
+        return {
+            "voice_path": "unknown",
+            "reason": "stale",
+            "updated_at": ts,
+        }
+    return data
+
+
+def published_voice_path(
+    *,
+    stale_s: float | None = None,
+    now: float | None = None,
+    path: Path | None = None,
+) -> str:
+    snap = read_voice_path(stale_s=stale_s, now=now, path=path)
+    if not snap:
+        return "unknown"
+    raw = str(snap.get("voice_path") or "").strip() or "unknown"
+    return raw
+
+
+def clear_voice_path(path: Path | None = None) -> None:
+    p = path or voice_path_file()
+    try:
+        p.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 # --- conv pidfile (for terminate-conversation) --------------------------

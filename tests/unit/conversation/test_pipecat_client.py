@@ -65,6 +65,16 @@ def test_ready_timeout_defaults_to_five_seconds(monkeypatch):
     assert pc.ready_timeout_s() == 2.5
     monkeypatch.setenv("REACHY_PIPECAT_READY_TIMEOUT_S", "nope")
     assert pc.ready_timeout_s() == 5.0
+    monkeypatch.setenv("REACHY_PIPECAT_READY_TIMEOUT_S", "-1")
+    assert pc.ready_timeout_s() == 0.0
+
+
+@pytest.mark.asyncio
+async def test_negative_timeout_means_no_wait():
+    import time
+    t0 = time.monotonic()
+    assert await pc.wait_until_ready(timeout=-1) is False
+    assert time.monotonic() - t0 < 0.2
 
 
 @pytest.mark.asyncio
