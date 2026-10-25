@@ -709,6 +709,18 @@ def _try_strip_wav_header(buf: bytearray) -> tuple[bool, int | None]:
     return True, sample_rate
 
 
+PIPECAT_MAX_DROPS_ENV = "REACHY_PIPECAT_MAX_DROPS_PER_CHAT"
+DEFAULT_PIPECAT_MAX_DROPS = 3
+
+
+def _pipecat_max_drops_per_chat() -> int:
+    raw = (os.environ.get(PIPECAT_MAX_DROPS_ENV) or "").strip()
+    try:
+        return max(0, int(raw)) if raw else DEFAULT_PIPECAT_MAX_DROPS
+    except ValueError:
+        return DEFAULT_PIPECAT_MAX_DROPS
+
+
 class LocalPipelineHandler(ConversationHandler):
     """Realtime conversation handler driving local STT, LLM, and TTS pipelines."""
 
@@ -1627,6 +1639,11 @@ class LocalPipelineHandler(ConversationHandler):
             client = pipecat_client.get_client()
         except Exception:
             return
+        # Per-chat drop budget: each reconnect resets the client's own
+        # attempt count, so without this a session that keeps dying
+        # reconnects forever and the robot never sleeps or re-arms wake.
+        drops = 0
+        max_drops = _pipecat_max_drops_per_chat()
         while self._running:
             session = getattr(self, "_voice_session", None)
             if session is None or getattr(session, "path", None) != "pipecat":
@@ -1660,8 +1677,19 @@ class LocalPipelineHandler(ConversationHandler):
                         logger.exception("pipecat reconnect after drop failed")
                         recovered = False
                 if recovered:
-                    logger.error("pipecat client: reconnected after drop")
-                    continue
+                    drops += 1
+                    if drops <= max_drops:
+                        logger.error(
+                            "pipecat client: reconnected after drop (%s/%s this chat)",
+                            drops, max_drops,
+                        )
+                        continue
+                    logger.error(
+                        "pipecat client: %s drops this chat; giving up and sleeping",
+                        drops,
+                    )
+                    await self._abandon_dead_pipecat("pipecat connection keeps dropping")
+                    break
                 await self._abandon_dead_pipecat("pipecat connection dropped")
                 break
             item = await client.take_remote_pcm(timeout=0.1)
