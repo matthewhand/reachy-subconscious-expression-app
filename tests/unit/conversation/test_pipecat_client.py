@@ -2,12 +2,156 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from reachy_subconscious_expression_app.conversation import pipecat_client as pc
 from reachy_subconscious_expression_app.conversation import voice_mode as vm
 from reachy_subconscious_expression_app.core import processing_scope as ps
 from reachy_subconscious_expression_app.core import user_settings as us
+
+APPLICATION_MLINE = "m=application 9 UDP/DTLS/SCTP webrtc-datachannel"
+
+
+class _Resp:
+    def __init__(self, status, payload):
+        self.status_code = status
+        self._payload = payload
+        self.text = str(payload)
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(self.text)
+
+
+class _FakeChannel:
+    def __init__(self):
+        self.readyState = "connecting"
+        self._handlers = {}
+        self.sent = []
+
+    def on(self, name):
+        def deco(fn):
+            self._handlers[name] = fn
+            return fn
+        return deco
+
+    def send(self, message):
+        self.sent.append(message)
+
+    def close(self):
+        self.readyState = "closed"
+        handler = self._handlers.get("close")
+        if handler is not None:
+            handler()
+
+    def fire(self, name, *args):
+        handler = self._handlers.get(name)
+        if handler is None:
+            return None
+        return handler(*args)
+
+
+class _OfferPC:
+    """Peer that records data-channel vs offer order and builds an SDP m-line."""
+
+    def __init__(self, *, sdp="v=0"):
+        self.localDescription = type("D", (), {"sdp": sdp, "type": "offer"})()
+        self._handlers = {}
+        self.call_order: list[str] = []
+        self.dc_calls: list[dict] = []
+        self.channel = _FakeChannel()
+
+    def addTransceiver(self, *a, **k):
+        return None
+
+    def addTrack(self, *a, **k):
+        return None
+
+    def on(self, name):
+        def deco(fn):
+            self._handlers[name] = fn
+            return fn
+        return deco
+
+    def createDataChannel(self, label, ordered=True, **k):
+        self.call_order.append("createDataChannel")
+        self.dc_calls.append({"label": label, "ordered": ordered, **k})
+        sdp = getattr(self.localDescription, "sdp", "v=0") or "v=0"
+        if "m=application" not in sdp:
+            sdp = sdp.rstrip() + "\r\n" + APPLICATION_MLINE + "\r\n"
+            self.localDescription = type("D", (), {"sdp": sdp, "type": "offer"})()
+        return self.channel
+
+    async def createOffer(self):
+        self.call_order.append("createOffer")
+        return self.localDescription
+
+    async def setLocalDescription(self, desc):
+        self.localDescription = desc
+        handler = self._handlers.get("icecandidate")
+        if handler is None:
+            return
+        cand = type("C", (), {
+            "candidate": "candidate:1 1 UDP 2130706431 127.0.0.1 9 typ host",
+            "sdpMid": "0",
+            "sdpMLineIndex": 0,
+        })()
+        maybe = handler(cand)
+        if hasattr(maybe, "__await__"):
+            await maybe
+
+    async def setRemoteDescription(self, desc):
+        self.remoteDescription = desc
+
+    async def close(self):
+        return None
+
+
+def _runner_client(posted: list[dict] | None = None):
+    posted = posted if posted is not None else []
+
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, **k):
+            return _Resp(200, {"status": "ready", "transports": ["webrtc"]})
+
+        async def post(self, url, **k):
+            if str(url).endswith("/start"):
+                return _Resp(200, {"sessionId": "sess-1"})
+            body = k.get("json") or {}
+            posted.append(body)
+            return _Resp(200, {
+                "sdp": body.get("sdp") or "v=0",
+                "type": "answer",
+                "pc_id": "pc-1",
+            })
+
+        async def patch(self, url, **k):
+            return _Resp(200, {"status": "success"})
+
+    return _Client
+
+
+async def _wait_ready(client, *, ticks=50):
+    import asyncio
+    for _ in range(ticks):
+        if client.ready:
+            return True
+        await asyncio.sleep(0.01)
+    return bool(client.ready)
 
 
 @pytest.fixture(autouse=True)
@@ -155,8 +299,6 @@ async def test_handshake_uses_status_start_offer(monkeypatch):
 
     monkeypatch.setattr(pc.httpx, "AsyncClient", _Client)
 
-    created = {}
-
     class _FakePC:
         def __init__(self):
             self.localDescription = type("D", (), {"sdp": "v=0", "type": "offer"})()
@@ -173,6 +315,9 @@ async def test_handshake_uses_status_start_offer(monkeypatch):
                 self._handlers[name] = fn
                 return fn
             return deco
+
+        def createDataChannel(self, label, ordered=True, **k):
+            return _FakeChannel()
 
         async def createOffer(self):
             return self.localDescription
@@ -277,6 +422,9 @@ async def test_handshake_without_remote_sdp_is_not_ready(monkeypatch):
         def addTrack(self, *a, **k):
             return None
 
+        def createDataChannel(self, label, ordered=True, **k):
+            return _FakeChannel()
+
         async def createOffer(self):
             return self.localDescription
 
@@ -376,6 +524,9 @@ async def test_handshake_uses_one_audio_sender_and_sends_ice(monkeypatch):
                 self._handlers[name] = fn
                 return fn
             return deco
+
+        def createDataChannel(self, label, ordered=True, **k):
+            return _FakeChannel()
 
         async def createOffer(self):
             return self.localDescription
@@ -576,3 +727,240 @@ async def test_real_opus_roundtrip_is_960_samples_per_20ms():
     assert int(decoded[0].sample_rate) == 48000
     duration_s = mono.size / 48000.0
     assert abs(duration_s - 0.02) < 1e-9
+
+
+def test_sdp_application_helper_detects_mline():
+    assert pc.sdp_has_application_mline(f"v=0\r\n{APPLICATION_MLINE}\r\n")
+    assert not pc.sdp_has_application_mline("v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n")
+
+
+def test_attach_data_channel_is_chat_ordered_and_before_offer():
+    peer = _OfferPC()
+    channel = pc.attach_data_channel(peer)
+    assert channel is peer.channel
+    assert peer.dc_calls[0]["label"] == pc.DATA_CHANNEL_LABEL
+    assert peer.dc_calls[0]["ordered"] is True
+    assert peer.call_order == ["createDataChannel"]
+    offer_sdp = peer.localDescription.sdp
+    assert pc.sdp_has_application_mline(offer_sdp)
+
+
+def test_attach_data_channel_raises_when_peer_cannot_create():
+    with pytest.raises(pc.DataChannelFailed):
+        pc.attach_data_channel(object())
+
+
+def test_attach_data_channel_raises_when_create_fails():
+    class _Broken:
+        def createDataChannel(self, *a, **k):
+            raise RuntimeError("sctp unavailable")
+
+    with pytest.raises(pc.DataChannelFailed, match="sctp unavailable"):
+        pc.attach_data_channel(_Broken())
+
+
+def test_attach_data_channel_type_error_is_not_retried():
+    """Any TypeError from createDataChannel is a failure, not a silent retry."""
+    calls: list[tuple] = []
+
+    class _Broken:
+        def createDataChannel(self, *a, **k):
+            calls.append((a, k))
+            raise TypeError("internal type bug")
+
+    with pytest.raises(pc.DataChannelFailed, match="internal type bug"):
+        pc.attach_data_channel(_Broken())
+    assert len(calls) == 1
+    assert calls[0][1].get("ordered") is True
+
+
+@pytest.mark.asyncio
+async def test_offer_sdp_contains_application_section(monkeypatch):
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, "http://pipecat-host.lan:8186")
+    monkeypatch.setenv("REACHY_PIPECAT_LAN_ONLY", "1")
+    ps.set_scope("lan")
+
+    posted: list[dict] = []
+    fake = _OfferPC()
+    monkeypatch.setattr(pc.httpx, "AsyncClient", _runner_client(posted))
+    monkeypatch.setattr(pc, "_new_peer_connection", lambda ice=None: fake)
+    monkeypatch.setattr(pc, "_new_mic_track", lambda q: object())
+    monkeypatch.setattr(pc, "aiortc_available", lambda: True)
+
+    client = pc.PipecatClient()
+    await client.ensure_running()
+    assert await _wait_ready(client)
+    assert posted
+    assert pc.sdp_has_application_mline(posted[0].get("sdp") or "")
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_data_channel_created_before_offer(monkeypatch):
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, "http://pipecat-host.lan:8186")
+    monkeypatch.setenv("REACHY_PIPECAT_LAN_ONLY", "1")
+    ps.set_scope("lan")
+
+    fake = _OfferPC()
+    monkeypatch.setattr(pc.httpx, "AsyncClient", _runner_client())
+    monkeypatch.setattr(pc, "_new_peer_connection", lambda ice=None: fake)
+    monkeypatch.setattr(pc, "_new_mic_track", lambda q: object())
+    monkeypatch.setattr(pc, "aiortc_available", lambda: True)
+
+    client = pc.PipecatClient()
+    await client.ensure_running()
+    assert await _wait_ready(client)
+    assert fake.call_order[:2] == ["createDataChannel", "createOffer"]
+    assert fake.dc_calls[0]["label"] == "chat"
+    assert fake.dc_calls[0]["ordered"] is True
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_data_channel_create_failure_is_error_audio_still_ready(
+    monkeypatch, caplog,
+):
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, "http://pipecat-host.lan:8186")
+    monkeypatch.setenv("REACHY_PIPECAT_LAN_ONLY", "1")
+    ps.set_scope("lan")
+
+    class _NoChannel(_OfferPC):
+        def createDataChannel(self, *a, **k):
+            self.call_order.append("createDataChannel")
+            raise RuntimeError("datachannel rejected")
+
+    fake = _NoChannel()
+    monkeypatch.setattr(pc.httpx, "AsyncClient", _runner_client())
+    monkeypatch.setattr(pc, "_new_peer_connection", lambda ice=None: fake)
+    monkeypatch.setattr(pc, "_new_mic_track", lambda q: object())
+    monkeypatch.setattr(pc, "aiortc_available", lambda: True)
+
+    client = pc.PipecatClient()
+    with caplog.at_level(logging.ERROR, logger=pc.logger.name):
+        await client.ensure_running()
+        assert await _wait_ready(client)
+    assert client.ready
+    text = caplog.text.lower()
+    assert "data channel" in text
+    assert "error" in text or "failed" in text
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_data_channel_error_event_is_logged_not_silent(caplog):
+    peer = _OfferPC()
+    channel = pc.attach_data_channel(peer)
+    with caplog.at_level(logging.ERROR, logger=pc.logger.name):
+        channel.fire("error", RuntimeError("sctp reset"))
+    assert "data channel" in caplog.text.lower()
+    assert "sctp reset" in caplog.text.lower()
+
+
+@pytest.mark.asyncio
+async def test_ice_apply_proceeds_once_host_candidate_is_ready():
+    """Full ICE gather can stall; host/trickle is enough on a LAN."""
+    import asyncio
+    import time
+
+    class _SlowGather(_OfferPC):
+        def __init__(self):
+            super().__init__()
+            self.gather_slept = False
+
+        async def setLocalDescription(self, desc):
+            self.localDescription = desc
+            handler = self._handlers.get("icecandidate")
+            if handler is not None:
+                cand = type("C", (), {
+                    "candidate": "candidate:1 1 UDP 2130706431 127.0.0.1 9 typ host",
+                    "sdpMid": "0",
+                    "sdpMLineIndex": 0,
+                })()
+                maybe = handler(cand)
+                if hasattr(maybe, "__await__"):
+                    await maybe
+            await asyncio.sleep(2.0)
+            self.gather_slept = True
+
+    peer = _SlowGather()
+    ice: list[dict] = []
+
+    @peer.on("icecandidate")
+    def _on_ice(candidate):
+        payload = pc.ice_candidate_dict(candidate)
+        if payload:
+            ice.append(payload)
+
+    t0 = time.monotonic()
+    await pc.apply_local_offer(peer, peer.localDescription, ice_candidates=ice)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 1.0
+    assert ice and "typ host" in (ice[0].get("candidate") or "")
+    assert peer.gather_slept is False
+    leftover = getattr(peer, "_ice_gather_task", None)
+    if leftover is not None and not leftover.done():
+        leftover.cancel()
+        try:
+            await leftover
+        except (asyncio.CancelledError, Exception):
+            pass
+
+
+@pytest.mark.asyncio
+async def test_late_set_local_failure_after_host_ice_is_logged(caplog):
+    import asyncio
+
+    class _FailLater(_OfferPC):
+        async def setLocalDescription(self, desc):
+            self.localDescription = desc
+            handler = self._handlers.get("icecandidate")
+            if handler is not None:
+                cand = type("C", (), {
+                    "candidate": "candidate:1 1 UDP 2130706431 127.0.0.1 9 typ host",
+                    "sdpMid": "0",
+                    "sdpMLineIndex": 0,
+                })()
+                maybe = handler(cand)
+                if hasattr(maybe, "__await__"):
+                    await maybe
+            await asyncio.sleep(0.2)
+            raise RuntimeError("gather exploded")
+
+    peer = _FailLater()
+    ice: list[dict] = []
+
+    @peer.on("icecandidate")
+    def _on_ice(candidate):
+        payload = pc.ice_candidate_dict(candidate)
+        if payload:
+            ice.append(payload)
+
+    with caplog.at_level(logging.ERROR, logger=pc.logger.name):
+        await pc.apply_local_offer(peer, peer.localDescription, ice_candidates=ice)
+        leftover = getattr(peer, "_ice_gather_task", None)
+        if leftover is not None:
+            try:
+                await leftover
+            except Exception:
+                pass
+    text = caplog.text.lower()
+    assert "setlocaldescription" in text or "early ice" in text
+    assert "gather exploded" in text
+
+
+@pytest.mark.asyncio
+async def test_real_aiortc_offer_includes_application_mline():
+    pytest.importorskip("aiortc")
+    from aiortc import RTCPeerConnection
+
+    peer = RTCPeerConnection()
+    try:
+        peer.addTransceiver("audio", direction="sendrecv")
+        pc.attach_data_channel(peer)
+        offer = await peer.createOffer()
+        assert pc.sdp_has_application_mline(offer.sdp)
+    finally:
+        await peer.close()

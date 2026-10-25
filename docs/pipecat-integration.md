@@ -275,9 +275,13 @@ Handshake the client performs (no STUN/TURN unless the runner returns
 1. `GET /status` — refuse if `webrtc` is not listed.
 2. `POST /start` with `transport=webrtc` and `body={voice_mode, persona, …}`.
 3. Create an `RTCPeerConnection`, add a send audio track (PCM resampled
-   16 kHz → 48 kHz; Opus by the stack), create an SDP offer.
+   16 kHz → 48 kHz; Opus by the stack), then `createDataChannel("chat",
+   ordered=True)` **before** `createOffer` so the SDP includes
+   `m=application` (Pipecat SmallWebRTC / RTVI). A channel failure is
+   logged ERROR and does not fail audio.
 4. `POST /api/offer` (or `/sessions/{sessionId}/api/offer`) with
-   `{sdp, type:"offer", request_data}`.
+   `{sdp, type:"offer", request_data}` once a host ICE candidate is in
+   (do not wait for a full STUN gather on a LAN).
 5. `PATCH /api/offer` with gathered host candidates.
 6. Stream mic; play inbound audio. RTVI is present on the runner but
    not required for audio-only.
