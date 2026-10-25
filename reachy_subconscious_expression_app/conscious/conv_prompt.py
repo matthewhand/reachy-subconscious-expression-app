@@ -141,7 +141,14 @@ def filter_instructions(text: str) -> str:
             continue
         kept.append(line)
     body = "\n".join(kept).rstrip()
-    return f"{body}\n\n{_OVERRIDE_CLAUSE}\n"
+    text = f"{body}\n\n{_OVERRIDE_CLAUSE}\n"
+    try:
+        from ..tts.speech_text import SPEECH_STYLE_LINE
+        if SPEECH_STYLE_LINE not in text:
+            text = f"{text.rstrip()}\n\n{SPEECH_STYLE_LINE}\n"
+    except Exception:
+        pass
+    return text
 
 
 # M43 — one-line hint that the default persona (Nabu) carries the
