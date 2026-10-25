@@ -133,6 +133,8 @@ REACHY_PIPECAT_TRANSPORT=smallwebrtc
 REACHY_PIPECAT_LAN_ONLY=0
 REACHY_PIPECAT_FALLBACK=none
 REACHY_PIPECAT_READY_TIMEOUT_S=5
+REACHY_PIPECAT_RECONNECT=2
+REACHY_PIPECAT_RECONNECT_BACKOFF_S=0.4
 REACHY_DIARIZER=moss
 REACHY_DIARIZE_MOSS_MODEL=moss-diarize
 REACHY_DIARIZE_DISCOVERY_URL=http://<diarize-host>:7861/connect
@@ -195,6 +197,14 @@ voice_mode=pipecat_fast
           /routing and /state, do not run local STT/LLM/TTS, no spoken line.
       Subsequent conversations re-check ready (no process-lifetime sticky
       fallback or sticky unavailable).
+      **Mid-chat drop** (track end / ICE failed / media error): bounded
+      reconnect (`REACHY_PIPECAT_RECONNECT`, default 2) with backoff,
+      logged ERROR on every attempt. If reconnect fails: ERROR log,
+      `voice_path=pipecat_unavailable`, write `VERB_SLEEP` (plain) so
+      the robot leaves LISTENING and the wake word re-arms. Optional
+      spoken `PIPECAT_DROP_LINE`. **Never** sit in a dead chat. **Never**
+      silently fall back to local STT/LLM/TTS. Hang-up /
+      `terminate_conv` is wrong here — that leaves wake disarmed.
       Think cue: fail-closed / pipecat_unavailable skip it entirely (no
       spoken filler). A live pipecat path may tilt the head only; that
       cue ends at first remote audio so it never talks over the reply.
@@ -213,6 +223,7 @@ voice_mode=diarize
 Spoken lines (stable; tests lock the text):
 
 * Pipecat fallback: `I can't use the fast voice path right now. I'll use the usual voice instead.`
+* Pipecat drop (after reconnect exhausted): `The fast voice path dropped. I'll go back to sleep.`
 * Diarize blocked: `Speaker-aware mode needs the diarization service, and it isn't available. I won't continue with ordinary transcription.`
 
 ## Pipecat transport (LAN probe)
@@ -269,22 +280,41 @@ them. Do not treat the runner as a persona switch or a diarizer.
 | NeMo stream (existing) | `conversation/live_diarize.py` |
 | Wire codec (NeMo) | `conversation/pipecat_codec.py` |
 
-Handshake the client performs (no STUN/TURN unless the runner returns
-`iceConfig`):
+Handshake the client performs (host ICE only unless the runner returns
+`iceConfig` **and** cloud ICE is allowed):
 
 1. `GET /status` — refuse if `webrtc` is not listed.
 2. `POST /start` with `transport=webrtc` and `body={voice_mode, persona, …}`.
-3. Create an `RTCPeerConnection`, add a send audio track (PCM resampled
-   16 kHz → 48 kHz; Opus by the stack), then `createDataChannel("chat",
-   ordered=True)` **before** `createOffer` so the SDP includes
-   `m=application` (Pipecat SmallWebRTC / RTVI). A channel failure is
-   logged ERROR and does not fail audio.
-4. `POST /api/offer` (or `/sessions/{sessionId}/api/offer`) with
+3. Create an `RTCPeerConnection` with `iceServers=[]` (host-only).
+   aiortc treats `iceServers=None` as Google STUN; leftover STUN retries
+   after a 0.7 s host connect have hit aioice `InvalidStateError`
+   (`stun.py` `__retry`) at +12 s and dropped media at +37 s. Runner
+   `iceConfig` is used only when scope is `cloud` or
+   `REACHY_PIPECAT_ALLOW_CLOUD=1`.
+4. Add a send audio track (PCM resampled 16 kHz → 48 kHz; Opus by the
+   stack). `recv()` must not await the mic queue — under Pi load a 20 ms
+   wait overruns the encoder tick and the server drops the track.
+   Then `createDataChannel("chat", ordered=True)` **before**
+   `createOffer` so the SDP includes `m=application`. A channel failure
+   is logged ERROR and does not fail audio. ICE / connection / data
+   channel state changes log INFO.
+5. `POST /api/offer` (or `/sessions/{sessionId}/api/offer`) with
    `{sdp, type:"offer", request_data}` once a host ICE candidate is in
-   (do not wait for a full STUN gather on a LAN).
-5. `PATCH /api/offer` with gathered host candidates.
-6. Stream mic; play inbound audio. RTVI is present on the runner but
-   not required for audio-only.
+   (do not wait for a full STUN gather on a LAN). Apply the remote
+   answer only after `setLocalDescription` has finished.
+6. `PATCH /api/offer` with gathered **real** host candidates
+   (`{candidate, sdp_mid, sdp_mline_index}`; SDP without a `candidate:`
+   prefix; mid/index always str/int). **Stop trickling once connected.**
+   Never send the empty end-of-candidates marker (Pipecat 1.14.0 500s;
+   the official JS client also skips it). Cancel leftover ICE gather
+   after `connected` so a late STUN retry cannot poison the peer.
+7. Ready means the peer is `connected` (or has no ICE state in tests),
+   not merely "PATCH returned 200". Ready is **not** gated on the data
+   channel.
+8. Stream mic; play inbound audio. RTVI is present on the runner but
+   not required for audio-only. A remote track end or ICE
+   failed/closed is `note_drop` (state `disconnected`, reopenable) —
+   not a user `closed`. Pump: bounded reconnect, else `VERB_SLEEP`.
 
 `aiortc` is an optional extra (`[webrtc]`). Unset
 `REACHY_PIPECAT_ENABLED` means the extra is never imported on the

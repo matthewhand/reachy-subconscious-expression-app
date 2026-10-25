@@ -54,6 +54,9 @@ PIPECAT_FALLBACK_LINE = (
     "I can't use the fast voice path right now. "
     "I'll use the usual voice instead."
 )
+PIPECAT_DROP_LINE = (
+    "The fast voice path dropped. I'll go back to sleep."
+)
 DIARIZE_UNAVAILABLE_LINE = (
     "Speaker-aware mode needs the diarization service, and it isn't "
     "available. I won't continue with ordinary transcription."
@@ -208,6 +211,28 @@ def unavailable_pipecat_session(reason: str = "pipecat unavailable") -> VoiceSes
         )
     record_voice_path(session.path, reason=reason)
     return session
+
+
+def request_sleep_after_pipecat_drop(*, reason: str) -> bool:
+    """Leave a dead Pipecat chat via ``VERB_SLEEP`` so the wake word re-arms.
+
+    Hang-up / ``terminate_conv`` leaves LISTENING with the wake word
+    disarmed. Sleep is the recovery that arms wake again. Never swap in
+    the local STT/LLM/TTS path.
+    """
+    log.error(
+        "voice_mode=pipecat_fast drop — requesting sleep (%s); "
+        "not falling back to local (REACHY_PIPECAT_FALLBACK=none)",
+        reason,
+    )
+    try:
+        from ..core import live_contracts
+        return bool(live_contracts.write_guardian_request(
+            live_contracts.VERB_SLEEP, arg="plain",
+        ))
+    except Exception:
+        log.exception("voice_mode=pipecat_fast drop — sleep verb failed")
+        return False
 
 
 def pipecat_enabled() -> bool:

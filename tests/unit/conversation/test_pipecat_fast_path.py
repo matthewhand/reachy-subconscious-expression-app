@@ -571,6 +571,56 @@ async def test_pump_marks_unavailable_when_connection_drops(lp, monkeypatch):
     assert vm.voice_path() == vm.PATH_PIPECAT_UNAVAILABLE
     from reachy_subconscious_expression_app.core import live_contracts as lc
     assert lc.published_voice_path() == vm.PATH_PIPECAT_UNAVAILABLE
+    req = lc.guardian_request_file().read_text()
+    assert req.split(":", 1)[0].strip() == lc.VERB_SLEEP
+    assert h._voice_session.path != "local"
+
+
+@pytest.mark.asyncio
+async def test_pump_reconnects_after_drop_without_leaving_pipecat(lp, monkeypatch):
+    import asyncio
+
+    class _Client:
+        def __init__(self):
+            self.ready = True
+            self.n = 0
+            self.reconnects = 0
+
+        async def take_remote_pcm(self, timeout=0.1):
+            self.n += 1
+            if self.n == 1:
+                self.ready = False
+                return None
+            if self.n == 2:
+                return (48000, b"\x01\x00" * 960)
+            await asyncio.sleep(timeout)
+            return None
+
+        async def reconnect_after_drop(self):
+            self.reconnects += 1
+            self.ready = True
+            return True
+
+    client = _Client()
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.get_client",
+        lambda: client,
+    )
+    h = _handler(lp)
+    h._running = True
+    h._voice_session = vm.VoiceSession(
+        mode=vm.MODE_PIPECAT, path="pipecat", speak=None, fail_closed=False,
+    )
+
+    async def stop_soon():
+        await asyncio.sleep(0.15)
+        h._running = False
+
+    asyncio.get_running_loop().create_task(stop_soon())
+    await asyncio.wait_for(h._pump_pipecat_playback(), timeout=1.0)
+    assert client.reconnects == 1
+    assert h._voice_session.path == "pipecat"
+    assert not h.output_queue.empty()
 
 
 @pytest.mark.asyncio
