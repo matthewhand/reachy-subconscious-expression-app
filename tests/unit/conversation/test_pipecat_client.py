@@ -206,10 +206,13 @@ async def test_start_is_noop_when_disabled():
 def test_ready_timeout_defaults_to_five_seconds(monkeypatch):
     assert pc.ready_timeout_s() == 5.0
     monkeypatch.setenv("REACHY_PIPECAT_READY_TIMEOUT_S", "2.5")
+    monkeypatch.setenv("REACHY_PIPECAT_START_TIMEOUT_S", "2.5")
     assert pc.ready_timeout_s() == 2.5
     monkeypatch.setenv("REACHY_PIPECAT_READY_TIMEOUT_S", "nope")
+    monkeypatch.setenv("REACHY_PIPECAT_START_TIMEOUT_S", "nope")
     assert pc.ready_timeout_s() == 5.0
     monkeypatch.setenv("REACHY_PIPECAT_READY_TIMEOUT_S", "-1")
+    monkeypatch.setenv("REACHY_PIPECAT_START_TIMEOUT_S", "-1")
     assert pc.ready_timeout_s() == 0.0
 
 
@@ -239,6 +242,7 @@ async def test_wait_until_ready_returns_true_when_client_becomes_ready(monkeypat
 @pytest.mark.asyncio
 async def test_wait_until_ready_times_out_when_never_ready(monkeypatch):
     monkeypatch.setenv("REACHY_PIPECAT_READY_TIMEOUT_S", "0.05")
+    monkeypatch.setenv("REACHY_PIPECAT_START_TIMEOUT_S", "0.05")
     assert await pc.wait_until_ready() is False
 
 

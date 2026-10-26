@@ -205,13 +205,14 @@ class PrimitiveRegistry:
         except Exception:
             log.debug("hf_hub_compat shim skipped", exc_info=True)
         try:
-            from reachy_mini.motion.recorded_move import RecordedMoves
+            from reachy_mini.motion import recorded_move as _rm  # noqa: F401
+            from .recorded_moves_cache import get_recorded_moves
         except ImportError as e:
             log.warning("emotion library import failed: %s; trying filesystem cache", e)
             self._emotions = _load_emotions_from_hf_cache()
             return self._emotions
         try:
-            moves = RecordedMoves("pollen-robotics/reachy-mini-emotions-library")
+            moves = get_recorded_moves("pollen-robotics/reachy-mini-emotions-library")
             names = moves.list_moves()
         except Exception as e:
             log.warning("emotion library load failed: %s; trying filesystem cache", e)
