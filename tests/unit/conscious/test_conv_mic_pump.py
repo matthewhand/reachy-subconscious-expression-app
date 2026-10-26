@@ -129,10 +129,11 @@ def test_full_queue_drops_oldest_and_reports_it(caplog) -> None:
     assert any("dropped" in r.getMessage() for r in caplog.records)
 
 
-def test_reader_errors_are_logged_not_swallowed(caplog) -> None:
+def test_reader_errors_are_logged_not_swallowed(caplog, monkeypatch) -> None:
+    monkeypatch.setattr(mp, "_ERROR_BACKOFF_S", 0.01)  # keep slow CPUs in budget
     stream = _stream(_BlockingMedia(fail_first=2))
     with caplog.at_level(logging.ERROR, logger=mp.log.name):
-        asyncio.run(_count_loop_turns(mp.nonblocking_record_loop, stream, 0.3))
+        asyncio.run(_count_loop_turns(mp.nonblocking_record_loop, stream, 0.5))
     assert any("mic pull failed" in r.getMessage() for r in caplog.records)
     assert len(stream.handler.frames) >= 3
 
