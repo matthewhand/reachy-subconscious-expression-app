@@ -28,6 +28,7 @@ log = logging.getLogger("conversation.opus_proc")
 
 ENV = "REACHY_PIPECAT_OPUS_PROC"
 REPLY_TIMEOUT_S = 1.0
+STARTUP_TIMEOUT_S = 30.0  # child imports aiortc/av: seconds on the Pi
 _REQ = struct.Struct("<cqiI")   # op, pts, sample_rate, nbytes
 _REP = struct.Struct("<qI")     # ts (-1 = None), packet count
 _LEN = struct.Struct("<I")
@@ -74,20 +75,22 @@ class OpusEncoderProcess:
         self._proc = subprocess.Popen(
             [sys.executable, "-m", __name__], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, bufsize=0)
-        self.reset()  # round trip: the child imported aiortc and answers
+        # round trip: the child imported aiortc and answers (slow import)
+        self._call(_REQ.pack(b"R", 0, 0, 0), timeout=STARTUP_TIMEOUT_S)
 
-    def _call(self, req: bytes, payload: bytes = b"") -> Tuple[List[bytes], Optional[int]]:
+    def _call(self, req: bytes, payload: bytes = b"",
+              timeout: float = REPLY_TIMEOUT_S) -> Tuple[List[bytes], Optional[int]]:
         p = self._proc
         if p is None:
             raise RuntimeError("opus encoder process not started")
         with self._lock:
             try:
                 p.stdin.write(req + payload)
-                ts, n = _REP.unpack(_read_exact(p.stdout.fileno(), _REP.size, REPLY_TIMEOUT_S))
+                ts, n = _REP.unpack(_read_exact(p.stdout.fileno(), _REP.size, timeout))
                 out = []
                 for _ in range(n):
-                    (ln,) = _LEN.unpack(_read_exact(p.stdout.fileno(), _LEN.size, REPLY_TIMEOUT_S))
-                    out.append(_read_exact(p.stdout.fileno(), ln, REPLY_TIMEOUT_S))
+                    (ln,) = _LEN.unpack(_read_exact(p.stdout.fileno(), _LEN.size, timeout))
+                    out.append(_read_exact(p.stdout.fileno(), ln, timeout))
             except (OSError, EOFError, TimeoutError, struct.error) as e:
                 raise RuntimeError(
                     f"opus encoder process (pid {p.pid}, rc {p.poll()}) failed: {e!r}") from e
