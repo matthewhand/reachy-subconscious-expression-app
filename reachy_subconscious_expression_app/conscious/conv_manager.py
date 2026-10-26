@@ -466,6 +466,19 @@ class _SuppressedClient:
         return getattr(self._client, name)
 
 
+def _time_samples(frame) -> int:
+    """Samples per channel in an audio frame: (N,), (N, C) or (C, N).
+
+    Channels are the short axis, so the time axis is the longer one.
+    """
+    shape = getattr(frame, "shape", None)
+    if shape is None:
+        return len(frame)
+    if len(shape) <= 1:
+        return int(shape[0]) if shape else 0
+    return int(max(shape[0], shape[1]))
+
+
 class _SuppressedMedia:
     """Delegates to the real media but neuters ``close()``."""
 
@@ -481,7 +494,7 @@ class _SuppressedMedia:
         self._media.push_audio_sample(frame)
         if self._out_rate is None:
             self._out_rate = int(self._media.get_output_audio_samplerate())
-        reply_audio_meter.METER.written(int(len(frame)), self._out_rate)
+        reply_audio_meter.METER.written(_time_samples(frame), self._out_rate)
 
     def __getattr__(self, name: str):
         return getattr(self._media, name)

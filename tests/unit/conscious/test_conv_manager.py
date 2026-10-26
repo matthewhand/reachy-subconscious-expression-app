@@ -776,3 +776,20 @@ def test_conv_media_push_counts_written_reply_audio(monkeypatch):
     robot.media.push_audio_sample.assert_called_once_with(frame)
     assert meter._wr.frames == 1
     assert abs(meter._wr.seconds - 0.02) < 1e-9
+
+
+def test_written_reply_audio_counts_time_samples_for_any_frame_layout(monkeypatch):
+    import numpy as np
+    from reachy_subconscious_expression_app.conversation import reply_audio_meter as ram
+
+    meter = ram.ReplyAudioMeter(gap_s=0.6)
+    monkeypatch.setattr(ram, "METER", meter)
+    robot = MagicMock()
+    robot.media.get_output_audio_samplerate.return_value = 16000
+    proxy = _SharedRobotProxy(robot)
+    meter.received(960, 48000, now=1.0)
+    for frame in (np.zeros(320, np.float32), np.zeros((320, 2), np.float32),
+                  np.zeros((1, 320), np.float32)):
+        proxy.media.push_audio_sample(frame)
+    assert meter._wr.frames == 3
+    assert abs(meter._wr.seconds - 0.06) < 1e-9
