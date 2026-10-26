@@ -551,6 +551,75 @@ def trim_wake_preroll(pcm: bytes) -> tuple[bytes, int]:
     return samples[start:].tobytes(), start * 1000 // 16000
 
 
+class _PcmFifo:
+    """int16 sample FIFO kept as a deque of chunks.
+
+    ``push`` and ``pop`` cost O(chunk), never O(backlog): the previous
+    single-ndarray buffer re-copied the whole backlog for every 20 ms mic
+    chunk, so a slow event loop grew the backlog, which slowed the loop
+    further (run3p py-spy: 23% of the conv loop) until the lag cap dropped
+    speech and ICE consent went unanswered.
+    """
+
+    def __init__(self) -> None:
+        self._chunks: collections.deque = collections.deque()
+        self._head = 0  # samples already consumed from _chunks[0]
+        self.size = 0
+
+    def push(self, samples) -> None:
+        if samples.size:
+            self._chunks.append(samples)
+            self.size += int(samples.size)
+
+    def drop_front(self, n: int) -> None:
+        n = min(int(n), self.size)
+        self.size -= n
+        while n:
+            first = self._chunks[0]
+            left = first.size - self._head
+            if n < left:
+                self._head += n
+                return
+            n -= left
+            self._chunks.popleft()
+            self._head = 0
+
+    def pop(self, n: int):
+        """Remove and return the oldest ``n`` samples (requires size >= n)."""
+        import numpy as np
+
+        if n > self.size:
+            raise ValueError(f"pop {n} from a {self.size}-sample fifo")
+        out = np.empty(n, dtype=np.int16)
+        filled = 0
+        while filled < n:
+            first = self._chunks[0]
+            take = min(n - filled, first.size - self._head)
+            out[filled:filled + take] = first[self._head:self._head + take]
+            filled += take
+            self._head += take
+            if self._head == first.size:
+                self._chunks.popleft()
+                self._head = 0
+        self.size -= n
+        return out
+
+    def take_all(self):
+        """Remove and return everything as one array (bounded callers only)."""
+        import numpy as np
+
+        if not self.size:
+            arr = np.zeros(0, dtype=np.int16)
+        else:
+            parts = list(self._chunks)
+            parts[0] = parts[0][self._head:]
+            arr = np.concatenate(parts) if len(parts) > 1 else parts[0]
+        self._chunks.clear()
+        self._head = 0
+        self.size = 0
+        return arr
+
+
 def _new_mic_track(queue: asyncio.Queue[bytes]):
     """Mic track paced to real time (one 20 ms frame per 20 ms).
 
@@ -571,7 +640,7 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
             super().__init__()
             self._ts = 0
             self._t0: float | None = None
-            self._pending = np.zeros(0, dtype=np.int16)
+            self._pending = _PcmFifo()
             self._quiet_skipped = 0
             self._trim_logged_at = 0.0
             self._catchup = False
@@ -614,14 +683,11 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
                 if isinstance(chunk, MicPreroll):
                     self._catchup = True
                 samples = np.frombuffer(chunk, dtype=np.int16)
-                if samples.size:
-                    self._pending = np.concatenate([
-                        self._pending, np.repeat(samples, 3),
-                    ])
+                self._pending.push(np.repeat(samples, 3))
             if self._catchup:
                 if self._pending.size > MIC_CATCHUP_MAX_PENDING:
                     over = self._pending.size - MIC_CATCHUP_MAX_PENDING
-                    self._pending = self._pending[over:]
+                    self._pending.drop_front(over)
                     self._note_trim(0, over)
                 if self._pending.size <= MIC_MAX_PENDING:
                     self._catchup = False
@@ -636,11 +702,12 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
                     self._t0 -= (MIC_FRAME / MIC_RATE) * (1.0 - 1.0 / MIC_CATCHUP_SPEED)
                     self._catchup_sent += MIC_FRAME
             elif self._pending.size > MIC_MAX_PENDING:
-                self._pending, quiet, loud = trim_mic_backlog(self._pending)
+                # Bounded: outside catch-up the backlog is trimmed every frame.
+                kept, quiet, loud = trim_mic_backlog(self._pending.take_all())
+                self._pending.push(kept)
                 self._note_trim(quiet, loud)
             if self._pending.size >= MIC_FRAME:
-                up = self._pending[:MIC_FRAME].copy()
-                self._pending = self._pending[MIC_FRAME:]
+                up = self._pending.pop(MIC_FRAME)
             else:
                 up = np.zeros(MIC_FRAME, dtype=np.int16)
             frame = AudioFrame.from_ndarray(up.reshape(1, -1), format="s16", layout="mono")
