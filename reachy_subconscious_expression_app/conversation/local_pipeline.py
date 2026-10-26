@@ -2781,7 +2781,9 @@ class LocalPipelineHandler(ConversationHandler):
             if not cancelled:
                 # A follow-up completion reuses this sanitizer. Hold carry
                 # (open fence / unclosed **) so the next SSE can close it.
-                if not assembled:
+                if assembled:
+                    stream_san.discard_open_tool_block()
+                else:
                     leftover = stream_san.flush().text
                     if leftover and not looks_like_json_blob(leftover):
                         assistant_tokens.append(leftover)

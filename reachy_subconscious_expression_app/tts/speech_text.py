@@ -65,6 +65,17 @@ _MARKER_ONLY = re.compile(r"[\s*_`~#|>\[\]()]+")
 _LIST_MARKER_ONLY = re.compile(r"[ \t]{0,3}(?:[-*+>]|\d+[.)])[ \t]*$")
 _LIST_ITEM = re.compile(r"[ \t]{0,3}(?:[-*+>]|\d+[.)])\s+\S")
 
+# Text-form tool calls (Qwen-style XML) and reasoning blocks: dropped with
+# their content, never spoken. A stray tag alone is handled by the generic
+# tag strip in _strip_markdown.
+_TOOL_BLOCK_NAMES = (
+    "tool_call", "function", "parameter", "tool_response", "function_call",
+    "arg_key", "arg_value", "think",
+)
+_TOOL_OPEN = re.compile(
+    r"<\s*(" + "|".join(_TOOL_BLOCK_NAMES) + r")\b[^>]*>", re.IGNORECASE,
+)
+
 _lock = threading.Lock()
 _last_emoji: tuple[str, ...] = ()
 
@@ -230,6 +241,63 @@ def _drop_standalone_json(text: str) -> str:
     return "".join(parts)
 
 
+def _tool_block_end(text: str, m: re.Match[str]) -> int:
+    """End index of the block opened by ``m``, or -1 while it is unclosed."""
+    name = re.escape(m.group(1))
+    tag = re.compile(r"<\s*(/?)\s*" + name + r"\b[^>]*>", re.IGNORECASE)
+    depth = 1
+    pos = m.end()
+    while True:
+        t = tag.search(text, pos)
+        if not t:
+            return -1
+        depth += -1 if t.group(1) else 1
+        pos = t.end()
+        if depth == 0:
+            return pos
+
+
+def _first_open_tool_block(text: str) -> int:
+    """Index of the first tool/think block that is not closed yet, else -1."""
+    pos = 0
+    while True:
+        m = _TOOL_OPEN.search(text, pos)
+        if not m:
+            return -1
+        if m.group(0).rstrip(">").rstrip().endswith("/"):
+            pos = m.end()
+            continue
+        end = _tool_block_end(text, m)
+        if end < 0:
+            return m.start()
+        pos = end
+
+
+def _drop_tool_blocks(text: str) -> str:
+    """Remove tool-call / think blocks with their content.
+
+    An unclosed block runs to the end of the text and is dropped too (fail
+    closed): streaming holds it in carry, so this only bites on flush or on a
+    one-shot sanitize of a truncated reply.
+    """
+    out: list[str] = []
+    pos = 0
+    while True:
+        m = _TOOL_OPEN.search(text, pos)
+        if not m:
+            out.append(text[pos:])
+            return "".join(out)
+        out.append(text[pos:m.start()])
+        if m.group(0).rstrip(">").rstrip().endswith("/"):
+            pos = m.end()
+            continue
+        end = _tool_block_end(text, m)
+        if end < 0:
+            return "".join(out)
+        out.append("\n")
+        pos = end
+
+
 def _looks_like_action_phrase(inner: str) -> bool:
     """Stage-direction-ish: multi-word, or a short verb-like token."""
     words = [w for w in (inner or "").split() if w]
@@ -308,7 +376,7 @@ def _apply_block_markup(text: str) -> str:
 
 
 def _strip_markdown(text: str, *, line_start: bool = True) -> str:
-    t = text
+    t = _drop_tool_blocks(text)
     t = re.sub(r"```[\w+-]*\r?\n[\s\S]*?```", " ", t)
     t = re.sub(r"~~~[\w+-]*\r?\n[\s\S]*?~~~", " ", t)
     t = re.sub(r"(?m)^\s*(```[\w+-]*|~~~)\s*$", " ", t)
@@ -385,6 +453,11 @@ def _split_incomplete(buf: str, *, at_line_start: bool = True) -> tuple[str, str
     """Hold a suffix that may be an unfinished markdown construct."""
     if not buf:
         return "", ""
+    # An unclosed tool-call block is held whole (no cap): its content must
+    # never be spoken. flush() drops it if the closer never arrives.
+    idx = _first_open_tool_block(buf)
+    if idx >= 0:
+        return buf[:idx], buf[idx:]
     if _count_nonoverlap(buf, "```") % 2 == 1:
         idx = buf.rfind("```")
         return buf[:idx], buf[idx:]
@@ -508,6 +581,17 @@ class SpeechTextSanitizer:
         if text:
             self._last_out = text
         return SpeechSanitizeResult(text=text, emoji=result.emoji)
+
+    def discard_open_tool_block(self) -> None:
+        """Drop a held, unclosed tool-call block from carry.
+
+        Used when the stream ends with native tool calls: carry is kept for
+        the follow-up completion, but a text-form tool block must not stay
+        open across it (it would swallow the follow-up reply).
+        """
+        idx = _first_open_tool_block(self._carry)
+        if idx >= 0:
+            self._carry = self._carry[:idx]
 
     def flush(self) -> SpeechSanitizeResult:
         leftover = self._carry
