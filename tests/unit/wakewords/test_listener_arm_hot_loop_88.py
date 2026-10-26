@@ -42,6 +42,7 @@ def _run_loop_with_fake_audio(
     monkeypatch,
     n_frames: int = 5,
     frame_hook=None,
+    overflow_frames=(),
 ) -> None:
     """Drive the real ``_loop()`` with a fake mic + pre-baked detectors."""
     frame_counter = {"n": 0}
@@ -62,7 +63,8 @@ def _run_loop_with_fake_audio(
                 frame_hook(frame_counter["n"])
             if frame_counter["n"] >= n_frames:
                 listener._stop.set()
-            return (np.zeros((block_size, 1), dtype=np.int16), False)
+            return (np.zeros((block_size, 1), dtype=np.int16),
+                    frame_counter["n"] in overflow_frames)
 
     fake_sd = types.ModuleType("sounddevice")
     fake_sd.InputStream = _FakeStream  # type: ignore[attr-defined]

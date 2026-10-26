@@ -25,6 +25,11 @@ log = logging.getLogger(__name__)
 RATE = 16000
 WAKE_PREROLL_MAX_S = 15.0
 WAKE_PREROLL_TTL_S = 45.0
+# A jump in (wall time since the first frame - audio received) larger than
+# this is a stretch of mic audio the driver dropped (#201).
+GAP_REPORT_S = 0.1
+# Total loss above this is logged as a WARNING at hand-over.
+LOST_WARN_MS = 300
 
 
 class WakePreroll:
@@ -49,6 +54,13 @@ class WakePreroll:
         self._active = True
         self.started_at = clock()
         self.first_frame_at: float | None = None
+        # #201 loss accounting: the mic runs at real time, so wall time since
+        # the first block's start minus audio received is audio that never
+        # arrived (driver overflow while the reader thread was stalled).
+        self._audio_origin: float | None = None
+        self._audio_s = 0.0
+        self._deficit_s = 0.0
+        self.gaps: list[tuple[float, int]] = []  # (s after wake, ms lost)
 
     @property
     def active(self) -> bool:
@@ -74,6 +86,7 @@ class WakePreroll:
                         "wake pre-roll: first mic frame %.0f ms after wake",
                         (now - self.started_at) * 1000,
                     )
+                self._account(now, len(chunk) / 2 / RATE)
                 self._chunks.append(bytes(chunk))
                 self._bytes += len(chunk)
                 while self._bytes > self._max_bytes and self._chunks:
@@ -92,6 +105,21 @@ class WakePreroll:
                 self._ttl_s,
             )
 
+    @property
+    def lost_ms(self) -> int:
+        return int(max(0.0, self._deficit_s) * 1000)
+
+    def _account(self, now: float, dur_s: float) -> None:
+        if self._audio_origin is None:
+            self._audio_origin = now - dur_s
+        self._audio_s += dur_s
+        deficit = (now - self._audio_origin) - self._audio_s
+        if deficit - self._deficit_s > GAP_REPORT_S:
+            self.gaps.append(
+                (now - self.started_at, int((deficit - self._deficit_s) * 1000)))
+        if deficit > self._deficit_s:
+            self._deficit_s = deficit
+
     def take(self) -> bytes:
         """Stop capturing and return the buffered PCM16 16 kHz mono audio."""
         with self._lock:
@@ -102,10 +130,23 @@ class WakePreroll:
             self._chunks.clear()
             self._bytes = 0
         self._detach()
-        log.info(
-            "wake pre-roll: handed %d ms to the conversation %.2f s after wake",
-            len(data) * 1000 // (2 * RATE), self._clock() - self.started_at,
-        )
+        handed_ms = len(data) * 1000 // (2 * RATE)
+        after_s = self._clock() - self.started_at
+        lost = self.lost_ms
+        if lost > LOST_WARN_MS:
+            worst = sorted(self.gaps, key=lambda g: -g[1])[:5]
+            log.warning(
+                "wake pre-roll: handed %d ms to the conversation %.2f s after "
+                "wake; %d ms of mic audio lost (wake mic reads stalled past the "
+                "driver buffer); biggest gaps: %s",
+                handed_ms, after_s, lost,
+                ", ".join(f"+{t:.2f}s {ms}ms" for t, ms in worst) or "none",
+            )
+        else:
+            log.info(
+                "wake pre-roll: handed %d ms to the conversation %.2f s after "
+                "wake (%d ms lost)", handed_ms, after_s, lost,
+            )
         return data
 
     def cancel(self, reason: str = "") -> None:

@@ -1990,6 +1990,15 @@ class Guardian:
             self._amp_remember()
             self._start_volume_fade_to_silence()   # then mutes the amp
 
+        # #201 — import the heavy chat/vision modules now, while nobody is
+        # talking, instead of mid-chat where their GIL stalls overflow the
+        # 48 ms mic buffer and drop the user's words.
+        try:
+            from ..core import warm_imports
+            warm_imports.boot_warmup()
+        except Exception:
+            log.warning("warm imports: could not start at boot", exc_info=True)
+
         # M59.1 — publish once at startup so the WebUI shows the real state
         # before any transition happens (e.g. boot-into-IDLE). MUST come
         # AFTER the listener is assigned + started: _wake_word_armed() reads

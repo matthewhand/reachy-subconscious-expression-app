@@ -361,3 +361,52 @@ def test_tiny_quiet_wake_buffer_still_goes_live():
     assert isinstance(first, pc.MicPreroll) and len(first) == 2 * CHUNK * 2
     client.feed(np.full(320, 99, dtype=np.int16).tobytes())
     assert int(np.frombuffer(client._audio.get_nowait(), dtype=np.int16)[0]) == 99
+
+
+# --- #201: audio lost between wake and hand-over is measured and reported ---
+
+class _Clock:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+def _block(ms=30):
+    return b"\x00\x00" * (16 * ms)
+
+
+def test_preroll_reports_mic_gaps_on_take(caplog):
+    from reachy_subconscious_expression_app.conversation.wake_preroll import WakePreroll
+    clk = _Clock()
+    w = WakePreroll(clock=clk)
+    for _ in range(10):          # 300 ms of steady 30 ms reads
+        clk.t += 0.03
+        w.push(_block())
+    clk.t += 1.03                # reader stalled ~1 s; driver kept only 30 ms
+    w.push(_block())
+    for _ in range(5):
+        clk.t += 0.03
+        w.push(_block())
+    caplog.set_level(logging.INFO)
+    data = w.take()
+    assert len(data) == 16 * 2 * 30 * 16
+    assert w.lost_ms >= 900
+    assert w.gaps and abs(w.gaps[0][0] - 1.33) < 0.05 and w.gaps[0][1] >= 900
+    warn = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert warn and "lost" in warn[0].getMessage()
+
+
+def test_preroll_steady_reads_report_no_loss(caplog):
+    from reachy_subconscious_expression_app.conversation.wake_preroll import WakePreroll
+    clk = _Clock()
+    w = WakePreroll(clock=clk)
+    for i in range(50):
+        clk.t += 0.03 + (0.02 if i % 7 == 0 else 0.0) - (0.02 if i % 7 == 1 else 0.0)
+        w.push(_block())
+    caplog.set_level(logging.INFO)
+    w.take()
+    assert w.lost_ms < 100
+    assert not w.gaps
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
