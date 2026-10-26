@@ -811,3 +811,14 @@ def pytest_runtest_setup(item):
     ):
         if not _importable("fastrtc"):
             pytest.skip("fastrtc not installed")
+
+
+@pytest.fixture(autouse=True)
+def _no_boot_import_warmup(monkeypatch):
+    """#201: Guardian.run() warms heavy imports (torch, the conv app) on a
+    background thread. Unit tests must not import those for real."""
+    try:
+        from reachy_subconscious_expression_app.core import warm_imports
+    except Exception:
+        return
+    monkeypatch.setattr(warm_imports, "boot_warmup", lambda *a, **k: None)
