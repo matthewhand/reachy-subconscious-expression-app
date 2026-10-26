@@ -6576,6 +6576,7 @@ class Guardian:
         except Exception:
             log.exception("listening suspend for conversation failed (reason=%s)",
                           reason)
+        self._begin_wake_preroll(reason)
         try:
             self.conscious.start()
         except Exception:
@@ -6587,8 +6588,27 @@ class Guardian:
                 log.debug("listening restore after failed start (reason=%s)",
                           reason, exc_info=True)
 
+    def _begin_wake_preroll(self, reason: str) -> None:
+        """#200: buffer the wake-word mic from now until Pipecat is live, so
+        words said while the chat starts up reach the conversation."""
+        try:
+            if self.conscious.is_active():
+                return  # chat already live: its mic is already flowing
+            from ..conversation import wake_preroll
+            wake_preroll.begin(getattr(self, "_listener", None), reason=reason)
+        except Exception:
+            log.warning("wake pre-roll start failed (reason=%s); speech before "
+                        "the conversation is live will be lost", reason,
+                        exc_info=True)
+
     def _stop_conversation(self, *, reason: str = "") -> None:
         """Stop the conv loop and clear the activity heartbeat. Never raises."""
+        try:
+            from ..conversation import wake_preroll
+            wake_preroll.cancel(reason or "conversation stopped")
+        except Exception:
+            log.warning("wake pre-roll cancel failed (reason=%s)", reason,
+                        exc_info=True)
         try:
             from ..conversation import live_diarize
             live_diarize.close_from_guardian()

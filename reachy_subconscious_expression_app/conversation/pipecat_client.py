@@ -41,6 +41,8 @@ import httpx
 
 from . import pipecat_transport as pt
 from . import voice_mode as vm
+from . import wake_preroll
+from .wake_preroll import WAKE_PREROLL_MAX_S
 
 logger = logging.getLogger(__name__)
 
@@ -516,6 +518,39 @@ def trim_mic_backlog(pending):
     return kept, quiet_dropped, loud_dropped
 
 
+# Wake pre-roll (#200): the words said between the wake word and the track
+# going live are sent first, MIC_CATCHUP_SPEED x real time, with the lag
+# cap off until the backlog is drained.
+MIC_CATCHUP_SPEED = 3.0
+MIC_CATCHUP_MAX_PENDING = int((WAKE_PREROLL_MAX_S + 2.0) * MIC_RATE)
+
+
+class MicPreroll(bytes):
+    """Wake-buffer audio queued ahead of the live mic (PCM16 16 kHz mono)."""
+
+
+def trim_wake_preroll(pcm: bytes) -> tuple[bytes, int]:
+    """Drop the quiet lead before the first speech, keeping MIC_PREROLL_S.
+
+    Only the front is trimmed: once speech starts, everything after it is
+    kept (pauses included). Returns ``(kept, skipped_ms)``.
+    """
+    import numpy as np
+
+    samples = np.frombuffer(pcm, dtype=np.int16)
+    step = 320  # 20 ms at 16 kHz
+    n = samples.size // step
+    guard = int(MIC_PREROLL_S * 16000)
+    if n == 0:
+        return pcm, 0
+    frames = samples[: n * step].reshape(n, step).astype(np.float32)
+    rms = np.sqrt((frames * frames).mean(axis=1))
+    loud = np.nonzero(rms >= max(MIC_QUIET_RMS, float(rms.max()) / 4.0))[0]
+    start = int(loud[0]) * step if loud.size else samples.size
+    start = max(0, start - guard)
+    return samples[start:].tobytes(), start * 1000 // 16000
+
+
 def _new_mic_track(queue: asyncio.Queue[bytes]):
     """Mic track paced to real time (one 20 ms frame per 20 ms).
 
@@ -539,6 +574,8 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
             self._pending = np.zeros(0, dtype=np.int16)
             self._quiet_skipped = 0
             self._trim_logged_at = 0.0
+            self._catchup = False
+            self._catchup_sent = 0
 
         def _note_trim(self, quiet: int, loud: int) -> None:
             if loud:
@@ -574,12 +611,31 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
                     chunk = queue.get_nowait()
                 except asyncio.QueueEmpty:
                     break
+                if isinstance(chunk, MicPreroll):
+                    self._catchup = True
                 samples = np.frombuffer(chunk, dtype=np.int16)
                 if samples.size:
                     self._pending = np.concatenate([
                         self._pending, np.repeat(samples, 3),
                     ])
-            if self._pending.size > MIC_MAX_PENDING:
+            if self._catchup:
+                if self._pending.size > MIC_CATCHUP_MAX_PENDING:
+                    over = self._pending.size - MIC_CATCHUP_MAX_PENDING
+                    self._pending = self._pending[over:]
+                    self._note_trim(0, over)
+                if self._pending.size <= MIC_MAX_PENDING:
+                    self._catchup = False
+                    logger.info(
+                        "pipecat mic: wake pre-roll caught up (%d ms sent at %.0fx)",
+                        self._catchup_sent * 1000 // MIC_RATE, MIC_CATCHUP_SPEED,
+                    )
+                    self._catchup_sent = 0
+                else:
+                    # Send the backlog faster than real time: pull the
+                    # pacing clock forward by the time this frame saves.
+                    self._t0 -= (MIC_FRAME / MIC_RATE) * (1.0 - 1.0 / MIC_CATCHUP_SPEED)
+                    self._catchup_sent += MIC_FRAME
+            elif self._pending.size > MIC_MAX_PENDING:
                 self._pending, quiet, loud = trim_mic_backlog(self._pending)
                 self._note_trim(quiet, loud)
             if self._pending.size >= MIC_FRAME:
@@ -641,6 +697,7 @@ class PipecatClient:
         self._stop = asyncio.Event()
         self._preroll: collections.deque[bytes] = collections.deque()
         self._preroll_bytes = 0
+        self._wake_preroll_due = False
         self._dc: Any = None
         self._dc_ping_task: asyncio.Task[None] | None = None
         self._remote_tasks: list[asyncio.Task[Any]] = []
@@ -724,6 +781,9 @@ class PipecatClient:
         self._closed = False
         self._stop = asyncio.Event()
         self._ice_connected = False
+        # A new chat: its first live moment takes the wake buffer (#200).
+        # Reconnects (_restart_session) do not, so audio is never replayed.
+        self._wake_preroll_due = True
         self._audio = asyncio.Queue(maxsize=50)
         self._remote = asyncio.Queue(maxsize=50)
         self._task = asyncio.get_running_loop().create_task(
@@ -801,8 +861,32 @@ class PipecatClient:
             logger.error("pipecat client: data channel ping task failed", exc_info=True)
 
     def _mark_ready(self) -> None:
-        """Go live; queue the pre-roll (audio fed while connecting) first."""
+        """Go live; queue the pre-roll (audio fed while connecting) first.
+
+        On a chat's first connect the wake buffer (#200) covers the whole
+        wake -> live window, so it replaces the conv-mic pre-roll (which is
+        only its last 300 ms).
+        """
         q = self._audio
+        if self._wake_preroll_due:
+            self._wake_preroll_due = False
+            wake = wake_preroll.take()
+            if wake:
+                kept, skipped_ms = trim_wake_preroll(wake)
+                self._preroll.clear()
+                self._preroll_bytes = 0
+                if q is not None and kept:
+                    try:
+                        q.put_nowait(MicPreroll(kept))
+                    except asyncio.QueueFull:
+                        logger.error("pipecat mic: wake pre-roll lost (mic queue full)")
+                self._ready = True
+                logger.info(
+                    "pipecat mic: sent %d ms wake pre-roll on connect "
+                    "(skipped %d ms quiet lead-in)",
+                    len(kept) * 1000 // 32000, skipped_ms,
+                )
+                return
         sent = 0
         while self._preroll:
             chunk = self._preroll.popleft()
