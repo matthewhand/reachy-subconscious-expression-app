@@ -642,7 +642,7 @@ class MicPacingStats:
     two: audio in vs. audio sent, clock resyncs (time the track gave up
     on), how late recv() ran, how far asyncio.sleep overshot (event loop
     lag) and the gap between returning a frame and the next recv() call
-    (aiortc encodes in the default executor, then sends).
+    (aiortc sends; since #204 the track encodes Opus itself, timed apart).
     """
 
     def __init__(self, now: float) -> None:
@@ -660,6 +660,9 @@ class MicPacingStats:
         self.gap_sum_s = 0.0
         self.gap_n = 0
         self.max_gap_s = 0.0
+        self.encode_sum_s = 0.0
+        self.encode_n = 0
+        self.max_encode_s = 0.0
 
     def note_fed(self, samples_48k: int) -> None:
         self.fed += int(samples_48k)
@@ -683,24 +686,48 @@ class MicPacingStats:
         self.gap_n += 1
         self.max_gap_s = max(self.max_gap_s, gap_s)
 
+    def note_encode(self, encode_s: float) -> None:
+        self.encode_sum_s += encode_s
+        self.encode_n += 1
+        self.max_encode_s = max(self.max_encode_s, encode_s)
+
     def maybe_report(self, now: float) -> str | None:
         wall = now - self.started
         if wall < MIC_PACING_LOG_S:
             return None
         mean_gap = self.gap_sum_s / self.gap_n if self.gap_n else 0.0
+        mean_enc = self.encode_sum_s / self.encode_n if self.encode_n else 0.0
         msg = (
             "pipecat mic pacing: wall %.2f s, in %.2f s, sent %.2f s "
             "(silence %.2f s), resyncs %d lost %.2f s, max late %d ms, "
-            "loop oversleep max %d ms, encode+send gap mean %.1f ms max %d ms"
+            "loop oversleep max %d ms, send gap mean %.1f ms max %d ms, "
+            "encode mean %.1f ms max %d ms"
             % (
                 wall, self.fed / MIC_RATE, self.sent / MIC_RATE,
                 self.silent / MIC_RATE, self.resyncs, self.lost_s,
                 self.max_late_s * 1000, self.max_oversleep_s * 1000,
                 mean_gap * 1000, self.max_gap_s * 1000,
+                mean_enc * 1000, self.max_encode_s * 1000,
             )
         )
         self._reset(now)
         return msg
+
+
+def prefer_opus(transceiver) -> None:
+    """Pin the mic transceiver to Opus (#204): the track hands aiortc
+    pre-encoded Opus packets, so any other negotiated codec would be
+    garbage. Fails closed if the transceiver cannot be pinned."""
+    from aiortc import RTCRtpSender
+
+    setter = getattr(transceiver, "setCodecPreferences", None)
+    if setter is None:
+        raise RuntimeError("pipecat mic transceiver cannot pin Opus")
+    caps = RTCRtpSender.getCapabilities("audio")
+    opus = [c for c in caps.codecs if c.mimeType.lower() == "audio/opus"]
+    if not opus:
+        raise RuntimeError("aiortc has no Opus codec")
+    setter(opus)
 
 
 def _new_mic_track(queue: asyncio.Queue[bytes]):
@@ -711,10 +738,21 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
     not stall the encoder tick); sleep only until the next frame is due.
     On underflow send a whole silent frame and keep the partial chunk, so
     speech is never interleaved with zero padding.
+
+    ``recv()`` returns Opus packets encoded inline (#204): aiortc would
+    otherwise encode each 20 ms frame in the default executor, and the two
+    GIL handoffs per frame in the busy app process cost most of the frame
+    budget. The transceiver must be pinned with ``prefer_opus``.
     """
+    import collections as _collections
+    import fractions
+
     from aiortc import MediaStreamTrack
-    from av import AudioFrame
+    from aiortc.codecs.opus import OpusEncoder
+    from av import AudioFrame, Packet
     import numpy as np
+
+    time_base = fractions.Fraction(1, MIC_RATE)
 
     class PacedPcmTrack(MediaStreamTrack):
         kind = "audio"
@@ -730,6 +768,8 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
             self._catchup_sent = 0
             self._stats: MicPacingStats | None = None
             self._returned_at: float | None = None
+            self._encoder = None
+            self._ready_packets = _collections.deque()
 
         def _note_trim(self, quiet: int, loud: int) -> None:
             if loud:
@@ -750,6 +790,25 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
                 self._trim_logged_at = now
 
         async def recv(self):
+            """Next Opus packet, paced to real time (aiortc calls ``pack``)."""
+            while not self._ready_packets:
+                frame = await self.next_frame()
+                if self._encoder is None:
+                    self._encoder = OpusEncoder()
+                t = time.monotonic()
+                payloads, ts = self._encoder.encode(frame)
+                self._stats.note_encode(time.monotonic() - t)
+                for i, payload in enumerate(payloads):
+                    pkt = Packet(payload)
+                    pkt.pts = ts + i * MIC_FRAME
+                    pkt.time_base = time_base
+                    self._ready_packets.append(pkt)
+            pkt = self._ready_packets.popleft()
+            self._returned_at = time.monotonic()
+            return pkt
+
+        async def next_frame(self):
+            """Next paced 20 ms PCM frame (48 kHz mono s16)."""
             now = time.monotonic()
             stats = self._stats
             if stats is None:
@@ -1421,7 +1480,9 @@ class PipecatClient:
                 track = _new_mic_track(self._audio)
                 add_tr = getattr(pc, "addTransceiver", None)
                 if add_tr is not None:
-                    add_tr(track, direction="sendrecv")
+                    transceiver = add_tr(track, direction="sendrecv")
+                    if transceiver is not None:
+                        prefer_opus(transceiver)
                 else:
                     adder = getattr(pc, "addTrack", None)
                     if adder is None:

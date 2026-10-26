@@ -47,7 +47,7 @@ async def test_track_logs_pacing_while_sending(monkeypatch, caplog):
     caplog.set_level(logging.INFO, logger=pc.logger.name)
     for _ in range(6):
         q.put_nowait(np.full(320, 500, dtype=np.int16).tobytes())
-        await track.recv()
+        await track.next_frame()
     lines = [r.getMessage() for r in caplog.records if "mic pacing" in r.getMessage()]
     assert lines, "no pacing report after the window elapsed"
     assert "resyncs 0" in lines[0]

@@ -215,7 +215,7 @@ def test_trim_all_quiet_keeps_only_lead_in():
 async def test_track_sends_wake_preroll_faster_than_real_time(caplog):
     q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=50)
     track = pc._new_mic_track(q)
-    await track.recv()
+    await track.next_frame()
     speech = np.full(int(1.5 * 16000), 8000, dtype=np.int16).tobytes()
     q.put_nowait(pc.MicPreroll(speech))
     n = int(1.5 * pc.MIC_RATE) // pc.MIC_FRAME
@@ -224,9 +224,9 @@ async def test_track_sends_wake_preroll_faster_than_real_time(caplog):
     with caplog.at_level(logging.INFO, logger=pc.logger.name):
         for _ in range(n):
             q.put_nowait(np.full(320, 5000, dtype=np.int16).tobytes())  # live mic
-            sent.append((await track.recv()).to_ndarray().reshape(-1))
+            sent.append((await track.next_frame()).to_ndarray().reshape(-1))
         while True:
-            f = (await track.recv()).to_ndarray().reshape(-1)
+            f = (await track.next_frame()).to_ndarray().reshape(-1)
             sent.append(f)
             if track._catchup is False:
                 break
@@ -239,7 +239,7 @@ async def test_track_sends_wake_preroll_faster_than_real_time(caplog):
     assert "caught up" in caplog.text
     t1 = time.monotonic()
     for _ in range(10):
-        await track.recv()
+        await track.next_frame()
     assert time.monotonic() - t1 >= 0.17, "back to real-time pacing"
 
 

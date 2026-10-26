@@ -597,11 +597,11 @@ async def test_mic_recv_is_paced_to_real_time_without_blocking_on_queue():
 
     track = pc._new_mic_track(asyncio.Queue(maxsize=50))
     t0 = time.monotonic()
-    frame = await asyncio.wait_for(track.recv(), timeout=0.05)
+    frame = await asyncio.wait_for(track.next_frame(), timeout=0.05)
     assert time.monotonic() - t0 < 0.01
     assert int(getattr(frame, "samples", 0) or 0) == 960
     for _ in range(10):
-        await asyncio.wait_for(track.recv(), timeout=0.1)
+        await asyncio.wait_for(track.next_frame(), timeout=0.1)
     elapsed = time.monotonic() - t0
     assert 0.18 <= elapsed < 0.4  # 10 more frames = 200 ms of audio
 
@@ -619,7 +619,7 @@ async def test_mic_speech_is_not_interleaved_with_zero_padding():
     for i in range(12):
         if i % 3 != 2:  # 2 chunks per 3 frames = real-time 30 ms chunks
             q.put_nowait(tone)
-        frame = await track.recv()
+        frame = await track.next_frame()
         out.append(frame.to_ndarray().reshape(-1))
     voiced = [bool(np.all(f == 1000)) for f in out]
     silent = [bool(np.all(f == 0)) for f in out]
