@@ -37,6 +37,8 @@ def test_defaults_keep_todays_behaviour():
     (mst.ENV_INPUT_16K, "yes"), (mst.ENV_INPUT_16K, "2"),
     (mst.ENV_CATCHUP_MAX_S, "0"), (mst.ENV_CATCHUP_MAX_S, "-3"), (mst.ENV_CATCHUP_MAX_S, "nan"),
     (mst.ENV_CATCHUP_MAX_S, "soon"),
+    # review: non-ASCII digits pass str.isdigit() but must still fail with the named error
+    (mst.ENV_COMPLEXITY, "\u00b2"), (mst.ENV_FRAME_MS, "\u0662\u0660"), (mst.ENV_COMPLEXITY, "+2"),
 ])
 def test_bad_values_fail_loudly(monkeypatch, env, val):
     monkeypatch.setenv(env, val)
@@ -160,6 +162,13 @@ def test_track_caps_preroll_catchup_and_drops_stale_backlog(monkeypatch, caplog)
         assert track._catchup is False
         assert track._pending.size <= pc.MIC_MAX_PENDING
         assert "catch-up capped" in caplog.text
+        # review: the cap fires once per catch-up, not on every later frame
+        q.put_nowait(np.ones(320, dtype=np.int16).tobytes())
+        with caplog.at_level(logging.WARNING, logger=pc.logger.name):
+            for _ in range(5):
+                await track.next_frame()
+        assert caplog.text.count("catch-up capped") == 1
+        assert track._catchup_cap.expired(t[0] + 100) is False
 
     asyncio.run(go())
 

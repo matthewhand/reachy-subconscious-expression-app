@@ -909,6 +909,7 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
                         tuning.catchup_max_s, _mst.ENV_CATCHUP_MAX_S,
                         tuning.catchup_max_s, max(over, 0) * 1000 // MIC_RATE,
                     )
+                    self._catchup_cap.stop()  # fire once per catch-up
                 if self._pending.size <= MIC_MAX_PENDING:
                     self._catchup = False
                     self._catchup_cap.stop()

@@ -49,17 +49,22 @@ def _raw(name: str) -> Optional[str]:
     return v.strip()
 
 
+def _ascii_int(v: str) -> bool:
+    # str.isdigit() also accepts e.g. "\u00b2" and Arabic-Indic digits; .env values must be plain ASCII.
+    return v.isascii() and v.isdigit()
+
+
 def settings() -> MicSendSettings:
     complexity = None
     v = _raw(ENV_COMPLEXITY)
     if v is not None:
-        if not v.isdigit() or not 0 <= int(v) <= 10:
+        if not _ascii_int(v) or not 0 <= int(v) <= 10:
             raise ValueError(f"{ENV_COMPLEXITY} must be an integer 0..10, got {v!r}")
         complexity = int(v)
     frame_ms = 20
     v = _raw(ENV_FRAME_MS)
     if v is not None:
-        if not v.isdigit() or int(v) not in FRAME_MS_CHOICES:
+        if not _ascii_int(v) or int(v) not in FRAME_MS_CHOICES:
             raise ValueError(f"{ENV_FRAME_MS} must be one of {FRAME_MS_CHOICES}, got {v!r}")
         frame_ms = int(v)
     input_16k = False
