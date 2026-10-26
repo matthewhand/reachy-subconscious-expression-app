@@ -162,3 +162,38 @@ def test_non_wav_and_partial_files_ignored(spool):
     out = inj.mix("wake", np.full(160, 4, dtype=np.int16))
     assert (out == 4).all()
     assert (spool / "q1.wav.part").exists() and (spool / "notes.txt").exists()
+
+
+def test_internal_error_never_reaches_the_mic_loop(spool, monkeypatch, caplog):
+    inj = _inj(spool, Clock())
+
+    def boom(*_a):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(inj, "_poll", boom)
+    block = np.full(160, 9, dtype=np.int16)
+    with caplog.at_level(logging.ERROR):
+        out = inj.mix("wake", block)
+    assert out is block
+    assert any("mix failed" in r.getMessage() for r in caplog.records)
+
+
+def test_clip_that_cannot_be_removed_is_not_played_or_replayed(
+    spool, monkeypatch, caplog
+):
+    clk = Clock()
+    inj = _inj(spool, clk)
+    _wav(spool / "a.wav", np.full(320, 1000, dtype=np.int16))
+
+    def no_remove(_p):
+        raise PermissionError("ro")
+
+    monkeypatch.setattr(mi.os, "remove", no_remove)
+    real = np.zeros(160, dtype=np.int16)
+    got = []
+    with caplog.at_level(logging.ERROR):
+        for _ in range(4):
+            got.append(inj.mix("wake", real))
+            clk.t += 0.01
+    assert not (np.concatenate(got) == 1000).any()
+    assert any("could not remove" in r.getMessage() for r in caplog.records)

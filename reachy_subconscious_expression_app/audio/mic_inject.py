@@ -77,6 +77,7 @@ class MicInjector:
         self._clips: list[_Clip] = []
         self._cursor: dict[str, int | None] = {}
         self._lock = threading.Lock()
+        self._last_err = float("-inf")
 
     def _now_pos(self) -> int:
         return round((self._clock() - self._ref) * RATE)
@@ -95,7 +96,14 @@ class MicInjector:
             except OSError:
                 log.error("TEST MIC INJECTION: could not rename %s", name)
             return None
-        os.remove(path)
+        try:
+            os.remove(path)
+        except OSError as e:
+            # Leaving it would replay the clip on every poll: refuse it instead.
+            log.error(
+                "TEST MIC INJECTION: %s not played, could not remove: %s", name, e
+            )
+            return None
         return pcm
 
     def _poll(self, now_pos: int) -> None:
@@ -118,6 +126,19 @@ class MicInjector:
             )
 
     def mix(self, consumer: str, block: np.ndarray) -> np.ndarray:
+        """Never raises: on an internal error the real mic block is returned
+        and an ERROR is logged (at most every 10 s), so a test aid can never
+        deafen the wake word or the conversation."""
+        try:
+            return self._mix(consumer, block)
+        except Exception:  # must not break the mic loops
+            now = time.monotonic()
+            if now - self._last_err >= 10.0:
+                self._last_err = now
+                log.exception("TEST MIC INJECTION: mix failed; using the real mic")
+            return block
+
+    def _mix(self, consumer: str, block: np.ndarray) -> np.ndarray:
         n = len(block)
         with self._lock:
             now_pos = self._now_pos()
