@@ -68,6 +68,7 @@ def lp(monkeypatch, tmp_path):
     vm.clear_voice_path()
     monkeypatch.delenv(vm.FALLBACK_ENV, raising=False)
     monkeypatch.setenv("REACHY_PIPECAT_READY_TIMEOUT_S", "0.05")
+    monkeypatch.setenv("REACHY_PIPECAT_START_TIMEOUT_S", "0.05")
     _stub_modules(monkeypatch)
     monkeypatch.delitem(sys.modules, LP, raising=False)
     mod = importlib.import_module(LP)
@@ -295,6 +296,8 @@ async def test_prime_waits_for_ready_then_uses_pipecat(lp, monkeypatch):
             return None
 
     monkeypatch.setenv("REACHY_PIPECAT_READY_TIMEOUT_S", "1")
+
+    monkeypatch.setenv("REACHY_PIPECAT_START_TIMEOUT_S", "1")
     _enable_pipecat(monkeypatch)
     monkeypatch.setattr(
         "reachy_subconscious_expression_app.conversation.pipecat_client.start_for_conversation",
@@ -731,6 +734,7 @@ async def test_pump_resumes_when_client_reconnects(lp, monkeypatch):
 
     client = _Client()
     monkeypatch.setenv("REACHY_PIPECAT_READY_TIMEOUT_S", "0.5")
+    monkeypatch.setenv("REACHY_PIPECAT_START_TIMEOUT_S", "0.5")
     monkeypatch.setattr(
         "reachy_subconscious_expression_app.conversation.pipecat_client.get_client",
         lambda: client,

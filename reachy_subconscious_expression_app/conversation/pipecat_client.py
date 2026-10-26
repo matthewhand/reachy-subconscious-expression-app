@@ -953,6 +953,25 @@ def ready_timeout_s() -> float:
     return val
 
 
+START_TIMEOUT_ENV = "REACHY_PIPECAT_START_TIMEOUT_S"
+DEFAULT_START_TIMEOUT_S = 30.0
+
+
+def start_timeout_s() -> float:
+    """How long a conversation waits for the handshake (#205).
+
+    Separate from ``ready_timeout_s`` (ICE connect after the answer): the
+    offer POST alone took 12 s on a loaded robot. A bad value raises.
+    """
+    raw = (os.environ.get(START_TIMEOUT_ENV) or "").strip()
+    if not raw:
+        return DEFAULT_START_TIMEOUT_S
+    val = float(raw)
+    if val <= 0:
+        raise ValueError(f"{START_TIMEOUT_ENV} must be > 0, got {raw!r}")
+    return val
+
+
 def enabled() -> bool:
     return vm.pipecat_enabled()
 
@@ -1400,8 +1419,9 @@ class PipecatClient:
         return await self.wait_until_ready()
 
     async def wait_until_ready(self, timeout: float | None = None) -> bool:
-        """Poll this client until ready, or fail fast on a dead session."""
-        limit = ready_timeout_s() if timeout is None else float(timeout)
+        """Wait until ready while the handshake is alive; fail fast on a dead
+        session; log an ERROR when the start timeout runs out (#205)."""
+        limit = start_timeout_s() if timeout is None else float(timeout)
         if self.ready:
             return True
         if self.state in ("disconnected", "disabled"):
@@ -1415,7 +1435,13 @@ class PipecatClient:
             if self.state in ("disconnected", "disabled"):
                 return False
             await asyncio.sleep(0.05)
-        return bool(self.ready)
+        if self.ready:
+            return True
+        logger.error(
+            "pipecat client: not ready after %.1f s (state=%s); "
+            "raise %s if the server is slow", limit, self.state, START_TIMEOUT_ENV,
+        )
+        return False
 
     async def reconnect_after_drop(self) -> bool:
         """Bounded reopen after an unexpected drop. Logs each attempt."""
@@ -1679,7 +1705,7 @@ async def wait_until_ready(timeout: float | None = None) -> bool:
             return bool(await inst(timeout))
         except TypeError:
             pass
-    limit = ready_timeout_s() if timeout is None else float(timeout)
+    limit = start_timeout_s() if timeout is None else float(timeout)
     if getattr(client, "ready", False):
         return True
     if getattr(client, "state", "") in ("disconnected", "disabled"):
