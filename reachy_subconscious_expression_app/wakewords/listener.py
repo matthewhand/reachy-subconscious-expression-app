@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ..audio import ambient_noise
+from ..audio import mic_inject
 from . import gating as wake_gating
 from . import registry as wakeword_registry
 from .sensitivity import WakeSensitivitySchedule
@@ -500,6 +501,8 @@ class WakeWordListener:
                         if self._stop.wait(0.5):
                             break
                         continue
+                    # Test-only injection (off unless REACHY_TEST_MIC_INJECT_DIR).
+                    audio = mic_inject.mix("wake", audio.reshape(-1)).reshape(-1, 1)
                     # Taps (#62/#63): fed from the same block, before anything
                     # else can fail. Best-effort; never break detection.
                     _ntap = self.noise_tap

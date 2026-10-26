@@ -41,6 +41,7 @@ from reachy_mini_conversation_app.conversation_handler import (
 )
 from reachy_mini_conversation_app.tools.core_tools import ToolDependencies
 
+from ..audio import mic_inject
 from ..tts.network_config import normalize_tts_model, speech_url
 from ..tts.speech_target import F5Health, SpeechTarget, speech_targets
 from ..tts.speech_text import (
@@ -1058,6 +1059,9 @@ class LocalPipelineHandler(ConversationHandler):
             new_idx = np.linspace(0, len(audio_data) - 1, target_len)
             pcm_16k = np.interp(new_idx, orig_idx, audio_data).astype(np.int16)
 
+        # Test-only injection (off unless REACHY_TEST_MIC_INJECT_DIR): feeds
+        # VAD/STT, live diarization and the Pipecat input track alike.
+        pcm_16k = mic_inject.mix("conv", pcm_16k)
         self._vad_byte_buffer.extend(pcm_16k.tobytes())
 
         # Process 20ms chunks (640 bytes)
