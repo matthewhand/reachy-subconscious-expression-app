@@ -45,6 +45,7 @@ from .conv_audio_tool import install_audio_tool, remove_audio_tool
 from .conv_camera_tool import install_camera_tool, remove_camera_tool
 from .conv_guide_tool import install_guide_tool, remove_guide_tool
 from .conv_mcp_tools import install_mcp_tools, remove_mcp_tools
+from ..conversation import reply_audio_meter
 from .conv_mic_pump import install_nonblocking_mic, remove_nonblocking_mic
 from .conv_inject import (
     HANDLER_MODULE_CLASSES,
@@ -465,14 +466,35 @@ class _SuppressedClient:
         return getattr(self._client, name)
 
 
+def _time_samples(frame) -> int:
+    """Samples per channel in an audio frame: (N,), (N, C) or (C, N).
+
+    Channels are the short axis, so the time axis is the longer one.
+    """
+    shape = getattr(frame, "shape", None)
+    if shape is None:
+        return len(frame)
+    if len(shape) <= 1:
+        return int(shape[0]) if shape else 0
+    return int(max(shape[0], shape[1]))
+
+
 class _SuppressedMedia:
     """Delegates to the real media but neuters ``close()``."""
 
     def __init__(self, media: object) -> None:
         self._media = media
+        self._out_rate: int | None = None
 
     def close(self) -> None:
         log.info("conv media.close() suppressed — shared-owner mode")
+
+    def push_audio_sample(self, frame) -> None:
+        """conv's play_loop speaker hop; counted per Pipecat reply."""
+        self._media.push_audio_sample(frame)
+        if self._out_rate is None:
+            self._out_rate = int(self._media.get_output_audio_samplerate())
+        reply_audio_meter.METER.written(_time_samples(frame), self._out_rate)
 
     def __getattr__(self, name: str):
         return getattr(self._media, name)
