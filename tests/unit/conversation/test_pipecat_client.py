@@ -964,3 +964,16 @@ async def test_real_aiortc_offer_includes_application_mline():
         assert pc.sdp_has_application_mline(offer.sdp)
     finally:
         await peer.close()
+
+
+def test_module_feed_does_not_read_settings_per_frame(monkeypatch):
+    """The mic tee runs per 20 ms frame; settings are consulted at most every
+    0.5 s (each stat costs a GIL hand-back on the robot)."""
+    from reachy_subconscious_expression_app.conversation import pipecat_client as pcm
+
+    seen = []
+    monkeypatch.setattr(pcm, "enabled", lambda: seen.append(1) or False)
+    pcm._FEED_GATE.reset()
+    for _ in range(25):
+        pcm.feed(b"\x00\x00" * 320)
+    assert len(seen) == 1
