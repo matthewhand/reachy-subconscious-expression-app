@@ -30,6 +30,7 @@ Do not install ``pipecat-ai`` on the robot. ``aiortc`` is the optional
 from __future__ import annotations
 
 import asyncio
+import collections
 import logging
 import os
 import time
@@ -475,9 +476,44 @@ def ice_candidate_dict(candidate: Any) -> dict[str, Any] | None:
 
 MIC_RATE = 48000
 MIC_FRAME = 960  # 20 ms @ 48 kHz
-MIC_MAX_PENDING = MIC_RATE // 5  # 200 ms; older mic audio is dropped
-MIC_KEEP_PENDING = MIC_RATE // 10
+MIC_MAX_PENDING = MIC_RATE // 5  # 200 ms backlog before the lag cap runs
+MIC_HARD_MAX_PENDING = MIC_RATE  # 1 s; past this even speech is dropped
 MIC_RESYNC_S = 0.2
+# Audio kept ahead of speech: sent as pre-roll when the session goes live,
+# and never skipped by the lag cap in front of a speech onset. Bark3 loses
+# the first word when ~100 ms of the onset is missing.
+MIC_PREROLL_S = 0.3
+MIC_QUIET_RMS = 0.03 * 32768  # room hum sits near 0.012-0.02
+MIC_TRIM_LOG_INTERVAL_S = 5.0
+
+
+def trim_mic_backlog(pending):
+    """Bound mic latency after a stall without clipping a speech onset.
+
+    Skips quiet 20 ms frames from the front, but keeps ``MIC_PREROLL_S``
+    ahead of the first non-quiet frame. Speech itself is only dropped
+    (oldest first) past ``MIC_HARD_MAX_PENDING``. Returns
+    ``(kept, quiet_samples_dropped, loud_samples_dropped)``.
+    """
+    import numpy as np
+
+    if pending.size <= MIC_MAX_PENDING:
+        return pending, 0, 0
+    n = pending.size // MIC_FRAME
+    frames = pending[: n * MIC_FRAME].reshape(n, MIC_FRAME).astype(np.float32)
+    rms = np.sqrt(np.mean(frames * frames, axis=1))
+    quiet = rms < max(MIC_QUIET_RMS, float(rms.max()) / 4.0)
+    loud_idx = np.flatnonzero(~quiet)
+    first_loud = int(loud_idx[0]) if loud_idx.size else n
+    guard = int(MIC_PREROLL_S * MIC_RATE) // MIC_FRAME
+    skip = max(0, first_loud - guard)
+    kept = pending[skip * MIC_FRAME:]
+    quiet_dropped = skip * MIC_FRAME
+    loud_dropped = 0
+    if kept.size > MIC_HARD_MAX_PENDING:
+        loud_dropped = kept.size - MIC_HARD_MAX_PENDING
+        kept = kept[-MIC_HARD_MAX_PENDING:]
+    return kept, quiet_dropped, loud_dropped
 
 
 def _new_mic_track(queue: asyncio.Queue[bytes]):
@@ -501,6 +537,26 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
             self._ts = 0
             self._t0: float | None = None
             self._pending = np.zeros(0, dtype=np.int16)
+            self._quiet_skipped = 0
+            self._trim_logged_at = 0.0
+
+        def _note_trim(self, quiet: int, loud: int) -> None:
+            if loud:
+                logger.warning(
+                    "pipecat mic: lag cap dropped %d ms of speech backlog",
+                    loud * 1000 // MIC_RATE,
+                )
+            self._quiet_skipped += quiet
+            now = time.monotonic()
+            if self._quiet_skipped and (
+                now - self._trim_logged_at >= MIC_TRIM_LOG_INTERVAL_S
+            ):
+                logger.info(
+                    "pipecat mic: lag cap skipped %d ms of quiet backlog",
+                    self._quiet_skipped * 1000 // MIC_RATE,
+                )
+                self._quiet_skipped = 0
+                self._trim_logged_at = now
 
         async def recv(self):
             now = time.monotonic()
@@ -524,7 +580,8 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
                         self._pending, np.repeat(samples, 3),
                     ])
             if self._pending.size > MIC_MAX_PENDING:
-                self._pending = self._pending[-MIC_KEEP_PENDING:]
+                self._pending, quiet, loud = trim_mic_backlog(self._pending)
+                self._note_trim(quiet, loud)
             if self._pending.size >= MIC_FRAME:
                 up = self._pending[:MIC_FRAME].copy()
                 self._pending = self._pending[MIC_FRAME:]
@@ -582,6 +639,8 @@ class PipecatClient:
         self._audio: asyncio.Queue[bytes] | None = None
         self._remote: asyncio.Queue[tuple[int, bytes]] | None = None
         self._stop = asyncio.Event()
+        self._preroll: collections.deque[bytes] = collections.deque()
+        self._preroll_bytes = 0
         self._dc: Any = None
         self._dc_ping_task: asyncio.Task[None] | None = None
         self._remote_tasks: list[asyncio.Task[Any]] = []
@@ -611,7 +670,16 @@ class PipecatClient:
         logger.info("pipecat client: %s", state)
 
     def feed(self, chunk: bytes) -> None:
-        if not self._ready or self._closed or not chunk:
+        if self._closed or not chunk:
+            return
+        if not self._ready:
+            # Keep the newest MIC_PREROLL_S while connecting/reconnecting;
+            # _mark_ready sends it first so the speech onset is not lost.
+            self._preroll.append(bytes(chunk))
+            self._preroll_bytes += len(chunk)
+            limit = int(MIC_PREROLL_S * 16000) * 2
+            while self._preroll and self._preroll_bytes - len(self._preroll[0]) >= limit:
+                self._preroll_bytes -= len(self._preroll.popleft())
             return
         q = self._audio
         if q is None:
@@ -732,9 +800,29 @@ class PipecatClient:
         except Exception:
             logger.error("pipecat client: data channel ping task failed", exc_info=True)
 
+    def _mark_ready(self) -> None:
+        """Go live; queue the pre-roll (audio fed while connecting) first."""
+        q = self._audio
+        sent = 0
+        while self._preroll:
+            chunk = self._preroll.popleft()
+            if q is not None:
+                try:
+                    q.put_nowait(chunk)
+                    sent += len(chunk)
+                except asyncio.QueueFull:
+                    break
+        self._preroll.clear()
+        self._preroll_bytes = 0
+        self._ready = True
+        if sent:
+            logger.info("pipecat mic: sent %d ms pre-roll on connect", sent * 1000 // 32000)
+
     async def close(self) -> None:
         self._closed = True
         self._ready = False
+        self._preroll.clear()
+        self._preroll_bytes = 0
         self._stop.set()
         self._begin_media_generation()
         remotes = list(self._remote_tasks)
@@ -1141,7 +1229,7 @@ class PipecatClient:
                 logger.info(
                     "pipecat client: cancelled leftover ICE gather after connect"
                 )
-        self._ready = True
+        self._mark_ready()
         self._set_state("connected")
         try:
             await self._stop.wait()
