@@ -7,6 +7,8 @@ import sys
 import types
 
 import numpy as np
+import time
+
 import pytest
 
 from reachy_subconscious_expression_app.conversation import pipecat_client as pc
@@ -630,7 +632,7 @@ async def test_pump_reconnects_after_drop_without_leaving_pipecat(lp, monkeypatc
                 self.ready = False
                 return None
             if self.n == 2:
-                return (48000, b"\x01\x00" * 960)
+                return (48000, b"\x00\x10" * 960)  # audible (silence is gated)
             await asyncio.sleep(timeout)
             return None
 
@@ -723,7 +725,7 @@ async def test_pump_resumes_when_client_reconnects(lp, monkeypatch):
                 asyncio.get_running_loop().create_task(later())
                 return None
             if self.n == 2:
-                return (48000, b"\x01\x00" * 960)
+                return (48000, b"\x00\x10" * 960)  # audible (silence is gated)
             await asyncio.sleep(timeout)
             return None
 
@@ -872,7 +874,7 @@ async def test_pump_meters_received_pcm(lp, monkeypatch):
     h._voice_session = vm.VoiceSession(
         mode=vm.MODE_PIPECAT, path="pipecat", speak=None, fail_closed=False,
     )
-    items = [(48000, b"\x00\x00" * 960)]
+    items = [(48000, b"\x00\x10" * 960)]  # audible (silence is gated)
 
     class _C:
         ready = True
@@ -900,3 +902,69 @@ async def test_pipecat_playback_checks_safety_gates_once_per_quarter_second(lp, 
         await h._queue_pipecat_playback(b"\x00\x00" * 960, 48000)
     assert len(checks) == 1
     assert h.output_queue.qsize() == 10
+
+
+def _voiced(n=960):
+    return (np.arange(n, dtype=np.int16) % 180 * 50).astype(np.int16).tobytes()
+
+
+def test_pipecat_idle_silence_is_not_reply_audio(lp):
+    """The Pipecat track streams digital silence at 50 fps between replies.
+    Silence after a short trailing window must not be played, counted as a
+    reply, or keep the chat 'speaking' (it blocked the nap and kept the loop
+    busy resampling zeros)."""
+    h = _handler(lp)
+    silent = b"\x00\x00" * 960
+    assert h._admit_pipecat_frame(silent, now=10.0) is False  # nothing voiced yet
+    assert h._admit_pipecat_frame(_voiced(), now=11.0) is True
+    assert h._admit_pipecat_frame(silent, now=11.3) is True   # pause inside a reply
+    assert h._admit_pipecat_frame(silent, now=11.7) is False  # past the 0.6 s tail
+    assert h._admit_pipecat_frame(_voiced(), now=20.0) is True
+
+
+def test_near_silent_opus_noise_counts_as_silence(lp):
+    h = _handler(lp)
+    tiny = (np.array([0, 1, -2, 3, -1] * 192, dtype=np.int16)).tobytes()
+    assert h._admit_pipecat_frame(tiny, now=1.0) is False
+
+
+@pytest.mark.asyncio
+async def test_pump_ignores_a_silent_stream_and_closes_the_reply(lp, monkeypatch):
+    from reachy_subconscious_expression_app.conversation import reply_audio_meter as ram
+
+    frames = [(48000, _voiced())] + [(48000, b"\x00\x00" * 960)] * 200
+    h = _handler(lp)
+
+    class _Client:
+        ready = True
+        _closed = False
+
+        async def take_remote_pcm(self, timeout=0.1):
+            if frames:
+                return frames.pop(0)
+            h._running = False
+            return None
+
+    meter = ram.ReplyAudioMeter()  # production gap
+    monkeypatch.setattr(ram, "METER", meter)
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.get_client",
+        lambda: _Client(),
+    )
+    h._running = True
+    h._voice_session = vm.VoiceSession(
+        mode=vm.MODE_PIPECAT, path="pipecat", speak=None, fail_closed=False,
+    )
+    import asyncio
+    await asyncio.wait_for(h._pump_pipecat_playback(), timeout=2.0)
+    # Only the audible frame is metered as reply audio; silence never
+    # opens or extends the reply, so it closes once the gap has passed.
+    assert meter._rx.frames == 1
+    assert meter._open is True
+    meter.poll(now=time.monotonic() + ram.DEFAULT_GAP_S + 0.1)
+    assert meter._open is False
+    # The tail itself (deterministic clock): 0.6 s of silence, then nothing.
+    h2 = _handler(lp)
+    h2._admit_pipecat_frame(_voiced(), now=0.0)
+    queued = sum(h2._admit_pipecat_frame(b"\x00\x00" * 960, now=0.02 * i) for i in range(1, 200))
+    assert queued == 29  # 0.02..0.58 s inside the tail, nothing after
