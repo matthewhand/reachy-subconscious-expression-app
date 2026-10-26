@@ -235,7 +235,7 @@ async def test_track_sends_wake_preroll_faster_than_real_time(caplog):
     assert int((out == 8000).sum()) == int(1.5 * pc.MIC_RATE), "no speech dropped"
     assert int((out == 5000).sum()) > 0
     assert "lag cap dropped" not in caplog.text
-    assert took < 1.5 * 0.8, f"no faster than real time ({took:.2f}s)"
+    assert took < 1.5 * 0.8, f"should finish faster than real time, took {took:.2f}s > {1.5 * 0.8:.2f}s"
     assert "caught up" in caplog.text
     t1 = time.monotonic()
     for _ in range(10):
@@ -302,3 +302,62 @@ def test_guardian_does_not_buffer_when_chat_already_running(tmp_path, monkeypatc
     g._listener = lst
     g._start_conversation(reason="wake-awake")
     assert lst.frame_tap is None
+
+
+def test_concurrent_begins_leave_one_buffer_owning_the_tap():
+    """Amazon Q (#200): two begin() calls racing must not orphan a buffer."""
+    import threading
+    import time as _t
+
+    meet = threading.Barrier(2, timeout=0.3)
+
+    class SlowListener:
+        """Both begins read the tap together; the first setter is slow."""
+
+        def __init__(self):
+            self._tap = None
+            self._sets = 0
+
+        @property
+        def frame_tap(self):
+            try:
+                meet.wait()
+            except threading.BrokenBarrierError:
+                pass
+            return self._tap
+
+        @frame_tap.setter
+        def frame_tap(self, v):
+            self._sets += 1
+            if self._sets == 1 and v is not None:
+                _t.sleep(0.1)
+            self._tap = v
+
+    wp.reset_for_tests()
+    lst = SlowListener()
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(wp.begin(lst, reason="race")))
+               for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    cur = wp._current
+    assert cur is not None
+    assert lst._tap == cur.push
+    lst._tap(b"\x01\x00" * 160)
+    assert wp.take() == b"\x01\x00" * 160
+    assert lst._tap is None
+
+
+def test_tiny_quiet_wake_buffer_still_goes_live():
+    """Amazon Q (#200): a short, all-quiet buffer must not leave the client
+    not-ready."""
+    _wake_with([0] * 2)  # 60 ms of silence, shorter than the lead-in guard
+    client = _client()
+    client._mark_ready()
+    assert client._ready is True
+    first = client._audio.get_nowait()
+    assert isinstance(first, pc.MicPreroll) and len(first) == 2 * CHUNK * 2
+    client.feed(np.full(320, 99, dtype=np.int16).tobytes())
+    assert int(np.frombuffer(client._audio.get_nowait(), dtype=np.int16)[0]) == 99

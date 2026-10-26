@@ -144,19 +144,19 @@ def begin(
                     "speech before the conversation is live will be lost",
                     reason)
         return False
+    # One critical section: cancel, busy check and tap install must not
+    # interleave with another begin() (Amazon Q review on #200).
     with _lock:
         prev, _current = _current, None
-    if prev is not None:
-        prev.cancel("superseded by a new wake")
-    tap = getattr(listener, "frame_tap", None)
-    if tap is not None:
-        log.warning("wake pre-roll: mic tap busy (reason=%s); speech before "
-                    "the conversation is live will be lost", reason)
-        return False
-    wp = WakePreroll(listener=listener, clock=clock)
-    with _lock:
+        if prev is not None:
+            prev.cancel("superseded by a new wake")
+        if getattr(listener, "frame_tap", None) is not None:
+            log.warning("wake pre-roll: mic tap busy (reason=%s); speech "
+                        "before the conversation is live will be lost", reason)
+            return False
+        wp = WakePreroll(listener=listener, clock=clock)
+        listener.frame_tap = wp.push
         _current = wp
-    listener.frame_tap = wp.push
     log.info("wake pre-roll: capturing from wake (reason=%s, in memory only, "
              "max %.0f s)", reason, WAKE_PREROLL_MAX_S)
     return True
