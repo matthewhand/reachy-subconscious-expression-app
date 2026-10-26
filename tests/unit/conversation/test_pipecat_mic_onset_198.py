@@ -121,7 +121,7 @@ def test_short_backlog_is_untouched():
 async def test_track_sends_the_onset_after_a_stall(caplog):
     q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=50)
     track = pc._new_mic_track(q)
-    await track.recv()  # start the clock
+    await track.next_frame()  # start the clock
     for _ in range(25):  # 500 ms of hum queued during a stall
         q.put_nowait(_chunk(300))
     for _ in range(10):  # then the first 200 ms of speech
@@ -129,7 +129,7 @@ async def test_track_sends_the_onset_after_a_stall(caplog):
     sent = []
     with caplog.at_level(logging.INFO, logger=pc.logger.name):
         for _ in range(30):
-            frame = await track.recv()
+            frame = await track.next_frame()
             sent.append(frame.to_ndarray().reshape(-1))
     out = np.concatenate(sent)
     assert int((out == 8000).sum()) == 10 * 3 * CHUNK_16K

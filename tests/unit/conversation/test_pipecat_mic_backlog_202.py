@@ -30,15 +30,15 @@ async def _absorb_cost(backlog_s: float, chunks: int = 200, reps: int = 5) -> fl
     for _ in range(reps):
         q: asyncio.Queue[bytes] = asyncio.Queue()
         track = pc._new_mic_track(q)
-        await track.recv()
+        await track.next_frame()
         if backlog_s:
             q.put_nowait(pc.MicPreroll(_chunk(8000, int(backlog_s * 16000))))
-            await track.recv()
+            await track.next_frame()
             assert track._catchup
         for _ in range(chunks):
             q.put_nowait(_chunk(1000))
         t = time.process_time()
-        await track.recv()
+        await track.next_frame()
         best = min(best, time.process_time() - t)
     return best
 
@@ -57,7 +57,7 @@ async def test_absorbing_mic_chunks_does_not_slow_with_the_backlog():
 async def test_samples_come_out_in_order_across_odd_chunk_sizes():
     q: asyncio.Queue[bytes] = asyncio.Queue()
     track = pc._new_mic_track(q)
-    await track.recv()
+    await track.next_frame()
     sizes = [7, 321, 100, 1, 319, 640, 13]
     pcm = np.arange(sum(sizes), dtype=np.int16) + 1
     pos = 0
@@ -67,14 +67,14 @@ async def test_samples_come_out_in_order_across_odd_chunk_sizes():
     want = np.repeat(pcm, 3)
     got = []
     for _ in range(want.size // pc.MIC_FRAME + 2):
-        got.append((await track.recv()).to_ndarray().reshape(-1))
+        got.append((await track.next_frame()).to_ndarray().reshape(-1))
     out = np.concatenate(got)
     sent = out[out != 0]
     full = (want.size // pc.MIC_FRAME) * pc.MIC_FRAME
     assert np.array_equal(sent, want[:full]), "every whole frame sent in order"
     # The partial tail is kept (never padded with zeros mid-speech).
     q.put_nowait(np.full(pc.MIC_FRAME, 9, dtype=np.int16)[: pc.MIC_FRAME // 3].tobytes())
-    tail = (await track.recv()).to_ndarray().reshape(-1)
+    tail = (await track.next_frame()).to_ndarray().reshape(-1)
     assert np.array_equal(tail[: want.size - full], want[full:])
 
 
@@ -82,13 +82,13 @@ async def test_samples_come_out_in_order_across_odd_chunk_sizes():
 async def test_catchup_cap_still_drops_oldest_and_says_so(caplog):
     q: asyncio.Queue[bytes] = asyncio.Queue()
     track = pc._new_mic_track(q)
-    await track.recv()
+    await track.next_frame()
     over_s = 3
     total = pc.MIC_CATCHUP_MAX_PENDING // 3 + over_s * 16000
     pcm = (np.arange(total) % 30000 + 1).astype(np.int16)
     q.put_nowait(pc.MicPreroll(pcm.tobytes()))
     with caplog.at_level("WARNING", logger=pc.logger.name):
-        first = (await track.recv()).to_ndarray().reshape(-1)
+        first = (await track.next_frame()).to_ndarray().reshape(-1)
     assert "lag cap dropped 3000 ms of speech backlog" in caplog.text
     want = np.repeat(pcm, 3)[-pc.MIC_CATCHUP_MAX_PENDING:]
     assert np.array_equal(first, want[: pc.MIC_FRAME]), "the newest audio is kept"
