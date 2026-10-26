@@ -132,10 +132,11 @@ def test_reader_tap_feeds_live_sender_only():
         assert len(s.pushed) == 1
         pcm = np.frombuffer(s.pushed[0], dtype=np.int16)
         assert pcm.size == 320 and pcm[0] == 16383
-        tap(np.zeros((640,), dtype=np.float32))  # 32 kHz would be resampled
+        tap(np.zeros((640,), dtype=np.float32))  # mono frame: second push
+        assert len(s.pushed) == 2
     finally:
         mt.set_active(None)
-    tap(frame)
+    tap(frame)                     # no active sender: nothing pushed
     assert len(s.pushed) == 2
 
 
@@ -207,3 +208,39 @@ def test_live_follows_client_readiness_and_stop():
     assert s.live is True
     s._stopping = True
     assert s.live is False
+
+
+def test_input_before_start_fails_loudly():
+    s = mt.ThreadedMicSender(make_pacer=_FakePacer)
+    with pytest.raises(RuntimeError, match="not started"):
+        s.input.put_nowait(b"\x00\x00")
+
+
+def test_track_is_single_consumer():
+    pytest.importorskip("aiortc")
+    s = mt.ThreadedMicSender(make_pacer=_FakePacer)
+    s.track()
+    with pytest.raises(RuntimeError, match="single consumer"):
+        s.track()
+
+
+@pytest.mark.asyncio
+async def test_client_stop_does_not_block_event_loop(monkeypatch):
+    from reachy_subconscious_expression_app.conversation import pipecat_client as pc
+
+    class _Slow:
+        def stop(self):
+            time.sleep(0.3)
+    c = pc.PipecatClient.__new__(pc.PipecatClient)
+    c._mic_sender = _Slow()
+    ticks = []
+
+    async def _ticker():
+        for _ in range(10):
+            ticks.append(time.monotonic())
+            await asyncio.sleep(0.02)
+    t = asyncio.ensure_future(_ticker())
+    await c._stop_mic_sender()
+    await t
+    assert c._mic_sender is None
+    assert len(ticks) >= 8

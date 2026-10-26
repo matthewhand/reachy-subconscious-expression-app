@@ -106,7 +106,11 @@ class _InputProxy:
         self._s = sender
 
     def put_nowait(self, item: Any) -> None:
-        self._s._loop.call_soon_threadsafe(self._s._enqueue, item)
+        loop = self._s._loop
+        if loop is None:
+            # Loud, not silent: feeding a sender that never started is a bug.
+            raise RuntimeError("pipecat mic send thread not started")
+        loop.call_soon_threadsafe(self._s._enqueue, item)
 
     def empty(self) -> bool:
         return True
@@ -201,6 +205,11 @@ class ThreadedMicSender:
         return self._thread is not None and self._thread.is_alive()
 
     def track(self) -> Any:
+        """The aiortc track. Single consumer: recv() pops ready packets, so a
+        second track on the same sender would split the stream."""
+        if getattr(self, "_track_made", False):
+            raise RuntimeError("pipecat mic sender is single consumer: track() already made")
+        self._track_made = True
         """aiortc track whose recv() only pops already-encoded packets."""
         from aiortc import MediaStreamTrack
 

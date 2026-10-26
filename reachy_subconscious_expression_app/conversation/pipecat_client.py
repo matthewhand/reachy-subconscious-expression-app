@@ -1221,18 +1221,19 @@ class PipecatClient:
         if sent:
             logger.info("pipecat mic: sent %d ms pre-roll on connect", sent * 1000 // 32000)
 
-    def _stop_mic_sender(self) -> None:
+    async def _stop_mic_sender(self) -> None:
         sender = getattr(self, "_mic_sender", None)
         self._mic_sender = None
         if sender is not None:
             if _mic_thread.get_active() is sender:
                 _mic_thread.set_active(None)
-            sender.stop()
+            # stop() joins the send thread; keep that off the main loop.
+            await asyncio.to_thread(sender.stop)
 
     async def close(self) -> None:
         self._closed = True
         self._ready = False
-        self._stop_mic_sender()
+        await self._stop_mic_sender()
         self._preroll.clear()
         self._preroll_bytes = 0
         self._stop.set()
@@ -1575,7 +1576,7 @@ class PipecatClient:
                 if _mic_thread.enabled():
                     # #213: pacing + Opus on a dedicated thread, live mic fed
                     # from the conv mic reader thread; no inline fallback.
-                    self._stop_mic_sender()
+                    await self._stop_mic_sender()
                     sender = _mic_thread.ThreadedMicSender()
                     sender.start()
                     sender.live_fn = lambda: self._ready and not self._closed
