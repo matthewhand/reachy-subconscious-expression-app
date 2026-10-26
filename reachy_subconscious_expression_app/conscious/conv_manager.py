@@ -45,6 +45,7 @@ from .conv_audio_tool import install_audio_tool, remove_audio_tool
 from .conv_camera_tool import install_camera_tool, remove_camera_tool
 from .conv_guide_tool import install_guide_tool, remove_guide_tool
 from .conv_mcp_tools import install_mcp_tools, remove_mcp_tools
+from .conv_mic_pump import install_nonblocking_mic, remove_nonblocking_mic
 from .conv_inject import (
     HANDLER_MODULE_CLASSES,
     install_inject_reader,
@@ -566,6 +567,14 @@ class ConvManager:
         from reachy_mini_conversation_app.audio import head_wobbler as conv_hw
         return conv_main.run, conv_moves, conv_hw
 
+    def _load_console(self):
+        """Return conv's ``console`` module (home of ``LocalStream``).
+
+        A seam so tests can supply a fake without importing the vendor stack.
+        """
+        from reachy_mini_conversation_app import console as conv_console
+        return conv_console
+
     def _load_handler_modules(self):
         """Import the vendor realtime handler modules for inject capture (M20).
 
@@ -766,6 +775,13 @@ class ConvManager:
                 # subconscious ExpressionLLM can choose ambient motion from what's being
                 # said. Installed for this conv session, removed in the finally.
                 self._transcript_tap = install_transcript_tap()
+
+                # The stock record loop pulls the mic (GStreamer try_pull_sample,
+                # up to 20 ms) synchronously ON the conv asyncio loop, which starves
+                # aiortc's UDP socket: the Pipecat server's ICE consent checks go
+                # unanswered and it drops the call ~32 s in. Pull on a reader thread
+                # for this session instead; restored in the finally.
+                self._mic_pump_token = install_nonblocking_mic(self._load_console())
 
                 # M20 — start the conv-inject inbox consumer for this session. The
                 # completion handler (M34 agent inject-back) and the WebUI's
@@ -1026,6 +1042,8 @@ class ConvManager:
                 restore_motion_tools(getattr(self, "_tools_token", None))
                 remove_inject_reader(getattr(self, "_inject_reader_token", None))
                 remove_transcript_tap(getattr(self, "_transcript_tap", None))
+                remove_nonblocking_mic(getattr(self, "_mic_pump_token", None))
+                self._mic_pump_token = None
                 if sfx_was_on:
                     try:
                         animation_audio.set_sound_enabled(True, mute_volume=False)

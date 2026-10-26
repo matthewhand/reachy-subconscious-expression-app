@@ -726,3 +726,32 @@ def test_run_installs_and_removes_audio_tool_and_disables_sfx(monkeypatch):
 
     # Verify SFX was disabled (mute_volume=False) before conv and restored after
     assert sfx_calls == [(False, False), (True, False)]
+
+
+def test_run_swaps_in_nonblocking_mic_record_loop_for_the_session():
+    """The stock record loop blocks the conv asyncio loop on the GStreamer
+    mic pull, starving aiortc's UDP socket until the Pipecat server's ICE
+    consent checks time out (~32 s drop). run() must swap in the threaded
+    reader for the session and put the original back afterwards."""
+    from reachy_subconscious_expression_app.conscious import conv_mic_pump
+
+    async def stock_record_loop(self):  # pragma: no cover - identity only
+        return None
+
+    console = types.SimpleNamespace(
+        LocalStream=type("LocalStream", (), {"record_loop": stock_record_loop}))
+    moves, hw = _conv_doubles()
+    seen = {}
+
+    def fake_conv_run(args, robot=None, app_stop_event=None, **k):
+        seen["record_loop"] = console.LocalStream.record_loop
+
+    mgr = ConvManager(reachy=_fake_robot())
+    mgr._load_conv = lambda: (fake_conv_run, moves, hw)
+    mgr._load_handler_modules = lambda: []
+    mgr._load_console = lambda: console
+    mgr.run()
+
+    assert seen["record_loop"] is conv_mic_pump.nonblocking_record_loop
+    assert console.LocalStream.record_loop is stock_record_loop
+
