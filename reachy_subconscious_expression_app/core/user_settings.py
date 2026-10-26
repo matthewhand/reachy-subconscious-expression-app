@@ -153,6 +153,13 @@ ALLOWED: dict[str, Spec] = {
 
 _lock = threading.Lock()
 _cache: dict[str, Any] = {"key": None, "data": {}}
+# Bumped on every in-process write so per-frame gates that re-use a
+# setting-derived answer (core.throttled_check) see the change at once.
+_generation = 0
+
+
+def generation() -> int:
+    return _generation
 
 
 class SettingError(ValueError):
@@ -262,8 +269,10 @@ def set_value(key: str, value: Any) -> Any:
         fh.flush()
         os.fsync(fh.fileno())
     os.replace(tmp, p)
+    global _generation
     with _lock:
         _cache["key"] = None
+        _generation += 1
     log.info("user setting %s = %r", key, v)
     return v
 
@@ -280,6 +289,8 @@ def clear(key: str) -> bool:
     tmp = p.with_name(p.name + f".tmp.{os.getpid()}")
     tmp.write_text(json.dumps(data, sort_keys=True, indent=1), encoding="utf-8")
     os.replace(tmp, p)
+    global _generation
     with _lock:
         _cache["key"] = None
+        _generation += 1
     return True

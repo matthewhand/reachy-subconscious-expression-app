@@ -40,6 +40,13 @@ log = logging.getLogger("conscious.conv_activity")
 # Import-time resolve (env at import wins); tests monkeypatch this attribute.
 CONV_ACTIVITY_FILE = path_for("conv_activity")
 
+# Callers mark on every 20 ms speech/reply frame from the conv asyncio loop.
+# Consumers use grace windows of 15 s and more, so one disk stamp per 0.5 s is
+# plenty, and a file write per frame starves the loop (it also has to answer
+# WebRTC consent checks, or the Pipecat server drops the call).
+MIN_STAMP_INTERVAL_S = 0.5
+_last_stamp: tuple[object, float] | None = None   # (file, monotonic time)
+
 
 def mark_conversation_activity() -> None:
     """Best-effort: stamp "a conversation touchpoint happened now".
@@ -47,8 +54,15 @@ def mark_conversation_activity() -> None:
     Never raises — a transient FS hiccup must not crash the conv loop. A missed
     stamp only risks an earlier-than-ideal nap, which the next touchpoint undoes.
     """
+    global _last_stamp
+    now = time.monotonic()
+    last = _last_stamp
+    if (last is not None and last[0] is CONV_ACTIVITY_FILE
+            and now - last[1] < MIN_STAMP_INTERVAL_S):
+        return
     try:
         CONV_ACTIVITY_FILE.write_text(f"{time.time():.3f}\n")
+        _last_stamp = (CONV_ACTIVITY_FILE, now)
     except Exception:
         log.debug("mark_conversation_activity failed", exc_info=True)
 
@@ -76,6 +90,8 @@ def clear_conversation_activity() -> None:
     touchpoint cannot keep wake-word disarmed / motor-nap deferred after
     ``conscious.stop()``. Best-effort; never raises.
     """
+    global _last_stamp
+    _last_stamp = None
     try:
         CONV_ACTIVITY_FILE.unlink(missing_ok=True)
     except Exception:

@@ -1559,6 +1559,21 @@ class LocalPipelineHandler(ConversationHandler):
             pass
         return True
 
+    def _pipecat_playback_gate(self):
+        """``_playback_allowed`` re-checked at most every 0.25 s.
+
+        Pipecat reply frames arrive every 20 ms; reading the e-stop, sleep-lock
+        and guardian-state files per frame starved the conversation loop under
+        GIL contention (see core.throttled_check). A block takes effect within
+        0.25 s; barge-in is still immediate via ``_turn_gen``.
+        """
+        gate = getattr(self, "_pipecat_gate", None)
+        if gate is None:
+            from ..core.throttled_check import ThrottledCheck
+            gate = ThrottledCheck(lambda: self._playback_allowed(), interval_s=0.25)
+            self._pipecat_gate = gate
+        return gate
+
     def _fallback_playback_allowed(self) -> bool:
         """Spoken fallback is opt-in and never plays while asleep or at night."""
         if not self._playback_allowed():
@@ -1597,7 +1612,7 @@ class LocalPipelineHandler(ConversationHandler):
             return
         meter = reply_audio_meter.METER
         n_in, sr_in = len(pcm) // 2, int(sample_rate or 48000)
-        if not self._playback_allowed():
+        if not self._pipecat_playback_gate()():
             meter.skipped(n_in, sr_in, "playback_not_allowed")
             return
         if not self._is_current_gen(gen):

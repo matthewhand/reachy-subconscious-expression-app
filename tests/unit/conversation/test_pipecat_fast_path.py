@@ -887,3 +887,16 @@ async def test_pump_meters_received_pcm(lp, monkeypatch):
     await asyncio.wait_for(h._pump_pipecat_playback(), timeout=1.0)
     assert meter._rx.frames == 1
     assert meter._q.frames == 1
+
+
+@pytest.mark.asyncio
+async def test_pipecat_playback_checks_safety_gates_once_per_quarter_second(lp, monkeypatch):
+    """Reply frames arrive every 20 ms; the estop/sleep/state files are read
+    at most every 0.25 s, not per frame (GIL convoy on the conv loop)."""
+    h = _handler(lp)
+    checks = []
+    monkeypatch.setattr(h, "_playback_allowed", lambda: checks.append(1) or True)
+    for _ in range(10):
+        await h._queue_pipecat_playback(b"\x00\x00" * 960, 48000)
+    assert len(checks) == 1
+    assert h.output_queue.qsize() == 10

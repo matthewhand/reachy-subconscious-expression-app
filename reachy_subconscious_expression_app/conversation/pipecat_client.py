@@ -1168,9 +1168,18 @@ def reset_for_tests() -> None:
     client.request_close()
 
 
+# Mic frames arrive every 20 ms; settings need not be re-read per frame
+# (see core.throttled_check). ensure_running still checks fresh.
+from ..core import user_settings as _user_settings
+from ..core.throttled_check import ThrottledCheck as _ThrottledCheck
+
+_FEED_GATE = _ThrottledCheck(
+    lambda: enabled(), interval_s=0.5, epoch=_user_settings.generation)
+
+
 def feed(chunk: bytes) -> None:
     try:
-        if not enabled():
+        if not _FEED_GATE():
             return
         get_client().feed(chunk)
     except Exception:
