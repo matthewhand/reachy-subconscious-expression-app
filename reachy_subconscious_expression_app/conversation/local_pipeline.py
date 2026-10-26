@@ -723,6 +723,19 @@ def _pipecat_max_drops_per_chat() -> int:
         return DEFAULT_PIPECAT_MAX_DROPS
 
 
+# Peak at or below this (about -72 dBFS) is silence: Opus-decoded digital
+# silence from the Pipecat track is zeros or +/- a few LSB.
+PIPECAT_SILENCE_PEAK = 8
+
+
+def _pcm16_audible(pcm: bytes) -> bool:
+    """True when a little-endian int16 frame has any sample above the floor."""
+    if len(pcm) < 2:
+        return False
+    s = np.frombuffer(pcm[: len(pcm) - (len(pcm) % 2)], dtype="<i2")
+    return bool(int(s.max()) > PIPECAT_SILENCE_PEAK or int(s.min()) < -PIPECAT_SILENCE_PEAK)
+
+
 class LocalPipelineHandler(ConversationHandler):
     """Realtime conversation handler driving local STT, LLM, and TTS pipelines."""
 
@@ -1726,8 +1739,30 @@ class LocalPipelineHandler(ConversationHandler):
                 reply_audio_meter.METER.poll()
                 continue
             sr, pcm = item
-            reply_audio_meter.METER.received(len(pcm) // 2, int(sr or 48000))
+            audible = _pcm16_audible(pcm)
+            if not self._admit_pipecat_frame(pcm, now=time.monotonic(), audible=audible):
+                reply_audio_meter.METER.poll()
+                continue
+            if audible:
+                reply_audio_meter.METER.received(len(pcm) // 2, int(sr or 48000))
             await self._queue_pipecat_playback(pcm, sr, gen=self._turn_gen)
+
+    # The Pipecat track streams digital silence at 50 fps between replies.
+    # Keep up to this much silence after the last audible frame (pauses
+    # inside a reply); drop the rest so idle silence is not played, metered
+    # as a reply, or treated as speaking (which blocked the nap).
+    PIPECAT_SILENCE_TAIL_S = 0.6
+
+    def _admit_pipecat_frame(
+        self, pcm: bytes, *, now: float, audible: Optional[bool] = None,
+    ) -> bool:
+        if audible is None:
+            audible = _pcm16_audible(pcm)
+        if audible:
+            self._pipecat_last_audible = now
+            return True
+        last = getattr(self, "_pipecat_last_audible", None)
+        return last is not None and (now - last) < self.PIPECAT_SILENCE_TAIL_S
 
     def _start_pipecat_pump(self) -> None:
         task = getattr(self, "_pipecat_pump_task", None)
