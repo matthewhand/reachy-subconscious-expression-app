@@ -2975,7 +2975,9 @@ class LocalPipelineHandler(ConversationHandler):
 
         gen = self._turn_gen
         sentence_queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
-        tts_task = asyncio.create_task(self._tts_worker(sentence_queue, gen=gen))
+        from .directive_echo import internal_directive
+        tts_task = asyncio.create_task(self._tts_worker(
+            sentence_queue, gen=gen, directive=internal_directive(user_text)))
         assistant_tokens: list[str] = []
 
         scope_label = "unknown"
@@ -3386,8 +3388,24 @@ class LocalPipelineHandler(ConversationHandler):
         return False
 
     async def _tts_worker(self, sentence_queue: asyncio.Queue[Optional[str]],
-                          gen: Optional[int] = None) -> None:
-        """Synthesize sentences sequentially to maintain contiguous audio ordering."""
+                          gen: Optional[int] = None,
+                          directive: Optional[str] = None) -> None:
+        """Synthesize sentences sequentially to maintain contiguous audio ordering.
+
+        ``directive`` is set when the turn was an internal cue (for example
+        the wave hello). A sentence that restates that cue is not spoken and
+        is logged as a warning.
+        """
+        from .directive_echo import restates_directive
+
+        def _is_cue_echo(text: str) -> bool:
+            if not restates_directive(text, directive):
+                return False
+            logger.warning(
+                "Reply restated the internal cue; not speaking it: %r",
+                text[:160],
+            )
+            return True
         # Per-turn sanitizer: do not reset self._speech_sanitizer (that
         # races the next _run_llm_and_tts). Signature of _stream_tts_sentence
         # stays (sentence, gen=) so test doubles keep working.
@@ -3399,7 +3417,8 @@ class LocalPipelineHandler(ConversationHandler):
                 if sentence is None:
                     leftover = san.flush().text
                     sentence_queue.task_done()
-                    if leftover and self._is_current_gen(gen):
+                    if (leftover and self._is_current_gen(gen)
+                            and not _is_cue_echo(leftover)):
                         try:
                             if gen is None:
                                 await self._stream_tts_sentence(leftover)
@@ -3415,6 +3434,9 @@ class LocalPipelineHandler(ConversationHandler):
                     # Superseded by a barge-in: stop synthesising this turn.
                     sentence_queue.task_done()
                     break
+                if _is_cue_echo(sentence):
+                    sentence_queue.task_done()
+                    continue
                 try:
                     if gen is None:
                         await self._stream_tts_sentence(sentence)
