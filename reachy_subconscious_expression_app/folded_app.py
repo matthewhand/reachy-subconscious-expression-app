@@ -78,6 +78,11 @@ class FoldedApp:
         # gate so the daemon HTTP API is already listening.
         ensure_media_acquired()
 
+        # #212: optional SDK ws no-compression shim (flag default off). Must
+        # run before ReachyMini() opens its websocket; a bad flag raises.
+        from .core import sdk_ws_options
+        sdk_ws_options.install_from_env()
+
         from reachy_mini import ReachyMini
 
         log.info("folded app: opening the single ReachyMini (sole motor owner)")
