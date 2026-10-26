@@ -81,6 +81,8 @@ def encode(frame: Any) -> bytes:
     arr = np.ascontiguousarray(frame, dtype=np.float32)
     if arr.ndim == 1:
         arr = arr.reshape(-1, 1)
+    if arr.ndim != 2:
+        raise ValueError(f"conv mic frame must be 1-D or 2-D, got shape {arr.shape}")
     return _HDR.pack(*arr.shape) + arr.tobytes()
 
 
@@ -110,6 +112,7 @@ class ProcessMicPump:
         self._ready = asyncio.Event()
         self._proc: Optional[multiprocessing.process.BaseProcess] = None
         self._conn: Any = None
+        self._fd: Optional[int] = None
         self._failed: Optional[str] = None
         self.dropped = 0
         self.errors = 0
@@ -126,7 +129,8 @@ class ProcessMicPump:
         self._proc.start()
         writer.close()
         self._conn = reader
-        self._loop.add_reader(reader.fileno(), self._on_readable)
+        self._fd = reader.fileno()  # cached: fileno() raises once the conn closes
+        self._loop.add_reader(self._fd, self._on_readable)
         log.info("conv mic: source process started pid=%s spec=%s",
                  self._proc.pid, self._spec)
 
@@ -136,14 +140,18 @@ class ProcessMicPump:
                 self._deliver(decode(self._conn.recv_bytes()))
         except (EOFError, OSError):
             self._fail()
+        except (ValueError, struct.error) as exc:  # malformed frame: loud, not skipped
+            self._fail(f"bad frame: {exc}")
 
-    def _fail(self) -> None:
-        self._loop.remove_reader(self._conn.fileno())
+    def _fail(self, why: str = "") -> None:
+        if self._fd is not None:
+            self._loop.remove_reader(self._fd)
         proc = self._proc
         if proc is not None:
             proc.join(1.0)
         code = proc.exitcode if proc is not None else None
-        self._failed = f"conv mic process exited (exitcode={code}, spec={self._spec})"
+        self._failed = (f"conv mic process exited (exitcode={code}, spec={self._spec})"
+                        + (f" {why}" if why else ""))
         log.error("%s", self._failed)
         self._ready.set()
 
@@ -158,6 +166,7 @@ class ProcessMicPump:
         self._ready.set()
 
     async def get(self, timeout: float) -> Optional[np.ndarray]:
+        """Single consumer only (the conv record loop), same contract as MicPump."""
         if not self._frames:
             if self._failed:
                 raise RuntimeError(self._failed)
@@ -175,10 +184,8 @@ class ProcessMicPump:
     def stop(self, timeout: float = 1.0) -> None:
         if self._conn is not None:
             if self._failed is None:
-                try:
-                    self._loop.remove_reader(self._conn.fileno())
-                except (ValueError, OSError):
-                    pass
+                if self._fd is not None:
+                    self._loop.remove_reader(self._fd)
             self._conn.close()
         proc = self._proc
         if proc is not None and proc.is_alive():

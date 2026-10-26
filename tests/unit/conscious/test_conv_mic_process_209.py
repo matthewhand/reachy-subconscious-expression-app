@@ -113,3 +113,28 @@ def test_record_loop_uses_process_pump_when_flag_on(monkeypatch):
     asyncio.run(asyncio.wait_for(mp.nonblocking_record_loop(stream), 20))
     assert len(got) >= 5 and all(r == 16000 for r, _ in got)
     assert Media.called == 0
+
+
+def test_encode_rejects_scalar_frames():
+    with pytest.raises(ValueError):
+        cmp.encode(np.float32(1.0))
+
+
+def test_malformed_frame_fails_loudly():
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        pump = cmp.ProcessMicPump("x:y", loop)
+
+        class Conn:
+            n = 0
+            def poll(self):
+                Conn.n += 1
+                return Conn.n == 1
+            def recv_bytes(self):
+                return b"\x01"
+        pump._conn = Conn()
+        pump._on_readable()
+        await pump.get(0.01)
+
+    with pytest.raises(RuntimeError, match="bad frame"):
+        asyncio.run(scenario())
