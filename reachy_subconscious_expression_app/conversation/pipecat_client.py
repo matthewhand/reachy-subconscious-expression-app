@@ -850,8 +850,6 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
                     # #216: child-process encoder when REACHY_PIPECAT_OPUS_PROC=1
                     # (raises if it is not running; no inline fallback).
                     proc_enc = _opus_proc.encoder_for_track()
-                    if proc_enc is not None and not tuning.is_default_encoder():
-                        raise RuntimeError("REACHY_PIPECAT_OPUS_PROC=1 needs the default encoder tuning")
                     self._encoder = proc_enc or (
                         OpusEncoder() if tuning.is_default_encoder()
                         else _mst.new_encoder(tuning))

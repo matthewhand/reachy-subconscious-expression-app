@@ -136,3 +136,24 @@ def test_folded_app_run_bad_flag_fails_loudly(monkeypatch):
     monkeypatch.setenv(opus_proc.ENV, "maybe")
     with pytest.raises(ValueError):
         fa.FoldedApp().run()
+
+
+def test_unknown_op_kills_child_and_parent_raises():
+    enc = opus_proc.OpusEncoderProcess()
+    enc.start()
+    with pytest.raises(RuntimeError, match="opus encoder process"):
+        enc._call(opus_proc._REQ.pack(b"X", 0, 0, 0))
+    enc._proc.wait(5)
+    assert not enc.alive()
+
+
+def test_child_uses_env_tuning(monkeypatch):
+    """Live .env sets non-default Opus tuning; the child must honour it."""
+    monkeypatch.setenv("REACHY_PIPECAT_OPUS_COMPLEXITY", "2")
+    enc = opus_proc.OpusEncoderProcess()
+    enc.start()
+    try:
+        got = [enc.encode(_frame(i * 960)) for i in range(3)]
+        assert any(p for p, _ in got)
+    finally:
+        enc.stop()

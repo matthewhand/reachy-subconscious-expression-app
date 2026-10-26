@@ -57,6 +57,12 @@ def _read_exact(fd: int, n: int, timeout: Optional[float]) -> bytes:
     return bytes(buf)
 
 
+def _write_all(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view):]
+
+
 class OpusEncoderProcess:
     """Same ``encode(frame) -> (payloads, ts)`` contract as aiortc's OpusEncoder."""
 
@@ -85,7 +91,7 @@ class OpusEncoderProcess:
             raise RuntimeError("opus encoder process not started")
         with self._lock:
             try:
-                p.stdin.write(req + payload)
+                _write_all(p.stdin.fileno(), req + payload)
                 ts, n = _REP.unpack(_read_exact(p.stdout.fileno(), _REP.size, timeout))
                 out = []
                 for _ in range(n):
@@ -164,17 +170,25 @@ def _child_main() -> int:
     from av import AudioFrame
 
     rfd, out = sys.stdin.buffer.fileno(), sys.stdout.buffer
-    enc = OpusEncoder()
+    from reachy_subconscious_expression_app.conversation import mic_send_tuning as _mst
+    tuning = _mst.settings()  # same env as the parent: same encoder as inline
+
+    def new():
+        return OpusEncoder() if tuning.is_default_encoder() else _mst.new_encoder(tuning)
+
+    enc = new()
     while True:
         try:
             op, pts, rate, nbytes = _REQ.unpack(_read_exact(rfd, _REQ.size, None))
         except EOFError:
             return 0
         if op == b"R":
-            enc = OpusEncoder()
+            enc = new()
             out.write(_REP.pack(-1, 0))
             out.flush()
             continue
+        if op != b"E":
+            raise ValueError(f"opus child: unknown op {op!r}")  # exits -> parent raises
         pcm = np.frombuffer(_read_exact(rfd, nbytes, None), dtype=np.int16).reshape(1, -1)
         f = AudioFrame.from_ndarray(pcm, format="s16", layout="mono")
         f.sample_rate = rate
