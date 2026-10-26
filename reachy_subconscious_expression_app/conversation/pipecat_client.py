@@ -1554,6 +1554,9 @@ class PipecatClient:
             if not await wait_peer_connected(pc, self._stop, ready_timeout_s()):
                 raise RuntimeError("peer connection did not become connected")
             self._ice_connected = True
+            # #204: drain/size the ICE UDP sockets (env-gated; off by default).
+            from . import udp_tuning
+            udp_tuning.tune_peer_connection(pc)
             leftover = getattr(pc, "_ice_gather_task", None)
             if leftover is not None and not leftover.done():
                 leftover.cancel()
