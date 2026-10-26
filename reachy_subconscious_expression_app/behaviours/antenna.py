@@ -192,6 +192,7 @@ def hold_neutral(reachy) -> bool:
     try:
         setter(antennas=[REST_ANGLE, REST_ANGLE])
         log.info("antenna chat-hold neutral")
+        _obs_torque(True)
         return True
     except Exception:
         log.debug("antenna chat-hold failed", exc_info=True)
@@ -323,6 +324,15 @@ def tick_chat_antenna(
     return NONE
 
 
+def _obs_torque(on: bool) -> None:
+    """Issue #205: last antenna torque write, for the Health pane."""
+    try:
+        from ..core import obs_status
+        obs_status.set_flag("antenna_torque", "on" if on else "off")
+    except Exception:
+        pass
+
+
 def release_antennas(reachy) -> bool:
     """Torque-off the XL330 antennas. Best-effort; never raises.
 
@@ -337,6 +347,7 @@ def release_antennas(reachy) -> bool:
     try:
         disable(ids=list(ANTENNA_MOTOR_IDS))
         log.info("antenna torque off")
+        _obs_torque(False)
         return True
     except Exception:
         log.debug("antenna torque off failed", exc_info=True)

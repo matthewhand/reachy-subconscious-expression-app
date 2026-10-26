@@ -473,6 +473,14 @@ def _ms(value: float | None) -> str:
     return str(int(round(value * 1000.0)))
 
 
+def _obs_bump(name: str) -> None:
+    try:
+        from ..core import obs_status
+        obs_status.bump(name)
+    except Exception:
+        pass
+
+
 class TurnLatency:
     """Wall-clock stages from speech-end (turn start) to first TTS audio.
 
@@ -509,6 +517,34 @@ class TurnLatency:
         self.cue_start_s: Optional[float] = None
         self.filler_played_s: Optional[float] = None
         self.first_audio_s: Optional[float] = None
+        self.error: Optional[str] = None
+        self._obs_recorded = False
+
+    def note_error(self, error: str) -> None:
+        """Issue #205: mark this turn failed (shown in the Health pane)."""
+        if not self.error:
+            self.error = str(error or "error")
+
+    def record_obs(self) -> None:
+        """Issue #205: push this turn into the in-memory Health ring once."""
+        if getattr(self, "_obs_recorded", False):
+            return
+        self._obs_recorded = True
+        try:
+            from ..core import obs_status
+            total = self.llm_total_s
+            done = obs_status.last_reply_done_mono()
+            if done > self.t0 and (self.first_audio_s is not None
+                                   or self.tts_first_s is not None):
+                total = max(total or 0.0, done - self.t0)
+            obs_status.record_turn(
+                heard=self.preview, stt_s=self.stt_s, llm_ttft_s=self.llm_ttft_s,
+                first_audio_s=(self.first_audio_s if self.first_audio_s is not None
+                               else self.tts_first_s),
+                total_s=total, error=getattr(self, "error", None),
+            )
+        except Exception:
+            logger.debug("obs turn record failed", exc_info=True)
 
     def note_diarize(self, speaker_id: int | None, age_ms: int | None) -> None:
         if speaker_id is not None:
@@ -606,6 +642,7 @@ class TurnLatency:
             self.tts_seed = str(seed)
 
     def emit(self) -> None:
+        self.record_obs()
         synth = ",".join(str(v) for v in self.synth_ms) if self.synth_ms else "-"
         audio = ",".join(f"{v:.2f}" for v in self.audio_s) if self.audio_s else "-"
         logger.info(
@@ -958,6 +995,11 @@ class LocalPipelineHandler(ConversationHandler):
         except Exception:
             logger.debug("live diarize start failed", exc_info=True)
         await self._prime_voice_mode()
+        try:
+            from ..core import obs_status
+            obs_status.note_chat_start()
+        except Exception:
+            pass
 
     async def shutdown(self) -> None:
         """Shut down the local pipeline handler."""
@@ -1374,12 +1416,18 @@ class LocalPipelineHandler(ConversationHandler):
                 pass
 
     def _begin_turn_latency(self) -> TurnLatency:
+        prev = getattr(self, "_turn_lat", None)
+        if prev is not None and hasattr(prev, "record_obs"):
+            prev.record_obs()  # Pipecat turns never reach emit()
         self._turn_seq = int(getattr(self, "_turn_seq", 0) or 0) + 1
         self._turn_lat = TurnLatency(self._now, turn_id=self._turn_seq)
         return self._turn_lat
 
     def _drop_failed_user_turn(self) -> None:
         """Leave chat history unchanged when the LLM call failed."""
+        lat = getattr(self, "_turn_lat", None)
+        if lat is not None and hasattr(lat, "note_error"):
+            lat.note_error("chat model unavailable")
         if not self.conversation_history:
             return
         last = self.conversation_history[-1]
@@ -1716,6 +1764,7 @@ class LocalPipelineHandler(ConversationHandler):
                     )
                     break
                 drops += 1
+                _obs_bump("chat_drops")
                 if drops > max_drops:
                     logger.error(
                         "pipecat client: drop %s this chat exceeds max %s; "
@@ -1733,6 +1782,7 @@ class LocalPipelineHandler(ConversationHandler):
                         logger.exception("pipecat reconnect after drop failed")
                         recovered = False
                 if recovered:
+                    _obs_bump("chat_reconnects")
                     logger.error(
                         "pipecat client: reconnected after drop (%s/%s this chat)",
                         drops, max_drops,
@@ -3450,6 +3500,11 @@ class LocalPipelineHandler(ConversationHandler):
         before any audio was queued falls back to the hub for this sentence and
         parks F5 for a minute, so a powered-off GPU PC costs one timeout.
         """
+        try:
+            from ..core import obs_status
+            obs_status.note_reply_text(f"{sentence} ", "local")
+        except Exception:
+            pass
         sentence = remote_stt.sanitize_tts_speaker_labels(
             normalize_tts_text(self._prepare_speech_chunk(sentence)))
         if not sentence or not is_speakable_tts_text(sentence):

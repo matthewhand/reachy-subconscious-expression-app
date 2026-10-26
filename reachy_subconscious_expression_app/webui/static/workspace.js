@@ -422,6 +422,7 @@ function bodyLab(){
  return '<div class="lab"><div class="hero">'+ic('flask-conical')+'<div><b>Experimental · <span class="pvw">preview</span></b>Embedding the Lab here is a follow-up. These open the existing pages.</div></div><div class="items">'+
  '<a class="it2" href="/lab">'+ic('flask-conical','s')+'Lab<span class="badge">open</span></a>'+
  '<a class="it2" href="/diary">'+ic('book-open','s')+'Activity diary<span class="badge">open</span></a>'+
+ '<a class="it2" href="/health/panel">'+ic('activity','s')+'Health<span class="badge">open</span></a>'+
  '<a class="it2" href="/glance">'+ic('sliders-horizontal','s')+'Full /glance<span class="badge">open</span></a></div></div>';
 }
 function bodyScore(head){return '<div class="score-host" data-head="'+(head||'none')+'"></div>';}
