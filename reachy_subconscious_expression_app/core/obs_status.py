@@ -38,6 +38,7 @@ _pending_reply: dict[str, list[str]] = {}
 # One reply source per turn, best first (RTVI sends several copies).
 REPLY_PRIORITY = ("bot-llm-text", "bot-transcription", "bot-tts-text", "local")
 _server_started = False
+_server_lock = threading.Lock()
 
 
 def socket_path() -> Path:
@@ -223,29 +224,30 @@ def _serve(sock: socket.socket) -> None:
 def start_server(path: Path | None = None) -> bool:
     """Bind the owner-only snapshot socket once per process. Never raises."""
     global _server_started
-    if _server_started:
+    with _server_lock:
+        if _server_started:
+            return True
+        p = path or socket_path()
+        try:
+            try:
+                p.unlink()
+            except FileNotFoundError:
+                pass
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            old = os.umask(0o177)
+            try:
+                sock.bind(str(p))
+            finally:
+                os.umask(old)
+            os.chmod(p, 0o600)
+            sock.listen(4)
+        except Exception:
+            log.warning("obs status socket unavailable", exc_info=True)
+            return False
+        threading.Thread(target=_serve, args=(sock,), name="obs-status",
+                         daemon=True).start()
+        _server_started = True
         return True
-    p = path or socket_path()
-    try:
-        try:
-            p.unlink()
-        except FileNotFoundError:
-            pass
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        old = os.umask(0o177)
-        try:
-            sock.bind(str(p))
-        finally:
-            os.umask(old)
-        os.chmod(p, 0o600)
-        sock.listen(4)
-    except Exception:
-        log.warning("obs status socket unavailable", exc_info=True)
-        return False
-    threading.Thread(target=_serve, args=(sock,), name="obs-status",
-                     daemon=True).start()
-    _server_started = True
-    return True
 
 
 def read_snapshot(path: Path | None = None, timeout: float = 0.5) -> dict | None:

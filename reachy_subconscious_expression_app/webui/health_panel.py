@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -20,6 +21,7 @@ THERMAL = Path("/sys/class/thermal/thermal_zone0/temp")
 THROTTLE_CACHE_S = 10.0
 _throttle_cache: dict[str, Any] = {"at": 0.0, "value": None}
 _cpu_prev: dict[str, Any] = {"at": 0.0, "rows": None}
+_load_lock = threading.Lock()  # concurrent polls share the caches
 
 _THROTTLE_BITS = {
     0: "under-voltage", 1: "freq capped", 2: "throttled", 3: "soft temp limit",
@@ -68,9 +70,10 @@ def parse_throttled(raw: str | None) -> dict | None:
 
 
 def _throttled(now: float) -> dict | None:
-    if now - _throttle_cache["at"] < THROTTLE_CACHE_S:
-        return _throttle_cache["value"]
-    _throttle_cache["at"] = now
+    with _load_lock:
+        if now - _throttle_cache["at"] < THROTTLE_CACHE_S:
+            return _throttle_cache["value"]
+        _throttle_cache["at"] = now
     value = None
     exe = shutil.which("vcgencmd")
     if exe:
@@ -88,19 +91,23 @@ def robot_load(now: float | None = None, proc: Path = PROC,
                thermal: Path = THERMAL) -> dict:
     t = time.time() if now is None else now
     cur = _cpu_rows(_read(proc / "stat"))
-    per_core = cpu_percent(_cpu_prev["rows"], cur)
-    _cpu_prev.update(at=t, rows=cur)
+    with _load_lock:
+        per_core = cpu_percent(_cpu_prev["rows"], cur)
+        _cpu_prev.update(at=t, rows=cur)
     load = (_read(proc / "loadavg") or "").split()[:3]
     mem: dict[str, int] = {}
     for line in (_read(proc / "meminfo") or "").splitlines():
         k, _, v = line.partition(":")
         if k in ("MemTotal", "MemAvailable"):
             mem[k] = int(v.split()[0]) // 1024
-    temp = _read(thermal)
+    try:
+        temp_c = round(int((_read(thermal) or "").strip()) / 1000.0, 1)
+    except ValueError:
+        temp_c = None
     return {
         "cpu_per_core": per_core,
         "load_avg": [float(x) for x in load] if load else None,
-        "temp_c": round(int(temp) / 1000.0, 1) if temp and temp.strip().isdigit() else None,
+        "temp_c": temp_c,
         "throttled": _throttled(t),
         "ram_mb": ({"total": mem["MemTotal"], "used": mem["MemTotal"] - mem["MemAvailable"]}
                    if len(mem) == 2 else None),

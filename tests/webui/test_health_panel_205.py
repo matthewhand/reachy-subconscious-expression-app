@@ -91,6 +91,10 @@ def test_robot_load_reads_proc(tmp_path):
     assert out["temp_c"] == 55.1 and out["ram_mb"] == {"total": 4000, "used": 3000}
     (tmp_path / "stat").write_text("cpu  1 2 3 4\ncpu0 20 0 0 180 0\ncpu1 150 0 0 50 0\n")
     assert H.robot_load(now=2.0, proc=tmp_path, thermal=tmp_path / "temp")["cpu_per_core"] == [10.0, 100.0]
+    (tmp_path / "temp").write_text("-5000\n")
+    assert H.robot_load(now=3.0, proc=tmp_path, thermal=tmp_path / "temp")["temp_c"] == -5.0
+    (tmp_path / "temp").write_text("junk")
+    assert H.robot_load(now=4.0, proc=tmp_path, thermal=tmp_path / "temp")["temp_c"] is None
 
 
 def test_page_is_static_shell_polling_only_while_visible():
