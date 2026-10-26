@@ -662,6 +662,47 @@ async def test_pump_reconnects_after_drop_without_leaving_pipecat(lp, monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_pump_sleeps_after_repeated_drops_in_one_chat(lp, monkeypatch):
+    """Each reconnect succeeds but the session keeps dying: sleep, not loop.
+
+    MAX_DROPS_PER_CHAT=3 means at most 3 reconnects; the 4th drop sleeps
+    without another reconnect attempt.
+    """
+    class _Client:
+        ready = True
+        _closed = False
+        reconnects = 0
+
+        async def take_remote_pcm(self, timeout=0.1):
+            self.ready = False
+            return None
+
+        async def reconnect_after_drop(self):
+            self.reconnects += 1
+            self.ready = True
+            return True
+
+    client = _Client()
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.get_client",
+        lambda: client,
+    )
+    monkeypatch.setenv("REACHY_PIPECAT_MAX_DROPS_PER_CHAT", "3")
+    h = _handler(lp)
+    h._running = True
+    h._voice_session = vm.VoiceSession(
+        mode=vm.MODE_PIPECAT, path="pipecat", speak=None, fail_closed=False,
+    )
+    import asyncio
+    await asyncio.wait_for(h._pump_pipecat_playback(), timeout=2.0)
+    assert client.reconnects == 3
+    assert h._voice_session.path == vm.PATH_PIPECAT_UNAVAILABLE
+    from reachy_subconscious_expression_app.core import live_contracts as lc
+    req = lc.guardian_request_file().read_text()
+    assert req.split(":", 1)[0].strip() == lc.VERB_SLEEP
+
+
+@pytest.mark.asyncio
 async def test_pump_resumes_when_client_reconnects(lp, monkeypatch):
     import asyncio
 
