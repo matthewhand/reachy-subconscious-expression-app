@@ -136,6 +136,12 @@ class FoldedApp:
         opened ``reachy`` ourselves) and ``run_injected()`` (M63 daemon-managed
         — the framework opened it). Must not open/close connections itself.
         """
+        # Issue #205: owner-only Health snapshot socket (blocked in accept()).
+        try:
+            from .core import obs_status
+            obs_status.start_server()
+        except Exception:
+            log.debug("obs status socket failed", exc_info=True)
         # Single persistent antenna-write gate (antenna-listening file).
         # Must wrap BEFORE guardian/subconscious take the handle.
         from .behaviours import antenna as antenna_mod

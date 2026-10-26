@@ -114,6 +114,12 @@ class ReplyAudioMeter:
                 self._count, self._rx, self._q, self._wr, self._skip, reasons,
                 first, self._last - self._start,
             )
+            try:
+                from ..core import obs_status
+                obs_status.note_reply_done(self._last, self._rx.seconds,
+                                           self._wr.seconds, self._skip.seconds)
+            except Exception:
+                pass
 
 
 METER = ReplyAudioMeter()

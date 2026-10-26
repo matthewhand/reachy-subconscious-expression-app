@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import json
 import logging
 import os
 import time
@@ -214,6 +215,41 @@ def attach_data_channel(pc: Any, *, on_open: Any | None = None) -> Any:
     return channel
 
 
+_RTVI_REPLY_TYPES = ("bot-llm-text", "bot-tts-text", "bot-transcription")
+
+
+def note_rtvi_text(message: Any) -> None:
+    """Issue #205: copy RTVI heard/reply text into the in-memory Health ring.
+
+    A cheap substring test runs first so audio-level and metrics messages
+    never pay for a JSON parse.
+    """
+    if not isinstance(message, (str, bytes)):
+        return
+    raw = message.decode("utf-8", "ignore") if isinstance(message, bytes) else message
+    if "transcription" not in raw and "-text" not in raw:
+        return
+    try:
+        msg = json.loads(raw)
+    except Exception:
+        return
+    if not isinstance(msg, dict):
+        return
+    kind = msg.get("type")
+    data = msg.get("data") if isinstance(msg.get("data"), dict) else {}
+    text = data.get("text")
+    if not isinstance(text, str) or not text:
+        return
+    try:
+        from ..core import obs_status
+        if kind == "user-transcription" and data.get("final", True):
+            obs_status.note_heard_text(text)
+        elif kind in _RTVI_REPLY_TYPES:
+            obs_status.note_reply_text(text, kind)
+    except Exception:
+        pass
+
+
 def _bind_data_channel_events(channel: Any, *, on_open: Any | None = None) -> None:
     on = getattr(channel, "on", None)
     if on is None:
@@ -238,6 +274,7 @@ def _bind_data_channel_events(channel: Any, *, on_open: Any | None = None) -> No
     @channel.on("message")
     def _on_message(message: Any = None, *_a: Any) -> None:
         logger.debug("pipecat client: data channel message")
+        note_rtvi_text(message)
 
     @channel.on("error")
     def _on_error(err: Any = None, *_a: Any) -> None:
@@ -647,6 +684,15 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
             self._catchup_sent = 0
 
         def _note_trim(self, quiet: int, loud: int) -> None:
+            if quiet or loud:
+                try:
+                    from ..core import obs_status
+                    obs_status.bump("chat_mic_resyncs")
+                    if loud:
+                        obs_status.bump("chat_mic_dropped_speech_ms",
+                                        loud * 1000 // MIC_RATE)
+                except Exception:
+                    pass
             if loud:
                 logger.warning(
                     "pipecat mic: lag cap dropped %d ms of speech backlog",
@@ -792,6 +838,11 @@ class PipecatClient:
             return
         self._state = state
         logger.info("pipecat client: %s", state)
+        try:
+            from ..core import obs_status
+            obs_status.note_session_state(state)
+        except Exception:
+            pass
 
     def feed(self, chunk: bytes) -> None:
         if self._closed or not chunk:
@@ -1048,6 +1099,11 @@ class PipecatClient:
             )
             return
         logger.error("pipecat client: media drop (%s)", reason)
+        try:
+            from ..core import obs_status
+            obs_status.bump("drops")
+        except Exception:
+            pass
         self._ready = False
         try:
             self._stop.set()
