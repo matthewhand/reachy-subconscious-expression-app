@@ -33,6 +33,9 @@ WARM_MODULES: tuple[str, ...] = (
     "reachy_subconscious_expression_app.conversation.pipecat_client",
     "torch",
     "ultralytics",
+    # #202: the package resolves YOLO lazily via ``import_module`` here;
+    # warming only ``ultralytics`` left this (the heavy part) to mid-chat.
+    "ultralytics.models",
 )
 
 

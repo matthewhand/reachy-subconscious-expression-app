@@ -64,3 +64,15 @@ def test_instant_import_still_named_in_slowest_summary(caplog, monkeypatch):
     wi.warm(["fastmod"], importer=lambda n: None)
     line = [r.getMessage() for r in caplog.records if "warm imports:" in r.getMessage()][-1]
     assert "1/1" in line and "fastmod 0.0s" in line
+
+
+def test_ultralytics_model_classes_are_warmed_not_just_the_package():
+    # #202: ``ultralytics`` loads its model classes lazily (module
+    # ``__getattr__`` -> ``import_module("ultralytics.models")``), so warming
+    # the bare package took 0.1 s and imported nothing heavy. The real import
+    # then ran at the first chat-tracking tick: py-spy (run3p) caught 1433
+    # samples (~29 s at 50 Hz) of ``from ultralytics import YOLO`` holding the
+    # GIL mid-chat while the conversation loop starved.
+    mods = list(wi.WARM_MODULES)
+    assert "ultralytics.models" in mods
+    assert mods.index("ultralytics.models") > mods.index("torch")
