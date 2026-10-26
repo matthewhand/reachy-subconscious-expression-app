@@ -544,6 +544,7 @@ class ConvManager:
         self._introspection_tool_token = None
         self._guide_tool_token = None
         self._mcp_tools_token = None
+        self._mic_pump_token = None
 
     def _args(self) -> argparse.Namespace:
         """A motor-free, headless conv args namespace (mirrors parse_args)."""
@@ -1042,7 +1043,7 @@ class ConvManager:
                 restore_motion_tools(getattr(self, "_tools_token", None))
                 remove_inject_reader(getattr(self, "_inject_reader_token", None))
                 remove_transcript_tap(getattr(self, "_transcript_tap", None))
-                remove_nonblocking_mic(getattr(self, "_mic_pump_token", None))
+                remove_nonblocking_mic(self._mic_pump_token)
                 self._mic_pump_token = None
                 if sfx_was_on:
                     try:

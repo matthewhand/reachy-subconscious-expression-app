@@ -254,6 +254,7 @@ def test_install_failure_triggers_full_teardown(monkeypatch):
         return lambda t: removed.append(label)
 
     monkeypatch.setattr(cm, "install_transcript_tap", _install("transcript_tap"))
+    monkeypatch.setattr(cm, "install_nonblocking_mic", _install("mic_pump"))
     monkeypatch.setattr(cm, "install_inject_reader", _install("inject_reader"))
     monkeypatch.setattr(cm, "strip_motion_tools", _install("motion_strip"))
     monkeypatch.setattr(cm, "install_sleep_tool", _install("sleep_tool", raises=True))
@@ -267,6 +268,7 @@ def test_install_failure_triggers_full_teardown(monkeypatch):
     monkeypatch.setattr(cm, "install_prompt_filter", _install("prompt_filter"))
 
     monkeypatch.setattr(cm, "remove_transcript_tap", _remove("transcript_tap"))
+    monkeypatch.setattr(cm, "remove_nonblocking_mic", _remove("mic_pump"))
     monkeypatch.setattr(cm, "remove_inject_reader", _remove("inject_reader"))
     monkeypatch.setattr(cm, "restore_motion_tools", _remove("motion_strip"))
     monkeypatch.setattr(cm, "remove_sleep_tool", _remove("sleep_tool"))
@@ -288,10 +290,11 @@ def test_install_failure_triggers_full_teardown(monkeypatch):
     except RuntimeError as e:
         assert "sleep_tool install failed" in str(e)
 
-    # Only the three installs before the failing one ran
-    assert installed == ["transcript_tap", "inject_reader", "motion_strip"]
-    # All three that were installed must be removed in the finally
+    # Only the installs before the failing one ran
+    assert installed == ["transcript_tap", "mic_pump", "inject_reader", "motion_strip"]
+    # Every one that was installed must be removed in the finally
     assert "transcript_tap" in removed
+    assert "mic_pump" in removed
     assert "inject_reader" in removed
     assert "motion_strip" in removed
 
