@@ -791,6 +791,10 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
     import numpy as np
 
     time_base = fractions.Fraction(1, MIC_RATE)
+    from . import mic_send_tuning as _mst
+    tuning = _mst.settings()  # strict: a bad flag raises at track creation
+    if not tuning.is_default_encoder() or tuning.catchup_max_s is not None:
+        logger.info("pipecat mic: send tuning %s", tuning)
 
     class PacedPcmTrack(MediaStreamTrack):
         kind = "audio"
@@ -808,6 +812,7 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
             self._returned_at: float | None = None
             self._encoder = None
             self._ready_packets = _collections.deque()
+            self._catchup_cap = _mst.CatchupCap(tuning.catchup_max_s)
 
         def _note_trim(self, quiet: int, loud: int) -> None:
             if quiet or loud:
@@ -841,7 +846,8 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
             while not self._ready_packets:
                 frame = await self.next_frame()
                 if self._encoder is None:
-                    self._encoder = OpusEncoder()
+                    self._encoder = (OpusEncoder() if tuning.is_default_encoder()
+                                     else _mst.new_encoder(tuning))
                 t = time.monotonic()
                 payloads, ts = self._encoder.encode(frame)
                 self._stats.note_encode(time.monotonic() - t)
@@ -882,6 +888,7 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
                     break
                 if isinstance(chunk, MicPreroll):
                     self._catchup = True
+                    self._catchup_cap.start(time.monotonic())
                 samples = np.frombuffer(chunk, dtype=np.int16)
                 self._pending.push(np.repeat(samples, 3))
                 stats.note_fed(samples.size * 3)
@@ -890,8 +897,21 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
                     over = self._pending.size - MIC_CATCHUP_MAX_PENDING
                     self._pending.drop_front(over)
                     self._note_trim(0, over)
+                if self._catchup_cap.expired(time.monotonic()):
+                    # #214: stale pre-roll beyond the cap is dropped (oldest first).
+                    over = self._pending.size - MIC_MAX_PENDING
+                    if over > 0:
+                        self._pending.drop_front(over)
+                        self._note_trim(0, over)
+                    logger.warning(
+                        "pipecat mic: wake pre-roll catch-up capped at %.1f s "
+                        "(%s=%s); dropped %d ms of stale backlog",
+                        tuning.catchup_max_s, _mst.ENV_CATCHUP_MAX_S,
+                        tuning.catchup_max_s, max(over, 0) * 1000 // MIC_RATE,
+                    )
                 if self._pending.size <= MIC_MAX_PENDING:
                     self._catchup = False
+                    self._catchup_cap.stop()
                     logger.info(
                         "pipecat mic: wake pre-roll caught up (%d ms sent at %.0fx)",
                         self._catchup_sent * 1000 // MIC_RATE, MIC_CATCHUP_SPEED,
