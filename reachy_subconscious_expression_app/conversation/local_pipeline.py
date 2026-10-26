@@ -1097,8 +1097,11 @@ class LocalPipelineHandler(ConversationHandler):
 
             is_speech = self._detect_speech(chunk_bytes)
             if is_speech:
-                mark_conversation_activity()
+                # Heartbeat on VAD start and on an accepted utterance only
+                # (_trigger_turn_processing): per-frame marks let room noise
+                # the gate rejects keep the chat alive forever.
                 if not self._is_speaking:
+                    mark_conversation_activity()
                     self._is_speaking = True
                     self._silence_frames = 0
                     logger.info("Local pipeline: VAD started (speech)")
@@ -1402,6 +1405,7 @@ class LocalPipelineHandler(ConversationHandler):
         ``REACHY_BARGE_ENABLED=0`` restores the legacy always-interrupt path.
         """
         if not self._barge_cfg.enabled:
+            mark_conversation_activity()
             if self._turn_active():
                 self._interrupt_active_turn("user interrupted previous turn")
             self._start_audio_turn(audio_bytes, stats)
@@ -1428,6 +1432,7 @@ class LocalPipelineHandler(ConversationHandler):
                     "Local pipeline: merging back-to-back utterance (%.2fs + %.2fs) "
                     "— restarting STT on the joined audio",
                     self._turn_stats.duration_s, stats.duration_s)
+                mark_conversation_activity()
                 self._interrupt_active_turn("merged back-to-back utterance")
                 self._start_audio_turn(merged_audio, merged_stats)
                 return
@@ -1448,6 +1453,7 @@ class LocalPipelineHandler(ConversationHandler):
             if busy:
                 self._note_barge("rejected")
             return
+        mark_conversation_activity()
         if decision.action == CANDIDATE:
             logger.info("Local pipeline: possible barge-in (%.2fs) — transcribing "
                         "without interrupting: %s", stats.duration_s, decision.describe())
