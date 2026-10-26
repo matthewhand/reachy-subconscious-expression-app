@@ -317,11 +317,20 @@ class MCPHost:
                 tools = await asyncio.wait_for(
                     self._opener(self._stack, bridge_id),
                     timeout=self._setup_timeout_s)
-            except Exception:  # incl. asyncio.TimeoutError (a wedged bridge)
+            except FileNotFoundError as e:  # launcher missing: config error
                 self.failed.append(bridge_id)
-                log.warning("MCP bridge %r failed to open/list within %.0fs — "
+                log.error("%s; bridge skipped (conv unaffected)", e)
+                continue
+            except asyncio.TimeoutError:
+                self.failed.append(bridge_id)
+                log.warning("MCP bridge %r did not open within %.0fs; "
                             "skipped (conv unaffected)", bridge_id,
-                            self._setup_timeout_s, exc_info=True)
+                            self._setup_timeout_s)
+                continue
+            except Exception:
+                self.failed.append(bridge_id)
+                log.warning("MCP bridge %r failed to open/list; skipped "
+                            "(conv unaffected)", bridge_id, exc_info=True)
                 continue
             self.opened[bridge_id] = list(tools or [])
             log.info("MCP bridge %r opened: %d tools", bridge_id,

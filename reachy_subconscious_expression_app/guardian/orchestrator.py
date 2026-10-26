@@ -986,6 +986,8 @@ class Guardian:
                 return
             if not self._statue_camera_due(now):
                 return
+            if self._camera_paused_for_chat():
+                return
             jpeg = self._grab_live_jpeg()
             if jpeg:
                 live_contracts.write_camera_frame(jpeg)
@@ -5362,9 +5364,17 @@ class Guardian:
         except Exception:
             return None
 
+    def _camera_paused_for_chat(self) -> bool:
+        """#208: REACHY_CHAT_CAMERA_PAUSE=1 and a chat is active."""
+        from ..behaviours import chat_camera_pause
+        return chat_camera_pause.enabled() and self._chat_active()
+
     def _chat_track_tick(self, now: float | None = None) -> str:
         from ..behaviours.chat_tracking import target_from_keypoints
         now = time.monotonic() if now is None else now
+        if self._camera_paused_for_chat():
+            self._tracker.pause(now)   # hold pose; no frame, no pose model
+            return "camera-paused"
         if self._anim_handoff.motors_paused(now):
             kps, w, h = self._chat_track_grab()
             self._tracker.observe(target_from_keypoints(kps, w, h), now)
