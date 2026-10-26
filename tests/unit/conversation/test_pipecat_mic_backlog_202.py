@@ -92,3 +92,17 @@ async def test_catchup_cap_still_drops_oldest_and_says_so(caplog):
     assert "lag cap dropped 3000 ms of speech backlog" in caplog.text
     want = np.repeat(pcm, 3)[-pc.MIC_CATCHUP_MAX_PENDING:]
     assert np.array_equal(first, want[: pc.MIC_FRAME]), "the newest audio is kept"
+
+
+def test_drop_front_exactly_to_a_chunk_boundary_leaves_no_stale_samples():
+    # Amazon Q on #202: dropping exactly the rest of a chunk must pop it.
+    f = pc._PcmFifo()
+    f.push(np.array([1, 2, 3], dtype=np.int16))
+    f.push(np.array([4, 5], dtype=np.int16))
+    f.drop_front(1)
+    f.drop_front(2)  # exactly the rest of the first chunk
+    assert f.size == 2
+    assert f.pop(2).tolist() == [4, 5]
+    f.push(np.array([6, 7], dtype=np.int16))
+    f.drop_front(2)
+    assert f.size == 0 and f.take_all().size == 0
