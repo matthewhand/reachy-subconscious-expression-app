@@ -44,6 +44,7 @@ from . import pipecat_transport as pt
 from . import voice_mode as vm
 from . import wake_preroll
 from . import pipecat_mic_thread as _mic_thread
+from . import opus_proc as _opus_proc
 from .wake_preroll import WAKE_PREROLL_MAX_S
 
 logger = logging.getLogger(__name__)
@@ -846,8 +847,14 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
             while not self._ready_packets:
                 frame = await self.next_frame()
                 if self._encoder is None:
-                    self._encoder = (OpusEncoder() if tuning.is_default_encoder()
-                                     else _mst.new_encoder(tuning))
+                    # #216: child-process encoder when REACHY_PIPECAT_OPUS_PROC=1
+                    # (raises if it is not running; no inline fallback).
+                    proc_enc = _opus_proc.encoder_for_track()
+                    if proc_enc is not None and not tuning.is_default_encoder():
+                        raise RuntimeError("REACHY_PIPECAT_OPUS_PROC=1 needs the default encoder tuning")
+                    self._encoder = proc_enc or (
+                        OpusEncoder() if tuning.is_default_encoder()
+                        else _mst.new_encoder(tuning))
                 t = time.monotonic()
                 payloads, ts = self._encoder.encode(frame)
                 self._stats.note_encode(time.monotonic() - t)
