@@ -83,6 +83,12 @@ class FoldedApp:
         from .core import sdk_ws_options
         sdk_ws_options.install_from_env()
 
+        # #216: optional Opus encoder child process for the Pipecat mic send
+        # (flag default off). Started before the connection opens; a bad flag
+        # or a child that fails to start raises.
+        from .conversation import opus_proc
+        opus_proc.install_from_env()
+
         from reachy_mini import ReachyMini
 
         log.info("folded app: opening the single ReachyMini (sole motor owner)")
