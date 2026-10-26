@@ -525,6 +525,17 @@ MIC_CATCHUP_SPEED = 3.0
 MIC_CATCHUP_MAX_PENDING = int((WAKE_PREROLL_MAX_S + 2.0) * MIC_RATE)
 
 
+# Chunks (20 ms each from the conv mic) queued for the track. aiortc only
+# starts reading after DTLS is up (~1 s after connect) and the conv mic
+# pump can flush its own backlog in one go, so hold several seconds (#203).
+MIC_FEED_QUEUE_MAX = 250
+MIC_FEED_DROP_LOG_EVERY = 50
+
+
+def new_mic_queue() -> "asyncio.Queue[bytes]":
+    return asyncio.Queue(maxsize=MIC_FEED_QUEUE_MAX)
+
+
 class MicPreroll(bytes):
     """Wake-buffer audio queued ahead of the live mic (PCM16 16 kHz mono)."""
 
@@ -855,6 +866,7 @@ class PipecatClient:
         self._preroll: collections.deque[bytes] = collections.deque()
         self._preroll_bytes = 0
         self._wake_preroll_due = False
+        self.mic_feed_dropped = 0
         self._dc: Any = None
         self._dc_ping_task: asyncio.Task[None] | None = None
         self._remote_tasks: list[asyncio.Task[Any]] = []
@@ -901,13 +913,30 @@ class PipecatClient:
         try:
             q.put_nowait(bytes(chunk))
         except asyncio.QueueFull:
-            try:
-                q.get_nowait()
-                q.put_nowait(bytes(chunk))
-            except Exception:
-                return
-        except Exception:
-            return
+            self._drop_oldest_live(q)
+            q.put_nowait(bytes(chunk))
+
+    def _drop_oldest_live(self, q: "asyncio.Queue[bytes]") -> None:
+        """Make room by dropping the oldest live chunk, never the wake
+        pre-roll (#203); every drop is counted and logged."""
+        items = []
+        while not q.empty():
+            items.append(q.get_nowait())
+        for i, item in enumerate(items):
+            if not isinstance(item, MicPreroll):
+                del items[i]
+                break
+        else:
+            items.pop(0)  # only pre-roll queued: cannot happen (one per chat)
+        for item in items:
+            q.put_nowait(item)
+        self.mic_feed_dropped += 1
+        if self.mic_feed_dropped == 1 or self.mic_feed_dropped % MIC_FEED_DROP_LOG_EVERY == 0:
+            logger.warning(
+                "pipecat mic: feed queue full, dropped %d oldest live chunk(s) "
+                "(track not reading)",
+                self.mic_feed_dropped,
+            )
 
     async def ensure_running(self) -> None:
         url = self.base_url()
@@ -941,7 +970,7 @@ class PipecatClient:
         # A new chat: its first live moment takes the wake buffer (#200).
         # Reconnects (_restart_session) do not, so audio is never replayed.
         self._wake_preroll_due = True
-        self._audio = asyncio.Queue(maxsize=50)
+        self._audio = new_mic_queue()
         self._remote = asyncio.Queue(maxsize=50)
         self._task = asyncio.get_running_loop().create_task(
             self._run(), name="pipecat-webrtc",
@@ -1248,7 +1277,7 @@ class PipecatClient:
         self._ready = False
         self._ice_connected = False
         self._stop = asyncio.Event()
-        self._audio = asyncio.Queue(maxsize=50)
+        self._audio = new_mic_queue()
         self._remote = asyncio.Queue(maxsize=50)
         self._task = asyncio.get_running_loop().create_task(
             self._run(), name="pipecat-webrtc",
