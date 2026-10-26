@@ -839,3 +839,51 @@ async def test_local_turn_refreshes_voice_path(lp, monkeypatch):
     snap = lc.read_voice_path(stale_s=60)
     assert snap["voice_path"] == "local"
     assert float(snap["updated_at"]) > _time.time() - 5
+
+
+@pytest.mark.asyncio
+async def test_pipecat_reply_audio_is_metered_received_queued_and_skipped(lp, monkeypatch):
+    from reachy_subconscious_expression_app.conversation import reply_audio_meter as ram
+
+    meter = ram.ReplyAudioMeter(gap_s=0.6)
+    monkeypatch.setattr(ram, "METER", meter)
+    h = _handler(lp)
+    h._voice_session = vm.VoiceSession(
+        mode=vm.MODE_PIPECAT, path="pipecat", speak=None, fail_closed=False,
+    )
+    pcm = b"\x00\x00" * 960
+    meter.received(960, 48000)
+    await h._queue_pipecat_playback(pcm, 48000, gen=h._turn_gen)
+    assert meter._q.frames == 1
+    await h._queue_pipecat_playback(pcm, 48000, gen=h._turn_gen + 1)
+    assert meter._skip_reasons == {"stale_gen": 1}
+
+
+@pytest.mark.asyncio
+async def test_pump_meters_received_pcm(lp, monkeypatch):
+    import asyncio
+
+    from reachy_subconscious_expression_app.conversation import reply_audio_meter as ram
+
+    meter = ram.ReplyAudioMeter(gap_s=0.6)
+    monkeypatch.setattr(ram, "METER", meter)
+    h = _handler(lp)
+    h._running = True
+    h._voice_session = vm.VoiceSession(
+        mode=vm.MODE_PIPECAT, path="pipecat", speak=None, fail_closed=False,
+    )
+    items = [(48000, b"\x00\x00" * 960)]
+
+    class _C:
+        ready = True
+
+        async def take_remote_pcm(self, timeout=0.1):
+            if items:
+                return items.pop()
+            h._running = False
+            return None
+
+    monkeypatch.setattr(pc, "get_client", lambda: _C())
+    await asyncio.wait_for(h._pump_pipecat_playback(), timeout=1.0)
+    assert meter._rx.frames == 1
+    assert meter._q.frames == 1

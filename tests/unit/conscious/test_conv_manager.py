@@ -758,3 +758,21 @@ def test_run_swaps_in_nonblocking_mic_record_loop_for_the_session():
     assert seen["record_loop"] is conv_mic_pump.nonblocking_record_loop
     assert console.LocalStream.record_loop is stock_record_loop
 
+
+def test_conv_media_push_counts_written_reply_audio(monkeypatch):
+    """play_loop's push_audio_sample through the shared proxy is the speaker
+    hop the per-reply meter reports as ``written``."""
+    import numpy as np
+    from reachy_subconscious_expression_app.conversation import reply_audio_meter as ram
+
+    meter = ram.ReplyAudioMeter(gap_s=0.6)
+    monkeypatch.setattr(ram, "METER", meter)
+    robot = MagicMock()
+    robot.media.get_output_audio_samplerate.return_value = 16000
+    proxy = _SharedRobotProxy(robot)
+    meter.received(960, 48000, now=1.0)
+    frame = np.zeros((320, 2), dtype=np.float32)
+    proxy.media.push_audio_sample(frame)
+    robot.media.push_audio_sample.assert_called_once_with(frame)
+    assert meter._wr.frames == 1
+    assert abs(meter._wr.seconds - 0.02) < 1e-9

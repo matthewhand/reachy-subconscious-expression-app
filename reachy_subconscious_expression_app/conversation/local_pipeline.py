@@ -42,6 +42,7 @@ from reachy_mini_conversation_app.conversation_handler import (
 from reachy_mini_conversation_app.tools.core_tools import ToolDependencies
 
 from ..audio import mic_inject
+from . import reply_audio_meter
 from ..tts.network_config import normalize_tts_model, speech_url
 from ..tts.speech_target import F5Health, SpeechTarget, speech_targets
 from ..tts.speech_text import (
@@ -1592,9 +1593,15 @@ class LocalPipelineHandler(ConversationHandler):
         self, pcm: bytes, sample_rate: int, gen: Optional[int] = None,
     ) -> None:
         """Play inbound Pipecat PCM on the existing reply queue (48 kHz → out)."""
-        if not pcm or not self._playback_allowed():
+        if not pcm:
+            return
+        meter = reply_audio_meter.METER
+        n_in, sr_in = len(pcm) // 2, int(sample_rate or 48000)
+        if not self._playback_allowed():
+            meter.skipped(n_in, sr_in, "playback_not_allowed")
             return
         if not self._is_current_gen(gen):
+            meter.skipped(n_in, sr_in, "stale_gen")
             return
         samples = np.frombuffer(pcm, dtype=np.int16)
         src = int(sample_rate or 48000)
@@ -1611,10 +1618,12 @@ class LocalPipelineHandler(ConversationHandler):
                 samples = np.interp(idx, np.arange(samples.size), samples.astype(np.float32)).astype(np.int16)
                 src = dst
         if samples.size == 0:
+            meter.skipped(n_in, sr_in, "empty_after_resample")
             return
         chunk = samples.reshape(1, -1)
         mark_conversation_activity()
         await self.output_queue.put((src, chunk))
+        meter.queued(int(samples.size), src)
         self._note_tts_queued(int(samples.size), src)
 
     def _mark_pipecat_unavailable(self, reason: str) -> None:
@@ -1699,8 +1708,10 @@ class LocalPipelineHandler(ConversationHandler):
                 break
             item = await client.take_remote_pcm(timeout=0.1)
             if item is None:
+                reply_audio_meter.METER.poll()
                 continue
             sr, pcm = item
+            reply_audio_meter.METER.received(len(pcm) // 2, int(sr or 48000))
             await self._queue_pipecat_playback(pcm, sr, gen=self._turn_gen)
 
     def _start_pipecat_pump(self) -> None:
