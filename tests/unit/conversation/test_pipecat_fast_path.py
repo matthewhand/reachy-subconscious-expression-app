@@ -7,6 +7,8 @@ import sys
 import types
 
 import numpy as np
+import time
+
 import pytest
 
 from reachy_subconscious_expression_app.conversation import pipecat_client as pc
@@ -943,7 +945,7 @@ async def test_pump_ignores_a_silent_stream_and_closes_the_reply(lp, monkeypatch
             h._running = False
             return None
 
-    meter = ram.ReplyAudioMeter(gap_s=0.0)
+    meter = ram.ReplyAudioMeter()  # production gap
     monkeypatch.setattr(ram, "METER", meter)
     monkeypatch.setattr(
         "reachy_subconscious_expression_app.conversation.pipecat_client.get_client",
@@ -955,9 +957,13 @@ async def test_pump_ignores_a_silent_stream_and_closes_the_reply(lp, monkeypatch
     )
     import asyncio
     await asyncio.wait_for(h._pump_pipecat_playback(), timeout=2.0)
-    # 1 voiced frame + at most the 0.6 s tail (wall clock, so all 200 here
-    # arrive inside it) -- but none once the tail has elapsed:
+    # Only the audible frame is metered as reply audio; silence never
+    # opens or extends the reply, so it closes once the gap has passed.
     assert meter._rx.frames == 1
+    assert meter._open is True
+    meter.poll(now=time.monotonic() + ram.DEFAULT_GAP_S + 0.1)
+    assert meter._open is False
+    # The tail itself (deterministic clock): 0.6 s of silence, then nothing.
     h2 = _handler(lp)
     h2._admit_pipecat_frame(_voiced(), now=0.0)
     queued = sum(h2._admit_pipecat_frame(b"\x00\x00" * 960, now=0.02 * i) for i in range(1, 200))
