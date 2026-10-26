@@ -57,7 +57,7 @@ def warm(
             continue
         out[name] = time.monotonic() - t
     ok = sum(1 for v in out.values() if v is not None)
-    slow = sorted(((v, k) for k, v in out.items() if v), reverse=True)[:3]
+    slow = sorted(((v, k) for k, v in out.items() if v is not None), reverse=True)[:3]
     log.info(
         "warm imports: %d/%d modules in %.1f s (slowest: %s)",
         ok, len(out), time.monotonic() - t0,

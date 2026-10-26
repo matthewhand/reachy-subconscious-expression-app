@@ -54,3 +54,13 @@ def test_start_background_runs_on_a_daemon_thread():
     t = wi.start_background(["x"], importer=lambda n: done.set())
     t.join(2)
     assert done.is_set() and t.daemon and t.name == "warm-imports"
+
+
+def test_instant_import_still_named_in_slowest_summary(caplog, monkeypatch):
+    # Amazon Q on #201: a module that imports in 0.0 s must not vanish
+    # from the summary ("slowest: none" while 1/1 loaded is a lie).
+    monkeypatch.setattr(wi.time, "monotonic", lambda: 100.0)
+    caplog.set_level(logging.INFO)
+    wi.warm(["fastmod"], importer=lambda n: None)
+    line = [r.getMessage() for r in caplog.records if "warm imports:" in r.getMessage()][-1]
+    assert "1/1" in line and "fastmod 0.0s" in line
