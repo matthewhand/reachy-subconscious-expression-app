@@ -115,9 +115,9 @@ def test_record_loop_uses_process_pump_when_flag_on(monkeypatch):
     assert Media.called == 0
 
 
-def test_encode_rejects_scalar_frames():
+def test_encode_rejects_3d_frames():
     with pytest.raises(ValueError):
-        cmp.encode(np.float32(1.0))
+        cmp.encode(np.zeros((2, 2, 2), dtype=np.float32))
 
 
 def test_malformed_frame_fails_loudly():
