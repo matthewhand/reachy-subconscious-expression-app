@@ -408,6 +408,22 @@ def _onboard_stt_unavailable_by_default(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fake_conv_console(monkeypatch):
+    """``ConvManager.run()`` swaps conv's ``LocalStream.record_loop`` for the
+    threaded mic reader. Give run() tests a throwaway console module so they
+    neither need the vendor package nor mutate the real class."""
+    import types
+    from reachy_subconscious_expression_app.conscious.conv_manager import ConvManager
+
+    async def _record_loop(self):  # pragma: no cover - identity only
+        return None
+
+    console = types.SimpleNamespace(
+        LocalStream=type("LocalStream", (), {"record_loop": _record_loop}))
+    monkeypatch.setattr(ConvManager, "_load_console", lambda self: console)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_conv_inject_and_pre_prompt_files(monkeypatch, tmp_path):
     """Redirect the conv-inject inbox, conv-alive heartbeat and M21.5
     pre-prompt store into the test's tmp dir (M20 reader close-out).
