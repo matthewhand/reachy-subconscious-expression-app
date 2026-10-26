@@ -116,10 +116,18 @@ async def nonblocking_record_loop(self: Any) -> None:
     """Drop-in for ``LocalStream.record_loop`` that never blocks the loop."""
     media = self._robot.media
     rate = media.get_input_audio_samplerate()
-    pump = MicPump(media.get_audio_sample, asyncio.get_running_loop())
-    pump.start()
-    log.info("conv mic: reader thread started (%d Hz, loop thread=%s)",
-             rate, threading.current_thread().name)
+    from . import conv_mic_process
+    pump: Any
+    if conv_mic_process.enabled():
+        # #209: source in a child process; no reader thread in the guardian.
+        pump = conv_mic_process.ProcessMicPump(
+            conv_mic_process.source_spec(), asyncio.get_running_loop())
+        pump.start()
+    else:
+        pump = MicPump(media.get_audio_sample, asyncio.get_running_loop())
+        pump.start()
+        log.info("conv mic: reader thread started (%d Hz, loop thread=%s)",
+                 rate, threading.current_thread().name)
     try:
         while not self._stop_event.is_set():
             frame = await pump.get(timeout=0.1)
@@ -127,7 +135,7 @@ async def nonblocking_record_loop(self: Any) -> None:
                 await self.handler.receive((rate, frame))
     finally:
         pump.stop()
-        log.info("conv mic: reader thread stopped (dropped=%d errors=%d)",
+        log.info("conv mic: pump stopped (dropped=%d errors=%d)",
                  pump.dropped, pump.errors)
 
 
