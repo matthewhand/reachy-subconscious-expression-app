@@ -33,7 +33,6 @@ def _wave_prompt() -> str:
     raise AssertionError("WAVE_HELLO_PROMPT not found")
 
 
-WAVE = _wave_prompt()
 ECHO_0825 = "Greet them warmly and ask what they would like to talk about."
 
 
@@ -46,8 +45,15 @@ def lp(monkeypatch):
     sys.modules.pop(LP, None)
 
 
-def test_wave_prompt_is_recognised_as_an_internal_cue():
-    assert de.internal_directive(WAVE)
+@pytest.fixture
+def wave() -> str:
+    # Read lazily: a renamed or missing constant fails this test clearly
+    # instead of breaking collection of the whole file.
+    return _wave_prompt()
+
+
+def test_wave_prompt_is_recognised_as_an_internal_cue(wave):
+    assert de.internal_directive(wave)
 
 
 @pytest.mark.parametrize("text", [
@@ -61,10 +67,19 @@ def test_ordinary_user_text_is_not_a_cue(text):
     ECHO_0825,
     "Greet them warmly in one short sentence.",
     "Someone just waved at you to start a conversation.",
-    WAVE,
+    "<the cue itself>",
 ])
-def test_restated_cue_is_detected(reply):
-    assert de.restates_directive(reply, de.internal_directive(WAVE))
+def test_restated_cue_is_detected(reply, wave):
+    if reply == "<the cue itself>":
+        reply = wave
+    assert de.restates_directive(reply, de.internal_directive(wave))
+
+
+def test_third_person_restatement_caught_even_if_cue_has_no_pronoun():
+    cue = de.internal_directive(
+        "(A visitor waved. Say hello warmly and ask what topic interests the visitor.)")
+    reply = "They waved, say hello warmly and ask what topic interests them."
+    assert de.restates_directive(reply, cue)
 
 
 @pytest.mark.parametrize("reply", [
@@ -74,8 +89,8 @@ def test_restated_cue_is_detected(reply):
     "Thanks for the wave!",
     "Hey.",
 ])
-def test_real_greetings_are_not_flagged(reply):
-    assert not de.restates_directive(reply, de.internal_directive(WAVE))
+def test_real_greetings_are_not_flagged(reply, wave):
+    assert not de.restates_directive(reply, de.internal_directive(wave))
 
 
 async def _run_worker(h, items, directive):
@@ -94,11 +109,11 @@ async def _run_worker(h, items, directive):
 
 
 @pytest.mark.asyncio
-async def test_tts_worker_drops_restated_cue_and_warns(lp, caplog):
+async def test_tts_worker_drops_restated_cue_and_warns(lp, caplog, wave):
     h = _handler(lp)
     caplog.set_level(logging.WARNING)
     spoken = await _run_worker(
-        h, ["Hi there!", ECHO_0825], de.internal_directive(WAVE))
+        h, ["Hi there!", ECHO_0825], de.internal_directive(wave))
     assert spoken == ["Hi there!"]
     assert any("internal cue" in r.getMessage() and r.levelno == logging.WARNING
                for r in caplog.records)
@@ -112,7 +127,7 @@ async def test_tts_worker_speaks_everything_without_a_cue(lp):
 
 
 @pytest.mark.asyncio
-async def test_turn_passes_the_cue_to_the_tts_worker(lp, monkeypatch):
+async def test_turn_passes_the_cue_to_the_tts_worker(lp, wave):
     h = _handler(lp)
     seen: dict = {}
 
@@ -123,7 +138,7 @@ async def test_turn_passes_the_cue_to_the_tts_worker(lp, monkeypatch):
 
 
     h._tts_worker = _spy
-    task = asyncio.create_task(h._run_llm_and_tts(WAVE))
+    task = asyncio.create_task(h._run_llm_and_tts(wave))
     for _ in range(50):
         await asyncio.sleep(0.01)
         if "directive" in seen:
@@ -133,4 +148,4 @@ async def test_turn_passes_the_cue_to_the_tts_worker(lp, monkeypatch):
         await task
     except BaseException:
         pass
-    assert seen.get("directive") == de.internal_directive(WAVE)
+    assert seen.get("directive") == de.internal_directive(wave)

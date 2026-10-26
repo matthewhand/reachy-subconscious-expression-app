@@ -48,6 +48,8 @@ def restates_directive(sentence: str, directive: str | None) -> bool:
     overlap = sum(w in cue for w in words) / len(words)
     if overlap < _MIN_OVERLAP:
         return False
-    third_person = any(w in _THIRD_PERSON and w in cue for w in words)
+    # A pronoun need not be in the cue: the 80% overlap already ties the
+    # sentence to the cue, and a reply to the listener says "you", not "they".
+    third_person = any(w in _THIRD_PERSON for w in words)
     instruction = words[0] in _INSTRUCTION_VERBS and words[0] in cue
     return third_person or instruction
