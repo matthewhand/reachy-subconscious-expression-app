@@ -620,6 +620,78 @@ class _PcmFifo:
         return arr
 
 
+MIC_PACING_LOG_S = 5.0
+
+
+class MicPacingStats:
+    """Accounting for the paced mic track, logged every MIC_PACING_LOG_S (#203).
+
+    Live chats skip seconds of "quiet backlog" every 5 s: either more audio
+    arrives than real time or the track sends less. This separates the
+    two: audio in vs. audio sent, clock resyncs (time the track gave up
+    on), how late recv() ran, how far asyncio.sleep overshot (event loop
+    lag) and the gap between returning a frame and the next recv() call
+    (aiortc encodes in the default executor, then sends).
+    """
+
+    def __init__(self, now: float) -> None:
+        self._reset(now)
+
+    def _reset(self, now: float) -> None:
+        self.started = now
+        self.fed = 0
+        self.sent = 0
+        self.silent = 0
+        self.resyncs = 0
+        self.lost_s = 0.0
+        self.max_late_s = 0.0
+        self.max_oversleep_s = 0.0
+        self.gap_sum_s = 0.0
+        self.gap_n = 0
+        self.max_gap_s = 0.0
+
+    def note_fed(self, samples_48k: int) -> None:
+        self.fed += int(samples_48k)
+
+    def note_sent(self, samples_48k: int, *, silent: bool) -> None:
+        self.sent += int(samples_48k)
+        if silent:
+            self.silent += int(samples_48k)
+
+    def note_late(self, late_s: float, *, resynced: bool) -> None:
+        self.max_late_s = max(self.max_late_s, late_s)
+        if resynced:
+            self.resyncs += 1
+            self.lost_s += late_s
+
+    def note_sleep(self, asked_s: float, actual_s: float) -> None:
+        self.max_oversleep_s = max(self.max_oversleep_s, actual_s - asked_s)
+
+    def note_gap(self, gap_s: float) -> None:
+        self.gap_sum_s += gap_s
+        self.gap_n += 1
+        self.max_gap_s = max(self.max_gap_s, gap_s)
+
+    def maybe_report(self, now: float) -> str | None:
+        wall = now - self.started
+        if wall < MIC_PACING_LOG_S:
+            return None
+        mean_gap = self.gap_sum_s / self.gap_n if self.gap_n else 0.0
+        msg = (
+            "pipecat mic pacing: wall %.2f s, in %.2f s, sent %.2f s "
+            "(silence %.2f s), resyncs %d lost %.2f s, max late %d ms, "
+            "loop oversleep max %d ms, encode+send gap mean %.1f ms max %d ms"
+            % (
+                wall, self.fed / MIC_RATE, self.sent / MIC_RATE,
+                self.silent / MIC_RATE, self.resyncs, self.lost_s,
+                self.max_late_s * 1000, self.max_oversleep_s * 1000,
+                mean_gap * 1000, self.max_gap_s * 1000,
+            )
+        )
+        self._reset(now)
+        return msg
+
+
 def _new_mic_track(queue: asyncio.Queue[bytes]):
     """Mic track paced to real time (one 20 ms frame per 20 ms).
 
@@ -645,6 +717,8 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
             self._trim_logged_at = 0.0
             self._catchup = False
             self._catchup_sent = 0
+            self._stats: MicPacingStats | None = None
+            self._returned_at: float | None = None
 
         def _note_trim(self, quiet: int, loud: int) -> None:
             if loud:
@@ -666,15 +740,24 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
 
         async def recv(self):
             now = time.monotonic()
+            stats = self._stats
+            if stats is None:
+                stats = self._stats = MicPacingStats(now)
+            if self._returned_at is not None:
+                stats.note_gap(now - self._returned_at)
             if self._t0 is None:
                 self._t0 = now
             else:
                 wait = self._t0 + self._ts / MIC_RATE - now
                 if wait > 0:
                     await asyncio.sleep(wait)
+                    stats.note_sleep(wait, time.monotonic() - now)
                 elif wait < -MIC_RESYNC_S:
                     # Stalled (loop lag): resync the clock instead of bursting.
                     self._t0 = now - self._ts / MIC_RATE
+                    stats.note_late(-wait, resynced=True)
+                else:
+                    stats.note_late(-wait, resynced=False)
             while True:
                 try:
                     chunk = queue.get_nowait()
@@ -684,6 +767,7 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
                     self._catchup = True
                 samples = np.frombuffer(chunk, dtype=np.int16)
                 self._pending.push(np.repeat(samples, 3))
+                stats.note_fed(samples.size * 3)
             if self._catchup:
                 if self._pending.size > MIC_CATCHUP_MAX_PENDING:
                     over = self._pending.size - MIC_CATCHUP_MAX_PENDING
@@ -708,12 +792,18 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
                 self._note_trim(quiet, loud)
             if self._pending.size >= MIC_FRAME:
                 up = self._pending.pop(MIC_FRAME)
+                stats.note_sent(MIC_FRAME, silent=False)
             else:
                 up = np.zeros(MIC_FRAME, dtype=np.int16)
+                stats.note_sent(MIC_FRAME, silent=True)
+            report = stats.maybe_report(time.monotonic())
+            if report:
+                logger.info(report)
             frame = AudioFrame.from_ndarray(up.reshape(1, -1), format="s16", layout="mono")
             frame.sample_rate = MIC_RATE
             frame.pts = self._ts
             self._ts += MIC_FRAME
+            self._returned_at = time.monotonic()
             return frame
 
     return PacedPcmTrack()
