@@ -1,12 +1,16 @@
-"""The mic track Opus-encodes inline instead of via aiortc's executor (#204).
+"""The mic track Opus-encodes on its own thread, pipelined (#204).
 
 Live pacing stats (#203) on the robot: recv() ran 200+ ms late every few
 seconds and the track sent 4.1-4.8 s of every 5 s of mic audio; the loop
 itself overslept at most ~17 ms but the recv -> executor encode -> send
 gap averaged 14-20 ms of the 20 ms frame budget. The encode itself is
 ~1.3 ms; the rest is GIL handoffs to and from the default executor in a
-busy process. Returning pre-encoded Opus packets lets aiortc skip the
-executor (it calls ``encoder.pack``) and keeps the cycle inside budget.
+busy process, paid serially per frame. Encoding inline on the event loop
+fixed throughput but delayed ICE consent replies by up to 9.5 s (the loop
+spent ~30% of its time in libopus) and the server dropped the session at
+~58 s. So the track paces frames on the loop, encodes them on a dedicated
+thread without waiting, and hands aiortc pre-encoded Opus packets
+(aiortc then calls ``encoder.pack`` and skips its executor).
 """
 
 from __future__ import annotations
@@ -41,6 +45,7 @@ async def test_recv_returns_paced_opus_packets():
         pts.append(pkt.pts)
     assert pts == sorted(pts) and len(set(pts)) == len(pts)
     assert all(b - a == pc.MIC_FRAME for a, b in zip(pts, pts[1:])), pts
+    track.stop()
 
 
 @pytest.mark.asyncio
@@ -60,7 +65,7 @@ def test_report_includes_inline_encode_time():
     st.note_encode(0.002)
     st.note_encode(0.004)
     msg = st.maybe_report(pc.MIC_PACING_LOG_S)
-    assert "encode mean 3.0 ms max 4 ms" in msg
+    assert "encode latency mean 3.0 ms max 4 ms" in msg
 
 
 def test_prefer_opus_restricts_codecs_and_fails_closed():
@@ -122,5 +127,66 @@ async def test_aiortc_loopback_delivers_the_tone():
         finally:
             feeder.cancel()
     finally:
+        track.stop()
         await a.close()
         await b.close()
+
+
+@pytest.mark.asyncio
+async def test_pacing_does_not_wait_for_a_slow_encode(monkeypatch):
+    """A 150 ms encode stall must not stall the 20 ms pacing clock."""
+    import threading
+    import time
+
+    from aiortc.codecs.opus import OpusEncoder
+
+    real = OpusEncoder()
+    calls = []
+
+    class _Slow:
+        def encode(self, frame, force_keyframe=False):
+            calls.append(threading.current_thread().name)
+            if len(calls) == 1:
+                time.sleep(0.15)
+            return real.encode(frame)
+
+    monkeypatch.setattr(pc, "_new_opus_encoder", lambda: _Slow())
+    q: asyncio.Queue[bytes] = asyncio.Queue()
+    track = pc._new_mic_track(q)
+    try:
+        await asyncio.wait_for(track.recv(), 2)
+        # The pacer kept making frames while the first encode slept.
+        assert track.frames_paced >= 6, track.frames_paced
+        assert all(n != threading.current_thread().name for n in calls)
+    finally:
+        track.stop()
+
+
+@pytest.mark.asyncio
+async def test_stop_ends_the_pacer_and_recv_raises():
+    from aiortc.mediastreams import MediaStreamError
+
+    q: asyncio.Queue[bytes] = asyncio.Queue()
+    track = pc._new_mic_track(q)
+    await track.recv()
+    track.stop()
+    await asyncio.sleep(0.05)
+    assert track.pacer_done
+    with pytest.raises(MediaStreamError):
+        await track.recv()
+
+
+@pytest.mark.asyncio
+async def test_encoder_failure_surfaces_in_recv(monkeypatch):
+    class _Boom:
+        def encode(self, frame, force_keyframe=False):
+            raise ValueError("libopus broke")
+
+    monkeypatch.setattr(pc, "_new_opus_encoder", lambda: _Boom())
+    q: asyncio.Queue[bytes] = asyncio.Queue()
+    track = pc._new_mic_track(q)
+    try:
+        with pytest.raises(ValueError, match="libopus broke"):
+            await asyncio.wait_for(track.recv(), 2)
+    finally:
+        track.stop()

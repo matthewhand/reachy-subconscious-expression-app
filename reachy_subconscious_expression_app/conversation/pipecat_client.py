@@ -642,7 +642,7 @@ class MicPacingStats:
     two: audio in vs. audio sent, clock resyncs (time the track gave up
     on), how late recv() ran, how far asyncio.sleep overshot (event loop
     lag) and the gap between returning a frame and the next recv() call
-    (aiortc sends; since #204 the track encodes Opus itself, timed apart).
+    (pacer turnaround) and the encoder thread's hand-off latency (#204).
     """
 
     def __init__(self, now: float) -> None:
@@ -700,8 +700,8 @@ class MicPacingStats:
         msg = (
             "pipecat mic pacing: wall %.2f s, in %.2f s, sent %.2f s "
             "(silence %.2f s), resyncs %d lost %.2f s, max late %d ms, "
-            "loop oversleep max %d ms, send gap mean %.1f ms max %d ms, "
-            "encode mean %.1f ms max %d ms"
+            "loop oversleep max %d ms, pacer gap mean %.1f ms max %d ms, "
+            "encode latency mean %.1f ms max %d ms"
             % (
                 wall, self.fed / MIC_RATE, self.sent / MIC_RATE,
                 self.silent / MIC_RATE, self.resyncs, self.lost_s,
@@ -712,6 +712,15 @@ class MicPacingStats:
         )
         self._reset(now)
         return msg
+
+
+MIC_ENCODED_MAX = 50  # 1 s of packets waiting for aiortc before dropping
+
+
+def _new_opus_encoder():
+    from aiortc.codecs.opus import OpusEncoder
+
+    return OpusEncoder()
 
 
 def prefer_opus(transceiver) -> None:
@@ -739,16 +748,19 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
     On underflow send a whole silent frame and keep the partial chunk, so
     speech is never interleaved with zero padding.
 
-    ``recv()`` returns Opus packets encoded inline (#204): aiortc would
-    otherwise encode each 20 ms frame in the default executor, and the two
-    GIL handoffs per frame in the busy app process cost most of the frame
-    budget. The transceiver must be pinned with ``prefer_opus``.
+    ``recv()`` returns pre-encoded Opus packets (#204). A pacer task makes
+    the 20 ms frames on the loop and hands each to a dedicated encoder
+    thread without waiting, so neither the GIL handoffs (aiortc's per-frame
+    executor encode, paid serially) nor libopus itself (inline encode
+    starved ICE consent replies) sit on the pacing path. The transceiver
+    must be pinned with ``prefer_opus``.
     """
-    import collections as _collections
+    import concurrent.futures
     import fractions
+    import functools
 
     from aiortc import MediaStreamTrack
-    from aiortc.codecs.opus import OpusEncoder
+    from aiortc.mediastreams import MediaStreamError
     from av import AudioFrame, Packet
     import numpy as np
 
@@ -769,7 +781,69 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
             self._stats: MicPacingStats | None = None
             self._returned_at: float | None = None
             self._encoder = None
-            self._ready_packets = _collections.deque()
+            self._pool: concurrent.futures.ThreadPoolExecutor | None = None
+            self._pacer: asyncio.Task | None = None
+            self._packets: asyncio.Queue = asyncio.Queue()
+            self._encoded_dropped = 0
+            self.frames_paced = 0
+
+        @property
+        def pacer_done(self) -> bool:
+            return self._pacer is not None and self._pacer.done()
+
+        def _encode(self, frame):
+            if self._encoder is None:
+                self._encoder = _new_opus_encoder()
+            return self._encoder.encode(frame)
+
+        def _on_encoded(self, submitted: float, fut) -> None:
+            if fut.cancelled():
+                return
+            exc = fut.exception()
+            if exc is not None:
+                self._packets.put_nowait(exc)
+                return
+            payloads, ts = fut.result()
+            if self._stats is not None:
+                # Frame handed off -> packet ready, thread hops included.
+                self._stats.note_encode(time.monotonic() - submitted)
+            for i, payload in enumerate(payloads):
+                if self._packets.qsize() >= MIC_ENCODED_MAX:
+                    self._packets.get_nowait()
+                    self._encoded_dropped += 1
+                    if self._encoded_dropped % MIC_FEED_DROP_LOG_EVERY == 1:
+                        logger.warning(
+                            "pipecat mic: aiortc not reading, dropped %d encoded "
+                            "packet(s)", self._encoded_dropped,
+                        )
+                pkt = Packet(payload)
+                pkt.pts = ts + i * MIC_FRAME
+                pkt.time_base = time_base
+                self._packets.put_nowait(pkt)
+
+        async def _pace(self) -> None:
+            loop = asyncio.get_running_loop()
+            try:
+                while True:
+                    frame = await self.next_frame()
+                    self.frames_paced += 1
+                    fut = loop.run_in_executor(self._pool, self._encode, frame)
+                    fut.add_done_callback(
+                        functools.partial(self._on_encoded, time.monotonic())
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # surface in recv(), never hang aiortc
+                logger.error("pipecat mic: pacer failed", exc_info=True)
+                self._packets.put_nowait(exc)
+
+        def stop(self) -> None:
+            super().stop()
+            if self._pacer is not None and not self._pacer.done():
+                self._pacer.cancel()
+            if self._pool is not None:
+                self._pool.shutdown(wait=False, cancel_futures=True)
+            self._packets.put_nowait(MediaStreamError())
 
         def _note_trim(self, quiet: int, loud: int) -> None:
             if loud:
@@ -791,21 +865,19 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
 
         async def recv(self):
             """Next Opus packet, paced to real time (aiortc calls ``pack``)."""
-            while not self._ready_packets:
-                frame = await self.next_frame()
-                if self._encoder is None:
-                    self._encoder = OpusEncoder()
-                t = time.monotonic()
-                payloads, ts = self._encoder.encode(frame)
-                self._stats.note_encode(time.monotonic() - t)
-                for i, payload in enumerate(payloads):
-                    pkt = Packet(payload)
-                    pkt.pts = ts + i * MIC_FRAME
-                    pkt.time_base = time_base
-                    self._ready_packets.append(pkt)
-            pkt = self._ready_packets.popleft()
-            self._returned_at = time.monotonic()
-            return pkt
+            if self.readyState != "live":
+                raise MediaStreamError
+            if self._pacer is None:
+                self._pool = concurrent.futures.ThreadPoolExecutor(
+                    max_workers=1, thread_name_prefix="pipecat-opus",
+                )
+                self._pacer = asyncio.get_running_loop().create_task(
+                    self._pace(), name="pipecat-mic-pacer",
+                )
+            item = await self._packets.get()
+            if isinstance(item, BaseException):
+                raise item
+            return item
 
         async def next_frame(self):
             """Next paced 20 ms PCM frame (48 kHz mono s16)."""
