@@ -88,6 +88,7 @@ def test_line_chunks_like_the_sentence_splitter():
     # The local pipeline splits on newlines, so each line arrives alone.
     out = _stream([line + "\n" for line in LEAK.split("\n")])
     _assert_clean(out)
+    assert _words(out) == ["Okay.", "Volume", "is", "30", "percent."]
 
 
 def test_json_tool_call_block_dropped():
