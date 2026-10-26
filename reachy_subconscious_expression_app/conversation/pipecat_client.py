@@ -43,6 +43,7 @@ import httpx
 from . import pipecat_transport as pt
 from . import voice_mode as vm
 from . import wake_preroll
+from . import pipecat_mic_thread as _mic_thread
 from .wake_preroll import WAKE_PREROLL_MAX_S
 
 logger = logging.getLogger(__name__)
@@ -1036,6 +1037,9 @@ class PipecatClient:
             while self._preroll and self._preroll_bytes - len(self._preroll[0]) >= limit:
                 self._preroll_bytes -= len(self._preroll.popleft())
             return
+        sender = getattr(self, "_mic_sender", None)
+        if sender is not None and sender.live:
+            return  # #213: the conv mic reader thread feeds the sender directly
         q = self._audio
         if q is None:
             return
@@ -1217,9 +1221,19 @@ class PipecatClient:
         if sent:
             logger.info("pipecat mic: sent %d ms pre-roll on connect", sent * 1000 // 32000)
 
+    async def _stop_mic_sender(self) -> None:
+        sender = getattr(self, "_mic_sender", None)
+        self._mic_sender = None
+        if sender is not None:
+            if _mic_thread.get_active() is sender:
+                _mic_thread.set_active(None)
+            # stop() joins the send thread; keep that off the main loop.
+            await asyncio.to_thread(sender.stop)
+
     async def close(self) -> None:
         self._closed = True
         self._ready = False
+        await self._stop_mic_sender()
         self._preroll.clear()
         self._preroll_bytes = 0
         self._stop.set()
@@ -1559,7 +1573,19 @@ class PipecatClient:
             if self._audio is None:
                 raise RuntimeError("pipecat mic queue missing")
             try:
-                track = _new_mic_track(self._audio)
+                if _mic_thread.enabled():
+                    # #213: pacing + Opus on a dedicated thread, live mic fed
+                    # from the conv mic reader thread; no inline fallback.
+                    await self._stop_mic_sender()
+                    sender = _mic_thread.ThreadedMicSender()
+                    sender.start()
+                    sender.live_fn = lambda: self._ready and not self._closed
+                    self._mic_sender = sender
+                    self._audio = sender.input
+                    _mic_thread.set_active(sender)
+                    track = sender.track()
+                else:
+                    track = _new_mic_track(self._audio)
                 add_tr = getattr(pc, "addTransceiver", None)
                 if add_tr is not None:
                     transceiver = add_tr(track, direction="sendrecv")

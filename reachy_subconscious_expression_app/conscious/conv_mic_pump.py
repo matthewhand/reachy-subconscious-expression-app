@@ -43,8 +43,11 @@ class MicPump:
 
     def __init__(self, get_sample: Callable[[], Any],
                  loop: asyncio.AbstractEventLoop, *,
-                 maxsize: int = MIC_QUEUE_MAX) -> None:
+                 maxsize: int = MIC_QUEUE_MAX,
+                 tap: Optional[Callable[[Any], None]] = None) -> None:
         self._get_sample = get_sample
+        # #213: optional reader-thread consumer (Pipecat mic send thread).
+        self._tap = tap
         self._loop = loop
         self._maxsize = maxsize
         self._frames: Deque[Any] = collections.deque()
@@ -83,6 +86,12 @@ class MicPump:
                 if time.monotonic() - started < 0.001:
                     self._stop.wait(_EMPTY_BACKOFF_S)
                 continue
+            if self._tap is not None:
+                try:
+                    self._tap(frame)
+                except Exception:
+                    self.errors += 1
+                    log.exception("conv mic reader tap failed (%d so far)", self.errors)
             try:
                 self._loop.call_soon_threadsafe(self._deliver, frame)
             except RuntimeError:
@@ -124,7 +133,9 @@ async def nonblocking_record_loop(self: Any) -> None:
             conv_mic_process.source_spec(), asyncio.get_running_loop())
         pump.start()
     else:
-        pump = MicPump(media.get_audio_sample, asyncio.get_running_loop())
+        from ..conversation import pipecat_mic_thread
+        tap = pipecat_mic_thread.reader_tap(rate) if pipecat_mic_thread.enabled() else None
+        pump = MicPump(media.get_audio_sample, asyncio.get_running_loop(), tap=tap)
         pump.start()
         log.info("conv mic: reader thread started (%d Hz, loop thread=%s)",
                  rate, threading.current_thread().name)
