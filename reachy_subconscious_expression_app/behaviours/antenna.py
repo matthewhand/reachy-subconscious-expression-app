@@ -168,7 +168,11 @@ def should_release_at_rest(*, playing: bool,
 
 HOLD = "hold"
 RELEASE = "release"
+CUT = "cut"  # torque off after a hold settles; the chat keeps going
 NONE = "none"
+# Time for the XL330s to reach the hold pose before torque is cut. Left
+# powered at [0, 0] the right antenna hunts 0.003-0.014 rad (live wobble).
+HOLD_SETTLE_S = 0.5
 
 
 def hold_neutral(reachy) -> bool:
@@ -207,11 +211,18 @@ class ChatAntennaHold:
     at chat start. No periodic re-writes. If an emotion clip commands
     antennas, exactly one restore to the hold pose after the clip ends.
     Release only when the chat ends or motors rest / sleep.
+
+    Each hold write (chat start, post-clip restore) is followed, after
+    ``HOLD_SETTLE_S``, by one torque-off (``CUT``): the servo reaches the
+    pose and then stays unpowered instead of hunting for the whole chat.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, clock=time.monotonic) -> None:
         self.held = False
         self.released = False
+        self.powered = False
+        self._clock = clock
+        self._cut_due: float | None = None
 
     def note_motion_done(
         self,
@@ -242,7 +253,12 @@ class ChatAntennaHold:
         playing: bool = False,
     ) -> str:
         if conversation_active and not motors_at_rest:
-            return HOLD if not self.held else NONE
+            if not self.held:
+                return HOLD
+            if (self._cut_due is not None and not playing
+                    and self._clock() >= self._cut_due):
+                return CUT
+            return NONE
         if self.held:
             return RELEASE
         if not self.released and should_release_at_rest(
@@ -257,11 +273,22 @@ class ChatAntennaHold:
             # rapid-fire set_target. One attempt per hold cycle.
             self.held = True
             self.released = False
+            self.powered = ok
+            self._cut_due = (self._clock() + HOLD_SETTLE_S) if ok else None
+            return ok
+        if action == CUT:
+            ok = release_antennas(reachy)
+            self._cut_due = None
+            self.powered = not ok
+            if ok:
+                log.info("antenna chat-hold settled; torque off")
             return ok
         if action == RELEASE:
             ok = release_antennas(reachy)
             self.held = False
             self.released = True
+            self._cut_due = None
+            self.powered = False
             return ok
         return False
 
@@ -288,7 +315,9 @@ def tick_chat_antenna(
     )
     if action == HOLD and (motors_at_rest or motor_paused):
         return NONE
-    if action in (HOLD, RELEASE):
+    if action == CUT and (motors_at_rest or motor_paused):
+        return NONE
+    if action in (HOLD, RELEASE, CUT):
         hold.apply(reachy, action)
         return action
     return NONE
