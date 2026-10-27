@@ -119,6 +119,7 @@ class ReplyAudioMeter:
         self.drained(int(n), rate, reason, now=now)
 
     def _pending_s(self) -> float:
+        """Queued seconds not yet written or drained. Caller must hold ``_lock``."""
         return self._q.seconds - self._wr.seconds - self._drain.seconds
 
     def written(self, n_samples: int, sample_rate: int, now: Optional[float] = None) -> None:
