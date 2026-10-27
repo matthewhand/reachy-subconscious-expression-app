@@ -557,6 +557,41 @@ def trim_mic_backlog(pending):
     return kept, quiet_dropped, loud_dropped
 
 
+def trim_backlog_keep_speech(pending, max_samples):
+    """Drop only quiet backlog; speech is kept up to ``max_samples``.
+
+    A 20 ms frame is speech when its RMS >= ``MIC_QUIET_RMS`` (energy only,
+    no VAD). Frames within ``MIC_PREROLL_S`` of speech are kept too, so
+    onsets and word tails survive. The oldest other quiet frames go until
+    the backlog fits ``MIC_MAX_PENDING`` (the quiet ceiling). Only if what
+    is left still exceeds ``max_samples`` is the oldest audio dropped and
+    reported as loud. Returns ``(kept, quiet_dropped, loud_dropped)``.
+    """
+    import numpy as np
+
+    if pending.size <= MIC_MAX_PENDING:
+        return pending, 0, 0
+    n = pending.size // MIC_FRAME
+    frames = pending[: n * MIC_FRAME].reshape(n, MIC_FRAME).astype(np.float32)
+    loud = np.sqrt(np.mean(frames * frames, axis=1)) >= MIC_QUIET_RMS
+    guard = int(MIC_PREROLL_S * MIC_RATE) // MIC_FRAME
+    protected = loud.copy()
+    for k in range(1, guard + 1):
+        protected[k:] |= loud[:-k]
+        protected[:-k] |= loud[k:]
+    need = -(-(pending.size - MIC_MAX_PENDING) // MIC_FRAME)
+    drop_idx = np.flatnonzero(~protected)[:need]
+    keep = np.ones(n, dtype=bool)
+    keep[drop_idx] = False
+    kept = np.concatenate([frames.astype(np.int16)[keep].reshape(-1), pending[n * MIC_FRAME:]])
+    quiet_dropped = int(drop_idx.size) * MIC_FRAME
+    loud_dropped = 0
+    if kept.size > max_samples:
+        loud_dropped = kept.size - max_samples
+        kept = kept[-max_samples:]
+    return kept, quiet_dropped, loud_dropped
+
+
 # Wake pre-roll (#200): the words said between the wake word and the track
 # going live are sent first, MIC_CATCHUP_SPEED x real time, with the lag
 # cap off until the backlog is drained.
@@ -794,7 +829,9 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
     time_base = fractions.Fraction(1, MIC_RATE)
     from . import mic_send_tuning as _mst
     tuning = _mst.settings()  # strict: a bad flag raises at track creation
-    if not tuning.is_default_encoder() or tuning.catchup_max_s is not None:
+    speech_max = int(tuning.speech_max_s * MIC_RATE)
+    if (not tuning.is_default_encoder() or tuning.catchup_max_s is not None
+            or tuning.keep_speech):
         logger.info("pipecat mic: send tuning %s", tuning)
 
     class PacedPcmTrack(MediaStreamTrack):
@@ -814,6 +851,33 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
             self._encoder = None
             self._ready_packets = _collections.deque()
             self._catchup_cap = _mst.CatchupCap(tuning.catchup_max_s)
+            self._trim_floor = 0
+
+        def _keep_speech_trim(self, force: bool = False) -> None:
+            """Flagged path: drop quiet backlog only (amortised: re-scan only
+            once the backlog grew a quiet-ceiling's worth since last time)."""
+            self._trim_floor = min(self._trim_floor, self._pending.size)
+            size = self._pending.size
+            if size <= MIC_MAX_PENDING:
+                return
+            if not (force or size > speech_max
+                    or size > self._trim_floor + MIC_MAX_PENDING):
+                # Between re-scans: never fall through to the legacy lag cap
+                # (it drops speech); send the backlog at the catch-up rate.
+                self._catchup = True
+                return
+            kept, quiet, loud = trim_backlog_keep_speech(self._pending.take_all(), speech_max)
+            self._pending.push(kept)
+            self._trim_floor = kept.size
+            if loud:
+                logger.warning(
+                    "pipecat mic: SPEECH BACKLOG CEILING hit (%s=%.1f s): "
+                    "dropped %d ms of speech",
+                    _mst.ENV_SPEECH_MAX_S, tuning.speech_max_s, loud * 1000 // MIC_RATE,
+                )
+            self._note_trim(quiet, loud)
+            if kept.size > MIC_MAX_PENDING and not self._catchup:
+                self._catchup = True  # speech backlog: send at the catch-up rate
 
         def _note_trim(self, quiet: int, loud: int) -> None:
             if quiet or loud:
@@ -897,12 +961,24 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
                 samples = np.frombuffer(chunk, dtype=np.int16)
                 self._pending.push(np.repeat(samples, 3))
                 stats.note_fed(samples.size * 3)
+            if tuning.keep_speech:
+                self._keep_speech_trim()
+                if self._catchup and self._catchup_cap.expired(time.monotonic()):
+                    self._keep_speech_trim(force=True)
+                    logger.warning(
+                        "pipecat mic: wake pre-roll catch-up passed %.1f s (%s); "
+                        "keeping %d ms of speech backlog at %.0fx (%s=1)",
+                        tuning.catchup_max_s, _mst.ENV_CATCHUP_MAX_S,
+                        self._pending.size * 1000 // MIC_RATE, MIC_CATCHUP_SPEED,
+                        _mst.ENV_KEEP_SPEECH,
+                    )
+                    self._catchup_cap.stop()
             if self._catchup:
-                if self._pending.size > MIC_CATCHUP_MAX_PENDING:
+                if not tuning.keep_speech and self._pending.size > MIC_CATCHUP_MAX_PENDING:
                     over = self._pending.size - MIC_CATCHUP_MAX_PENDING
                     self._pending.drop_front(over)
                     self._note_trim(0, over)
-                if self._catchup_cap.expired(time.monotonic()):
+                if not tuning.keep_speech and self._catchup_cap.expired(time.monotonic()):
                     # #214: stale pre-roll beyond the cap is dropped (oldest first).
                     over = self._pending.size - MIC_MAX_PENDING
                     if over > 0:
@@ -928,7 +1004,7 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
                     # pacing clock forward by the time this frame saves.
                     self._t0 -= (MIC_FRAME / MIC_RATE) * (1.0 - 1.0 / MIC_CATCHUP_SPEED)
                     self._catchup_sent += MIC_FRAME
-            elif self._pending.size > MIC_MAX_PENDING:
+            elif not tuning.keep_speech and self._pending.size > MIC_MAX_PENDING:
                 # Bounded: outside catch-up the backlog is trimmed every frame.
                 kept, quiet, loud = trim_mic_backlog(self._pending.take_all())
                 self._pending.push(kept)
