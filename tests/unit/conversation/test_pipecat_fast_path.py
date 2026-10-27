@@ -962,10 +962,8 @@ async def test_pump_ignores_a_silent_stream_and_closes_the_reply(lp, monkeypatch
     import asyncio
     await asyncio.wait_for(h._pump_pipecat_playback(), timeout=2.0)
     # Only the audible frame is metered as reply audio; silence never
-    # opens or extends the reply, so it closes once the gap has passed.
+    # opens or extends the reply. #221: the pump stopping closes it.
     assert meter._rx.frames == 1
-    assert meter._open is True
-    meter.poll(now=time.monotonic() + ram.DEFAULT_GAP_S + 0.1)
     assert meter._open is False
     # The tail itself (deterministic clock): 0.6 s of silence, then nothing.
     h2 = _handler(lp)

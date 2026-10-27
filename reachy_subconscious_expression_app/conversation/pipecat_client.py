@@ -229,6 +229,14 @@ def note_rtvi_text(message: Any) -> None:
     if not isinstance(message, (str, bytes)):
         return
     raw = message.decode("utf-8", "ignore") if isinstance(message, bytes) else message
+    if "bot-started-speaking" in raw:
+        # Issue #221: a server reply boundary splits the reply meter.
+        try:
+            from . import reply_audio_meter
+            reply_audio_meter.METER.server_boundary()
+        except Exception:
+            logger.debug("pipecat client: reply boundary not metered", exc_info=True)
+        return
     if "transcription" not in raw and "-text" not in raw:
         return
     try:
@@ -433,6 +441,31 @@ def _frame_channel_count(frame: Any, arr_size: int) -> int:
     return n if isinstance(n, int) and n >= 1 else 1
 
 
+FAST_DOWNMIX_ENV = "REACHY_PIPECAT_FAST_DOWNMIX"
+
+
+def _fast_downmix_enabled() -> bool:
+    return (os.environ.get(FAST_DOWNMIX_ENV) or "").strip().lower() in (
+        "1", "true", "yes", "on")
+
+
+def _fast_downmix_s16(arr: Any, channels: int, planar: bool) -> Any:
+    """Packed int16 stereo to mono with integer math, or None if not that.
+
+    Issue #221: the float path (mean, rint, clip) was ~25% of the conv
+    loop's busy samples at 50 frames/s. Floor of the pair average differs
+    from the float path by at most 1 LSB and cannot overflow.
+    """
+    import numpy as np
+
+    if planar or channels != 2 or arr.dtype != np.int16 or arr.size % 2:
+        return None
+    if arr.ndim == 2 and arr.shape[0] == 2:
+        return None
+    pairs = arr.reshape(-1, 2).astype(np.int32)
+    return ((pairs[:, 0] + pairs[:, 1]) >> 1).astype(np.int16)
+
+
 def remote_frame_to_mono_s16(frame: Any) -> Any:
     """Downmix a decoded audio frame to mono int16.
 
@@ -451,6 +484,10 @@ def remote_frame_to_mono_s16(frame: Any) -> Any:
     src_float = bool(np.issubdtype(arr.dtype, np.floating))
     channels = _frame_channel_count(frame, int(arr.size))
     planar = bool(getattr(getattr(frame, "format", None), "is_planar", False))
+    if _fast_downmix_enabled():
+        fast = _fast_downmix_s16(arr, channels, planar)
+        if fast is not None:
+            return fast
     if arr.ndim == 1:
         work = arr
         if channels >= 2 and work.size % channels == 0:

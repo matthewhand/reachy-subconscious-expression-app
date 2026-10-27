@@ -69,7 +69,9 @@ def test_reply_where_nothing_was_written_warns(caplog):
     m = ReplyAudioMeter(gap_s=0.6)
     m.received(960, 48000, now=1.0)
     m.queued(320, 16000, now=1.0)
-    m.poll(now=2.0)
+    m.poll(now=2.0)  # #221: queued audio still pending holds the reply
+    assert not [r for r in caplog.records if "done" in r.getMessage()]
+    m.poll(now=1.0 + m.pending_stall_s + 0.1)
     rec = [r for r in caplog.records if r.name == LOGGER_NAME and "done" in r.getMessage()][0]
     assert rec.levelno == logging.WARNING
     assert "written=0 frames/0.00s" in rec.getMessage()
