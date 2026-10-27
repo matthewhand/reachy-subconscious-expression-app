@@ -146,7 +146,8 @@ def test_track_cap_expiry_keeps_speech_when_flagged(monkeypatch, caplog):
             await track.next_frame()
         assert track._pending.size == before - pc.MIC_FRAME  # nothing dropped
         assert track._catchup is True
-        assert "speech backlog" not in caplog.text.lower() or "dropped" not in caplog.text
+        assert "dropped" not in caplog.text  # no speech (or any backlog) dropped
+        assert "SPEECH BACKLOG CEILING" not in caplog.text
 
     asyncio.run(go())
 
