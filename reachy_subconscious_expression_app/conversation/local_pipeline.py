@@ -1029,7 +1029,7 @@ class LocalPipelineHandler(ConversationHandler):
                 await self._current_turn_task
             except asyncio.CancelledError:
                 pass
-        self._drain_output_queue()
+        self._drain_output_queue(reason="shutdown")
         if self._http_client and getattr(self._http_client, "is_closed", False) is False:
             await self._http_client.aclose()
             self._http_client = None
@@ -1039,14 +1039,19 @@ class LocalPipelineHandler(ConversationHandler):
             except Exception:
                 pass
 
-    def _drain_output_queue(self) -> None:
-        """Drain any pending items from the output queue."""
+    def _drain_output_queue(self, reason: str = "drain") -> None:
+        """Drain any pending items from the output queue.
+
+        Dropped audio frames are counted on the reply meter as ``drained``.
+        """
+        meter = reply_audio_meter.METER
         while not self.output_queue.empty():
             try:
-                self.output_queue.get_nowait()
+                item = self.output_queue.get_nowait()
                 self.output_queue.task_done()
             except Exception:
                 break
+            meter.drained_item(item, reason)
 
     async def emit(self) -> HandlerOutput:
         """Emit next output item (audio frame or AdditionalOutputs) to the stream."""
@@ -1328,7 +1333,7 @@ class LocalPipelineHandler(ConversationHandler):
         if task and not task.done():
             logger.info("Local pipeline: %s; cancelling active turn.", why)
             task.cancel()
-        self._drain_output_queue()
+        self._drain_output_queue(reason="interrupt")
         try:
             from . import pipecat_client
             pipecat_client.get_client().drop_remote_pcm()
@@ -1355,6 +1360,8 @@ class LocalPipelineHandler(ConversationHandler):
                 break
             if isinstance(item, AdditionalOutputs):
                 keep.append(item)
+            else:
+                reply_audio_meter.METER.drained_item(item, "barge")
         for item in keep:
             self.output_queue.put_nowait(item)
 
