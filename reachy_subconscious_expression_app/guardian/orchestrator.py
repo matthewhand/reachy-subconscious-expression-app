@@ -1581,6 +1581,10 @@ class Guardian:
             if not self.state.transition(State.IDLE,
                                          reason=f"noise:{reason}"):
                 return False
+            # Start the return-to-sleep clock now, not after the peek: the
+            # inactivity loop can tick while the peek eases and would read
+            # the stale pre-sleep stamp (idle=hours) and sleep at once.
+            self._record_wake_origin(f"noise:{reason}")
             # Resting start: the subconscious must not enable/wake_up. Make
             # sure torque really is off first, then the peek briefly
             # enables, eases, and disables again.
@@ -1591,7 +1595,6 @@ class Guardian:
             self._boot_rest_pending = True
             self._spawn_subconscious()
             self._wait_in_statue = True
-            self._record_wake_origin(f"noise:{reason}")
             self._enter_statue(f"noise:{reason}")
             return True
 
