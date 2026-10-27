@@ -496,8 +496,30 @@ class _SuppressedMedia:
             self._out_rate = int(self._media.get_output_audio_samplerate())
         reply_audio_meter.METER.written(_time_samples(frame), self._out_rate)
 
+    @property
+    def audio(self):
+        """console ``clear_audio_queue`` flushes ``media.audio``; meter it (#221)."""
+        audio = getattr(self._media, "audio")
+        return None if audio is None else _MeteredAudio(audio)
+
     def __getattr__(self, name: str):
         return getattr(self._media, name)
+
+
+class _MeteredAudio:
+    """Counts ``clear_player`` flushes as reply-audio drops, delegates the rest."""
+
+    def __init__(self, audio: object) -> None:
+        self._audio = audio
+
+    def clear_player(self, *a, **k):
+        try:
+            return self._audio.clear_player(*a, **k)
+        finally:
+            reply_audio_meter.METER.cleared("console_clear")
+
+    def __getattr__(self, name: str):
+        return getattr(self._audio, name)
 
 
 class _SharedRobotProxy:

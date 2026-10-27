@@ -141,7 +141,9 @@ def test_pump_exit_closes_the_reply(monkeypatch):
     monkeypatch.setattr(ram, "METER", SimpleNamespace(
         close=lambda reason, now=None: closed.append(reason)))
     monkeypatch.setattr(pipecat_client, "get_client", lambda: SimpleNamespace(ready=True))
-    asyncio.run(lp.LocalPipelineHandler._pump_pipecat_playback(SimpleNamespace(_running=False)))
+    ns = SimpleNamespace(_running=False)
+    ns._pump_pipecat_playback_loop = lambda: lp.LocalPipelineHandler._pump_pipecat_playback_loop(ns)
+    asyncio.run(lp.LocalPipelineHandler._pump_pipecat_playback(ns))
     assert closed == ["pump_stopped"]
 
 

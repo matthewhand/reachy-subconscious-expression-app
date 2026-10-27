@@ -79,4 +79,4 @@ def test_flag_on_leaves_float_and_planar_on_the_reference_path(monkeypatch):
     np.testing.assert_allclose(planar, left // 2, atol=1)
     fl = np.full((1, 1920), 0.5, dtype=np.float32)
     out = pc.remote_frame_to_mono_s16(_Frame(fl, 2))
-    assert out.shape == (960,) and int(out[0]) == 16384 - 1 or int(out[0]) == 16383
+    assert out.shape == (960,) and int(out[0]) == 16383

@@ -1040,13 +1040,14 @@ class LocalPipelineHandler(ConversationHandler):
                 pass
 
     def _drain_output_queue(self) -> None:
-        """Drain any pending items from the output queue."""
+        """Drain any pending items from the output queue (metered, #221)."""
         while not self.output_queue.empty():
             try:
-                self.output_queue.get_nowait()
+                item = self.output_queue.get_nowait()
                 self.output_queue.task_done()
             except Exception:
                 break
+            reply_audio_meter.METER.drained_item(item, "drain")
 
     async def emit(self) -> HandlerOutput:
         """Emit next output item (audio frame or AdditionalOutputs) to the stream."""
@@ -1355,6 +1356,8 @@ class LocalPipelineHandler(ConversationHandler):
                 break
             if isinstance(item, AdditionalOutputs):
                 keep.append(item)
+            else:
+                reply_audio_meter.METER.drained_item(item, "barge")
         for item in keep:
             self.output_queue.put_nowait(item)
 
@@ -1729,6 +1732,14 @@ class LocalPipelineHandler(ConversationHandler):
         # the contract; PIPECAT_DROP_LINE is for an opt-in speaker.
 
     async def _pump_pipecat_playback(self) -> None:
+        try:
+            await self._pump_pipecat_playback_loop()
+        finally:
+            # Issue #221: a reply still open when the pump stops (stream
+            # stop, sleep, cancel) is closed here, never left without "done".
+            reply_audio_meter.METER.close("pump_stopped")
+
+    async def _pump_pipecat_playback_loop(self) -> None:
         try:
             from . import pipecat_client
             client = pipecat_client.get_client()
