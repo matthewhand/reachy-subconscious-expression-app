@@ -260,3 +260,32 @@ def test_listener_taps_are_attached(env, monkeypatch):
     g, *_ = _guardian(env, monkeypatch)
     g._attach_listener_taps()
     assert g._listener.noise_tap == g._on_noise_sample
+
+
+def test_noise_wake_restarts_idle_clock_before_the_peek(env, monkeypatch):
+    """A noise wake must restart the return-to-sleep clock the moment it
+    leaves SLEEPING. Live 2026-10-27 18:28: the inactivity loop ticked while
+    the Statue peek was easing, read the hours-old activity stamp
+    (idle=5721 s) and sent it straight back to sleep 0.6 s later."""
+    import os
+    g, hook, r, spawns = _guardian(env, monkeypatch)
+    _asleep(g)
+    monkeypatch.setattr(g, "_return_to_sleep_s", lambda: 60.0)
+    monkeypatch.setattr(g, "_turn_blocks_sleep", lambda: False)
+    orch.ACTIVITY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    orch.ACTIVITY_FILE.touch()
+    stale = time.time() - 5721
+    os.utime(orch.ACTIVITY_FILE, (stale, stale))
+    assert g._timeout_sleep_reason(absent=None) == "return-to-sleep"
+    seen: list[object] = []
+    peek = g._apply_statue_peek
+
+    def _peek_with_loop_tick():
+        # The inactivity loop evaluating mid-peek (state already IDLE).
+        seen.append(g._timeout_sleep_reason(absent=None))
+        return peek()
+
+    monkeypatch.setattr(g, "_apply_statue_peek", _peek_with_loop_tick)
+    assert g.noise_to_statue("noise") is True
+    assert seen == [None]
+    assert g.last_user_event_age() < 5.0
