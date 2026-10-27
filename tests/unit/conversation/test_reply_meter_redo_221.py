@@ -91,7 +91,8 @@ def test_a_player_clear_counts_pending_as_dropped(caplog):
     m.cleared("console_clear")
     m.poll(now=0.7)
     (line,) = _done(caplog)
-    assert "console_clear=1" in line and "left_in_queue=0.00s" in line
+    assert "drained=1 frames/0.80s (console_clear=1)" in line
+    assert "left_in_queue=0.00s" in line
 
 
 def test_server_boundary_splits_replies(caplog):

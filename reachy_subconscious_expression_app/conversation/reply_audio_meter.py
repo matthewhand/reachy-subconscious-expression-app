@@ -134,6 +134,8 @@ class ReplyAudioMeter:
             if not self._open:
                 return
             pending = self._pending_s()
+            # One flush is one drained "frame"; its length is what was pending.
+            self._drain.frames += 1
             if pending > 0:
                 self._drain.seconds += pending
             self._drain_reasons[reason] = self._drain_reasons.get(reason, 0) + 1
