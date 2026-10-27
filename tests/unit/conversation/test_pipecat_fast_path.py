@@ -965,7 +965,11 @@ async def test_pump_ignores_a_silent_stream_and_closes_the_reply(lp, monkeypatch
     # opens or extends the reply, so it closes once the gap has passed.
     assert meter._rx.frames == 1
     assert meter._open is True
+    # No play loop runs here, so the queued frames are still waiting for the
+    # speaker: the reply stays open past the gap until the pending-stall limit.
     meter.poll(now=time.monotonic() + ram.DEFAULT_GAP_S + 0.1)
+    assert meter._open is True
+    meter.poll(now=time.monotonic() + ram.DEFAULT_PENDING_STALL_S + 0.1)
     assert meter._open is False
     # The tail itself (deterministic clock): 0.6 s of silence, then nothing.
     h2 = _handler(lp)
