@@ -12,6 +12,12 @@ none set the track uses aiortc's own ``OpusEncoder`` exactly as before.
   Opus/RTP requires; aiortc offers no 16 kHz PCM codec to negotiate).
 * ``REACHY_PIPECAT_PREROLL_CATCHUP_MAX_S`` >0: longest the wake pre-roll
   catch-up may run before the stale backlog is dropped; unset = no cap.
+* ``REACHY_PIPECAT_KEEP_SPEECH_BACKLOG`` 0|1 (default 0): the catch-up cap
+  and the lag cap drop only quiet frames (plain RMS, no VAD); speech
+  backlog is sent at the catch-up rate instead of being dropped.
+* ``REACHY_PIPECAT_SPEECH_BACKLOG_MAX_S`` 2..30 (default 12, only valid with
+  the flag on): absolute ceiling; past it the oldest speech is dropped
+  with a loud warning.
 """
 
 from __future__ import annotations
@@ -26,6 +32,10 @@ ENV_COMPLEXITY = "REACHY_PIPECAT_OPUS_COMPLEXITY"
 ENV_FRAME_MS = "REACHY_PIPECAT_OPUS_FRAME_MS"
 ENV_INPUT_16K = "REACHY_PIPECAT_OPUS_INPUT_16K"
 ENV_CATCHUP_MAX_S = "REACHY_PIPECAT_PREROLL_CATCHUP_MAX_S"
+ENV_KEEP_SPEECH = "REACHY_PIPECAT_KEEP_SPEECH_BACKLOG"
+ENV_SPEECH_MAX_S = "REACHY_PIPECAT_SPEECH_BACKLOG_MAX_S"
+SPEECH_MAX_S_DEFAULT = 12.0
+SPEECH_MAX_S_RANGE = (2.0, 30.0)
 
 RTP_RATE = 48000
 FRAME_MS_CHOICES = (20, 40, 60)
@@ -37,6 +47,8 @@ class MicSendSettings:
     frame_ms: int = 20
     input_16k: bool = False
     catchup_max_s: Optional[float] = None
+    keep_speech: bool = False
+    speech_max_s: float = SPEECH_MAX_S_DEFAULT
 
     def is_default_encoder(self) -> bool:
         return self.complexity is None and self.frame_ms == 20 and not self.input_16k
@@ -83,7 +95,26 @@ def settings() -> MicSendSettings:
         if not math.isfinite(f) or f <= 0:
             raise ValueError(f"{ENV_CATCHUP_MAX_S} must be seconds > 0, got {v!r}")
         catchup = f
-    return MicSendSettings(complexity, frame_ms, input_16k, catchup)
+    keep_speech = False
+    v = _raw(ENV_KEEP_SPEECH)
+    if v is not None:
+        if v not in ("0", "1"):
+            raise ValueError(f"{ENV_KEEP_SPEECH} must be 0 or 1, got {v!r}")
+        keep_speech = v == "1"
+    speech_max = SPEECH_MAX_S_DEFAULT
+    v = _raw(ENV_SPEECH_MAX_S)
+    if v is not None:
+        if not keep_speech:
+            raise ValueError(f"{ENV_SPEECH_MAX_S} is set but {ENV_KEEP_SPEECH} is not 1")
+        lo, hi = SPEECH_MAX_S_RANGE
+        try:
+            f = float(v)
+        except ValueError:
+            raise ValueError(f"{ENV_SPEECH_MAX_S} must be seconds {lo}..{hi}, got {v!r}") from None
+        if not math.isfinite(f) or not lo <= f <= hi:
+            raise ValueError(f"{ENV_SPEECH_MAX_S} must be seconds {lo}..{hi}, got {v!r}")
+        speech_max = f
+    return MicSendSettings(complexity, frame_ms, input_16k, catchup, keep_speech, speech_max)
 
 
 class CatchupCap:
