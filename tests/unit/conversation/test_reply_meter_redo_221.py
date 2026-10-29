@@ -121,6 +121,7 @@ def test_analyzer_regex_still_reads_the_written_hop(caplog):
 
 
 def test_local_drains_meter_what_they_drop(monkeypatch):
+    pytest.importorskip("fastrtc")  # local_pipeline imports it; robot-only dep
     from reachy_subconscious_expression_app.conversation import local_pipeline as lp
     seen = []
     monkeypatch.setattr(ram, "METER", SimpleNamespace(
@@ -136,6 +137,7 @@ def test_local_drains_meter_what_they_drop(monkeypatch):
 
 
 def test_pump_exit_closes_the_reply(monkeypatch):
+    pytest.importorskip("fastrtc")  # local_pipeline imports it; robot-only dep
     from reachy_subconscious_expression_app.conversation import local_pipeline as lp
     from reachy_subconscious_expression_app.conversation import pipecat_client
     closed = []
