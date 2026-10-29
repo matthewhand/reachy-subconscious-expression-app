@@ -3,8 +3,27 @@ jinja2
 uvicorn
 websockets
 pydantic>=2
+python-multipart
 
 [dev]
 pytest
 pytest-asyncio
 httpx
+
+[tts]
+piper-tts>=1.2
+supertonic>=1.0
+huggingface-hub
+soundfile
+
+[tts-piper]
+piper-tts>=1.2
+huggingface-hub
+
+[tts-supertonic]
+supertonic>=1.0
+huggingface-hub
+soundfile
+
+[webrtc]
+aiortc
