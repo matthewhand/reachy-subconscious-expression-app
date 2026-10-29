@@ -1,5 +1,2 @@
 [console_scripts]
 reachy-subconscious-expression-webui = reachy_subconscious_expression_app.webui.__main__:main
-
-[reachy_mini_apps]
-reachy_subconscious_expression_app = reachy_subconscious_expression_app.main:ReachySubconsciousExpressionApp
