@@ -102,6 +102,12 @@ class InProcessConsciousHook(ConsciousHook):
         restart_mgr = None
         restart_thread = None
         with self._lock:
+            if (self._thread is not None and self._thread.is_alive()
+                    and self._manager is not None
+                    and self._manager.stop_event.is_set()):
+                # A timed-out stop still owns a live thread. Never overlap sessions.
+                log.error("conv previous stop is still pending; start refused")
+                return
             if self._thread is not None and self._thread.is_alive():
                 age = time.time() - (self._started_at or 0.0)
                 if self._session_is_live() or age < _START_GRACE_S:
@@ -120,6 +126,14 @@ class InProcessConsciousHook(ConsciousHook):
                 pass
             if restart_thread is not None:
                 restart_thread.join(timeout=self._join_timeout_s)
+                if restart_thread.is_alive():
+                    # Retain ownership of the zombie rather than launch a second.
+                    with self._lock:
+                        if self._thread is None:
+                            self._manager = restart_mgr
+                            self._thread = restart_thread
+                    log.error("conv zombie did not stop; refusing overlapping restart")
+                    return
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 log.info("conv already running — start() ignored")
@@ -199,17 +213,32 @@ class InProcessConsciousHook(ConsciousHook):
     def stop(self) -> None:
         with self._lock:
             mgr, t = self._manager, self._thread
-            self._manager = None
-            self._thread = None
+            if mgr is not None:
+                # Publish stopping before releasing the lock, so start()
+                # cannot mistake this still-alive thread for a restart candidate.
+                mgr.stop_event.set()
         if mgr is None:
             log.info("conv not running — stop() ignored")
             return
-        mgr.stop_event.set()
         if t is not None:
             t.join(timeout=self._join_timeout_s)
             if t.is_alive():
-                log.warning("conv loop did not exit within %.0fs",
-                            self._join_timeout_s)
+                log.error("conv loop did not exit within %.1fs; forcing Pipecat close",
+                          self._join_timeout_s)
+                try:
+                    from ..conversation import pipecat_client
+                    pipecat_client.force_close_from_guardian()
+                except Exception:
+                    log.exception("conv emergency Pipecat cleanup failed")
+                # Bounded final chance for the conv thread to unwind naturally.
+                t.join(timeout=min(0.5, max(0.02, self._join_timeout_s)))
+                if t.is_alive():
+                    log.error("conv still alive after emergency close; retaining ownership")
+                    return
+        with self._lock:
+            if self._thread is t:
+                self._manager = None
+                self._thread = None
         log.info("conv loop stopped")
 
     def is_active(self) -> bool:

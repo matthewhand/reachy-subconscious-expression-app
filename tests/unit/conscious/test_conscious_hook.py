@@ -149,3 +149,71 @@ def test_conv_proceeds_after_posture_timeout(monkeypatch):
     mgr = _FakeConvManager.instances[0]
     assert mgr.ran.wait(timeout=2.0) is True  # engaged despite never-awake
     h.stop()
+
+
+# Safety regression (2026-11-01): a timed-out conv loop must not be orphaned.
+def test_stop_timeout_forces_pipecat_cleanup_and_waits_for_exit(monkeypatch):
+    from reachy_subconscious_expression_app.conversation import pipecat_client
+
+    release = threading.Event()
+    entered = threading.Event()
+
+    class _Wedged:
+        def __init__(self, **kwargs):
+            self.stop_event = kwargs["stop_event"]
+
+        def run(self):
+            entered.set()
+            release.wait(timeout=3.0)
+
+    forced = []
+    monkeypatch.setattr(hook_mod, "ConvManager", _Wedged)
+    monkeypatch.setattr(
+        pipecat_client, "force_close_from_guardian",
+        lambda: (forced.append(True), release.set()), raising=False,
+    )
+    h = InProcessConsciousHook(reachy=MagicMock(), queue=MagicMock(),
+                               join_timeout_s=0.02)
+    h.start()
+    assert entered.wait(1.0)
+    try:
+        h.stop()
+        assert forced == [True]
+        assert not h.is_active()
+    finally:
+        release.set()
+        h.stop()
+
+
+def test_stop_timeout_does_not_orphan_unresponsive_thread(monkeypatch):
+    release = threading.Event()
+    entered = threading.Event()
+    instances = []
+
+    class _Wedged:
+        def __init__(self, **kwargs):
+            self.stop_event = kwargs["stop_event"]
+            instances.append(self)
+
+        def run(self):
+            entered.set()
+            release.wait(timeout=3.0)
+
+    from reachy_subconscious_expression_app.conversation import pipecat_client
+    monkeypatch.setattr(hook_mod, "ConvManager", _Wedged)
+    monkeypatch.setattr(pipecat_client, "force_close_from_guardian",
+                        lambda: None, raising=False)
+    h = InProcessConsciousHook(reachy=MagicMock(), queue=MagicMock(),
+                               join_timeout_s=0.02)
+    h.start()
+    assert entered.wait(1.0)
+    try:
+        h.stop()
+        assert h.is_active() is True  # Never report a live zombie as stopped.
+        h.start()
+        assert len(instances) == 1  # No overlapping conv while old one is live.
+    finally:
+        release.set()
+        if h._thread is not None:
+            h._thread.join(timeout=1.0)
+        h.stop()
