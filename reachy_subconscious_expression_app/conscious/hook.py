@@ -57,6 +57,7 @@ class InProcessConsciousHook(ConsciousHook):
         self._manager: ConvManager | None = None
         self._thread: threading.Thread | None = None
         self._started_at: float = 0.0
+        self._stop_seq = 0  # Cancel an in-flight restart if Guardian stops us.
 
         # Sanitize (unset OPENAI_* etc) then force HF handler class replacement
         # *before* the first stock import of openai_realtime in this process.
@@ -101,6 +102,7 @@ class InProcessConsciousHook(ConsciousHook):
     def start(self) -> None:
         restart_mgr = None
         restart_thread = None
+        restart_stop_seq = None
         with self._lock:
             if (self._thread is not None and self._thread.is_alive()
                     and self._manager is not None
@@ -117,24 +119,23 @@ class InProcessConsciousHook(ConsciousHook):
                     "conv thread alive but session dead (age=%.0fs) — restarting",
                     age)
                 restart_mgr, restart_thread = self._manager, self._thread
-                self._manager = None
-                self._thread = None
-        if restart_mgr is not None:
-            try:
+                restart_stop_seq = self._stop_seq
+                # Keep both references visible throughout the join. Another
+                # start cannot claim an empty slot while the old loop is alive.
                 restart_mgr.stop_event.set()
-            except Exception:
-                pass
-            if restart_thread is not None:
-                restart_thread.join(timeout=self._join_timeout_s)
-                if restart_thread.is_alive():
-                    # Retain ownership of the zombie rather than launch a second.
-                    with self._lock:
-                        if self._thread is None:
-                            self._manager = restart_mgr
-                            self._thread = restart_thread
-                    log.error("conv zombie did not stop; refusing overlapping restart")
-                    return
+        if restart_thread is not None:
+            restart_thread.join(timeout=self._join_timeout_s)
+            if restart_thread.is_alive():
+                log.error("conv zombie did not stop; refusing overlapping restart")
+                return
         with self._lock:
+            if restart_stop_seq is not None:
+                if self._stop_seq != restart_stop_seq:
+                    log.info("conv restart cancelled by concurrent stop")
+                    return
+                if self._thread is restart_thread:
+                    self._manager = None
+                    self._thread = None
             if self._thread is not None and self._thread.is_alive():
                 log.info("conv already running — start() ignored")
                 return
@@ -214,6 +215,7 @@ class InProcessConsciousHook(ConsciousHook):
         with self._lock:
             mgr, t = self._manager, self._thread
             if mgr is not None:
+                self._stop_seq += 1
                 # Publish stopping before releasing the lock, so start()
                 # cannot mistake this still-alive thread for a restart candidate.
                 mgr.stop_event.set()
@@ -231,7 +233,7 @@ class InProcessConsciousHook(ConsciousHook):
                 except Exception:
                     log.exception("conv emergency Pipecat cleanup failed")
                 # Bounded final chance for the conv thread to unwind naturally.
-                t.join(timeout=min(0.5, max(0.02, self._join_timeout_s)))
+                t.join(timeout=min(0.5, max(0.1, self._join_timeout_s)))
                 if t.is_alive():
                     log.error("conv still alive after emergency close; retaining ownership")
                     return

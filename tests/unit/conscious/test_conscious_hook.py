@@ -217,3 +217,44 @@ def test_stop_timeout_does_not_orphan_unresponsive_thread(monkeypatch):
         if h._thread is not None:
             h._thread.join(timeout=1.0)
         h.stop()
+
+
+def test_two_starts_during_zombie_join_never_overlap(monkeypatch):
+    """An interleaving start must not steal an old thread during its join."""
+    release = threading.Event()
+    entered = threading.Event()
+    instances = []
+
+    class _Wedged:
+        def __init__(self, **kwargs):
+            self.stop_event = kwargs["stop_event"]
+            instances.append(self)
+
+        def run(self):
+            entered.set()
+            release.wait(2.0)
+
+    monkeypatch.setattr(hook_mod, "ConvManager", _Wedged)
+    monkeypatch.setattr(hook_mod, "_START_GRACE_S", 0)
+    h = InProcessConsciousHook(reachy=MagicMock(), queue=MagicMock(),
+                               join_timeout_s=0.2)
+    monkeypatch.setattr(h, "_session_is_live", lambda: False)
+    h.start()
+    assert entered.wait(1.0)
+    old_thread = h._thread
+    joiner = threading.Thread(target=h.start, daemon=True)
+    try:
+        joiner.start()
+        assert instances[0].stop_event.wait(1.0)
+        h.start()  # interleaves with the original restarts join
+        assert len(instances) == 1
+        assert h._thread is old_thread
+        joiner.join(timeout=1.0)
+        assert not joiner.is_alive()
+        assert h.is_active()
+    finally:
+        release.set()
+        if old_thread is not None:
+            old_thread.join(timeout=1.0)
+        joiner.join(timeout=1.0)
+        h.stop()

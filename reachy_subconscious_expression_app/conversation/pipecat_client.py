@@ -1436,16 +1436,20 @@ class PipecatClient:
         schedule the peer close on its owning loop. A frozen loop cannot be
         safely driven from another thread: log that failure rather than claim
         the transport was closed. Never close a replacement session.
+        The cooperative sender stop gets at most 0.35s, and the owning loop
+        gets at most 0.4s of the shared 0.75s budget. A sender that ignores
+        its timeout cannot be forcibly terminated in Python.
         """
         from concurrent.futures import TimeoutError as FutureTimeout
 
+        deadline = time.monotonic() + 0.75
         self.request_close()
         sender = getattr(self, "_mic_sender", None)
         if sender is not None:
             try:
                 if _mic_thread.get_active() is sender:
                     _mic_thread.set_active(None)
-                sender.stop(timeout=0.5)
+                sender.stop(timeout=min(0.35, max(0.0, deadline - time.monotonic())))
                 if not sender.thread_alive() and self._mic_sender is sender:
                     self._mic_sender = None
                 elif sender.thread_alive():
@@ -1465,7 +1469,7 @@ class PipecatClient:
                 return
             future = asyncio.run_coroutine_threadsafe(coro, loop)
             try:
-                future.result(timeout=0.5)
+                future.result(timeout=min(0.4, max(0.0, deadline - time.monotonic())))
             except FutureTimeout:
                 logger.error("pipecat emergency: owner loop unresponsive; close pending")
         except Exception:

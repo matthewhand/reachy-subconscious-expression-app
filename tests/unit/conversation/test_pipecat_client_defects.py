@@ -842,3 +842,36 @@ def test_emergency_close_skips_replacement_session(monkeypatch):
     client._task = object()  # A new connection took ownership before callback.
     asyncio.run(scheduled[0])
     assert called == []
+
+
+def test_emergency_close_uses_one_shared_shutdown_budget(monkeypatch):
+    import asyncio
+
+    client = pc.PipecatClient()
+    budgets = []
+    sender = SimpleNamespace(
+        stop=lambda timeout: budgets.append(("sender", timeout)),
+        thread_alive=lambda: False,
+    )
+    client._mic_sender = sender
+    client._task = SimpleNamespace(
+        get_loop=lambda: SimpleNamespace(is_running=lambda: True),
+    )
+    monkeypatch.setattr(client, "request_close", lambda: None)
+    monkeypatch.setattr(
+        asyncio, "run_coroutine_threadsafe",
+        lambda coroutine, loop: (
+            scheduled.append(coroutine) or SimpleNamespace(
+                result=lambda timeout: budgets.append(("loop", timeout))
+            )
+        ),
+    )
+    scheduled = []
+    try:
+        client.force_close_from_guardian()
+        assert [kind for kind, _ in budgets] == ["sender", "loop"]
+        assert budgets[0][1] <= 0.5
+        assert 0 <= sum(value for _, value in budgets) <= 0.76
+    finally:
+        for coroutine in scheduled:
+            coroutine.close()
