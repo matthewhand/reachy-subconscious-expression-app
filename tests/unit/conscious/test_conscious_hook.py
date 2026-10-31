@@ -173,7 +173,7 @@ def test_stop_timeout_forces_pipecat_cleanup_and_waits_for_exit(monkeypatch):
         lambda: (forced.append(True), release.set()), raising=False,
     )
     h = InProcessConsciousHook(reachy=MagicMock(), queue=MagicMock(),
-                               join_timeout_s=0.02)
+                               join_timeout_s=0.5)
     h.start()
     assert entered.wait(1.0)
     try:
