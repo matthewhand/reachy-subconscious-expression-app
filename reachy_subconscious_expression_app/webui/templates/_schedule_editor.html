@@ -29,8 +29,15 @@
     <div class="rh-live">
       <p class="rh-live-copy">
         Sleep (quiet) applies for real (the night-volume window). Apply writes
-        start and end only — it does not change the night volume percent.
+        start, end and optional Sunday end — it does not change the night volume percent.
         Guard stays proposed.</p>
+      <div class="rh-live-row">
+        <label for="rh-sunday-end">Sunday morning quiet until</label>
+        <input id="rh-sunday-end" type="time" step="60"
+               aria-label="Sunday morning quiet end; leave blank for daily end">
+      </div>
+      <p class="rh-live-copy">Optional: Saturday night can continue until a later
+        Sunday morning end. Clear to use the daily end. All other mornings stay unchanged.</p>
       <div class="rh-live-row">
         <button class="btn btn--primary" id="rh-apply" data-testid="lab-rhythm-apply"
                 title="POST /night_volume with the derived window">Apply to robot</button>

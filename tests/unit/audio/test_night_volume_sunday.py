@@ -1,0 +1,67 @@
+"""Sunday-only sleep-quiet extension; offline clock and state-path tests."""
+from datetime import datetime
+import pytest
+from reachy_subconscious_expression_app.audio import night_volume as nv
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    monkeypatch.setattr(nv, "STATE_FILE", tmp_path / "night-volume.json")
+    for k in (nv.ENV_ENABLED, nv.ENV_START, nv.ENV_END, nv.ENV_PCT, nv.ENV_QUIET_NOTIF):
+        monkeypatch.delenv(k, raising=False)
+
+
+def dt(day: int, hour: int, minute: int = 0):
+    return datetime(2026, 11, day, hour, minute)
+
+
+def test_sunday_end_only_extends_saturday_night_and_not_sunday_night():
+    nv.set_config(enabled=True, start="20:00", end="08:00", sunday_end="09:00")
+    assert nv.config()["end"] == "08:00"
+    assert nv.config()["sunday_end"] == "09:00"
+    assert nv.status(datetime(2026, 10, 31, 19, 59))["phase"] == "day"
+    assert nv.status(datetime(2026, 10, 31, 20, 0))["phase"] == "night"
+    assert nv.status(dt(1, 8))["phase"] == "night"
+    assert nv.status(dt(1, 8, 59))["phase"] == "night"
+    assert nv.status(dt(1, 9))["phase"] == "day"
+    assert nv.status(dt(1, 20))["phase"] == "night"
+    assert nv.status(dt(2, 7, 59))["phase"] == "night"
+    assert nv.status(dt(2, 8))["phase"] == "day"
+    assert nv.status(dt(8, 8, 30))["phase"] == "night"
+    assert nv.status(dt(9, 8, 30))["phase"] == "day"
+
+
+def test_sunday_volume_cap_sleep_gate_and_weekday_normal():
+    nv.set_config(enabled=True, start="20:00", end="08:00", sunday_end="09:00", volume_pct=1)
+    assert nv.cap_raise(100, now=dt(1, 8, 30)) == 1
+    assert nv.should_sleep_locked_now(now=dt(1, 8, 30))
+    assert nv.cap_raise(100, now=dt(2, 8, 30)) == 100
+    assert not nv.should_sleep_locked_now(now=dt(2, 8, 30))
+
+
+def test_night_scheduler_uses_effective_sunday_end_for_saturday_notification_hold(monkeypatch):
+    nv.set_config(enabled=True, start="20:00", end="08:00", sunday_end="09:00",
+                  volume_pct=1, quiet_notifications=True)
+    monkeypatch.setattr(nv.NightVolumeScheduler, "_sfx_master_muted", staticmethod(lambda: False))
+    monkeypatch.setattr(nv, "request_scheduled_sleep", lambda: False)  # No guardian writes in tests.
+    class Volume:
+        def current_percent(self): return 70
+        def set_percent(self, pct): return True
+    deadlines = []
+    sched = nv.NightVolumeScheduler(controller=Volume(), quiet_fn=deadlines.append)
+    sched.tick(datetime(2026, 10, 31, 20, 0))
+    assert len(deadlines) == 1 and 13 * 3600 - 60 < deadlines[-1] < 13 * 3600 + 60
+    sched.tick(dt(1, 8, 30))
+    assert nv.status(dt(1, 8, 30))["phase"] == "night"
+    assert len(deadlines) == 1  # The same deadline must not be rewritten.
+
+
+def test_sunday_override_validation_clear_and_unchanged_defaults():
+    assert "sunday_end" not in nv.config()
+    with pytest.raises(ValueError): nv.set_config(sunday_end="25:00")
+    with pytest.raises(ValueError): nv.set_config(sunday_end="20:00", start="20:00")
+    nv.set_config(start="20:00", end="08:00", sunday_end="09:00", volume_pct=1)
+    assert nv.config()["sunday_end"] == "09:00"
+    nv.set_config(sunday_end="")
+    assert "sunday_end" not in nv.config()
+    assert nv.config()["volume_pct"] == 1
