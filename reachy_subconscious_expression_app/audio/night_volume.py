@@ -150,12 +150,12 @@ def config() -> dict:
 
 
 def _same_window_shape(start: str, end: str, other_end: str) -> bool:
-    """A Sunday override must keep the same overnight/daytime shape."""
+    """Only extend Saturday night into Sunday morning, never shorten it."""
     s, e, other = _parse_hhmm(start), _parse_hhmm(end), _parse_hhmm(other_end)
     # Sunday morning is the end of Saturday's *overnight* quiet window.
     # A daytime schedule does not have a Sunday-morning extension.
     return (s is not None and e is not None and other is not None
-            and s > e and s > other)
+            and s > e and e <= other < s)
 
 
 def _effective_end(now: datetime, cfg: dict) -> str:
@@ -319,7 +319,7 @@ def set_config(*, enabled: bool | None = None, start: str | None = None,
     new_end = d.get("end") or config()["end"]
     if d.get("sunday_end") and not _same_window_shape(
             str(new_start), str(new_end), str(d["sunday_end"])):
-        raise ValueError("sunday_end must preserve the regular overnight/daytime window")
+        raise ValueError("sunday_end must extend an overnight window without reaching the next start")
     if volume_pct is not None:
         d["volume_pct"] = max(0, min(100, int(volume_pct)))
     _write_state_file(d)
@@ -597,11 +597,16 @@ class NightVolumeScheduler:
         end_min = _parse_hhmm(end)
         if end_min is None:
             return 0.0
-        now_min = now.hour * 60 + now.minute
-        delta_min = end_min - now_min
-        if delta_min <= 0:
-            delta_min += 24 * 60
-        return delta_min * 60.0
+        # Compare real instants instead of wall-clock minutes: overnight
+        # windows can cross a DST transition (13 wall hours may be 12 or 14
+        # elapsed hours). For naive now, timestamp() uses the OS local TZ.
+        # For aware now, it uses that timezone's transition rules.
+        end_time = now.replace(hour=end_min // 60, minute=end_min % 60,
+                               second=0, microsecond=0)
+        now_epoch = now.timestamp()
+        if end_time.timestamp() <= now_epoch:
+            end_time += timedelta(days=1)
+        return max(0.0, end_time.timestamp() - now_epoch)
 
     # ---- thread plumbing ---------------------------------------------------
 

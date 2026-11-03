@@ -22,6 +22,8 @@ def test_sunday_override_can_be_saved_read_and_cleared_without_volume_change():
     assert got["start"]=="20:00" and got["end"]=="08:00" and got["sunday_end"]=="09:00"
     assert got["volume_pct"]==1
     assert client.post("/night_volume", json={"sunday_end":"20:00"}).status_code == 400
+    assert client.post("/night_volume", json={"sunday_end":"07:00"}).status_code == 400
+    assert client.get("/night_volume").json()["sunday_end"] == "09:00"
     assert client.post("/night_volume", json={"sunday_end":""}).status_code == 200
     assert "sunday_end" not in client.get("/night_volume").json()
 
