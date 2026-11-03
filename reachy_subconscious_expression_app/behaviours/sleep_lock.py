@@ -134,14 +134,10 @@ def scheduler_locks() -> bool:
     """
     try:
         from ..audio import night_volume
-        cfg = night_volume.config()
-        if not cfg.get("enabled"):
-            return False
-        now = datetime.now()
-        return bool(night_volume.is_night(
-            now.hour * 60 + now.minute,
-            str(cfg.get("start", "")), str(cfg.get("end", "")),
-        ))
+        # Reuse the audio scheduler's weekday-aware window calculation.
+        # Separate is_night(start, end) would silently unlock Sunday at
+        # the normal daily end, despite sunday_end still being active.
+        return night_volume.status(datetime.now()).get("phase") == "night"
     except Exception:
         log.debug("scheduler scope check failed; treating as unlocked",
                   exc_info=True)

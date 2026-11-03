@@ -65,3 +65,37 @@ def test_sunday_override_validation_clear_and_unchanged_defaults():
     nv.set_config(sunday_end="")
     assert "sunday_end" not in nv.config()
     assert nv.config()["volume_pct"] == 1
+
+
+def test_guardian_scheduled_lock_uses_sunday_effective_end(monkeypatch):
+    """The guardian must not release the Sunday sleep lock at 08:00."""
+    from reachy_subconscious_expression_app.behaviours import sleep_lock
+
+    nv.set_config(enabled=True, start="20:00", end="08:00", sunday_end="09:00")
+    monkeypatch.delenv(sleep_lock.ENV_ENABLED, raising=False)
+    monkeypatch.setenv(sleep_lock.ENV_SCOPE, sleep_lock.SCOPE_SCHEDULED)
+
+    class Clock:
+        current = dt(1, 8, 0)
+
+        @classmethod
+        def now(cls):
+            return cls.current
+
+    monkeypatch.setattr(sleep_lock, "datetime", Clock)
+    for when, expected in (
+        (datetime(2026, 10, 31, 19, 59), False),
+        (datetime(2026, 10, 31, 20, 0), True),
+        (dt(1, 7, 59), True),
+        (dt(1, 8, 0), True),
+        (dt(1, 8, 59), True),
+        (dt(1, 9, 0), False),
+        (dt(1, 20, 0), True),
+        (dt(2, 7, 59), True),
+        (dt(2, 8, 0), False),
+        (dt(8, 8, 30), True),
+        (dt(9, 8, 30), False),
+    ):
+        Clock.current = when
+        assert sleep_lock.scheduler_locks() is expected, (when, expected)
+        assert sleep_lock.should_lock_for("request:quiet") is expected
