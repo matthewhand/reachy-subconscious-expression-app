@@ -99,3 +99,22 @@ def test_guardian_scheduled_lock_uses_sunday_effective_end(monkeypatch):
         Clock.current = when
         assert sleep_lock.scheduler_locks() is expected, (when, expected)
         assert sleep_lock.should_lock_for("request:quiet") is expected
+
+
+def test_sunday_override_rejects_daytime_window_and_preserves_prior_config():
+    nv.set_config(enabled=True, start="08:00", end="20:00", volume_pct=1)
+    with pytest.raises(ValueError):
+        nv.set_config(sunday_end="21:00")
+    assert "sunday_end" not in nv.config()
+    assert nv.status(dt(1, 20, 30))["phase"] == "day"
+
+
+def test_existing_invalid_daytime_sunday_override_is_ignored(tmp_path):
+    import json
+
+    nv.STATE_FILE.write_text(json.dumps({
+        "enabled": True, "start": "08:00", "end": "20:00",
+        "sunday_end": "21:00", "volume_pct": 1,
+    }))
+    assert "sunday_end" not in nv.config()
+    assert nv.status(dt(1, 20, 30))["phase"] == "day"

@@ -152,8 +152,10 @@ def config() -> dict:
 def _same_window_shape(start: str, end: str, other_end: str) -> bool:
     """A Sunday override must keep the same overnight/daytime shape."""
     s, e, other = _parse_hhmm(start), _parse_hhmm(end), _parse_hhmm(other_end)
+    # Sunday morning is the end of Saturday's *overnight* quiet window.
+    # A daytime schedule does not have a Sunday-morning extension.
     return (s is not None and e is not None and other is not None
-            and s != e and s != other and ((s > e) == (s > other)))
+            and s > e and s > other)
 
 
 def _effective_end(now: datetime, cfg: dict) -> str:
