@@ -9,12 +9,13 @@ The adapter consumes only the existing official Pollen daemon GET endpoint
 and unrelated fields disabled. These fields and their ordering were verified
 against the **installed 1.8.4** SDK on the robot, not merely newest upstream
 documentation. It publishes sensor_msgs/msg/JointState on
-/reachy_mini/joint_states, with the *source* timestamp and radians.
+/reachy_mini/joint_states, with the daemon HTTP *response* timestamp and radians.
 
 The nine names are body_rotation, stewart_1 through stewart_6,
 left_antenna and right_antenna. Head positions include the body rotation
-first. The source is a sample of reported **current** joints, not commanded
-target poses or motor torque. It does not provide a TF tree: publishing
+first. The source reports joint positions, not commanded target poses or motor
+torque. Its HTTP timestamp is generated when the daemon serves a request;
+**it does not establish when the motors were last physically sampled**. It does not provide a TF tree: publishing
 kinematic transforms requires verified robot description/URDF, joint
 calibration and frame convention review.
 

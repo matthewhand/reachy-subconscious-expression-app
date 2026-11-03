@@ -86,7 +86,10 @@ def test_clock_freshness_boundary_and_timezone():
 @pytest.mark.parametrize("url", [
     "http://8.8.8.8:8000", "https://example.com", "ftp://127.0.0.1",
     "http://127.0.0.1/admin", "http://127.0.0.1/?query=x",
-    "http://user:pass@127.0.0.1:8000", "http://0.0.0.0:8000",
+    "http://user:pass@127.0.0.1:8000",
+    "http://@127.0.0.1:8000", "http://:@127.0.0.1:8000",
+    "http://:pass@127.0.0.1:8000", "http://user:@127.0.0.1:8000",
+    "http://0.0.0.0:8000",
     "http://224.0.0.1", "http://169.254.1.1",
     "http://another.local:8000", "http://127.0.0.1:99999",
 ])
@@ -228,3 +231,11 @@ def test_opt_in_ros_publisher_emits_nothing_on_network_failure(monkeypatch):
     monkeypatch.setattr(bridge, "fetch_full_state", offline)
     bridge.main(["--daemon-url", "http://127.0.0.1:8000"])
     assert published == []
+
+
+def test_empty_credential_authority_is_rejected_even_if_username_empty():
+    from urllib.parse import urlsplit
+    url = "http://@127.0.0.1:8000"
+    assert urlsplit(url).username == ""  # Empty string is still not None.
+    with pytest.raises(ValueError):
+        bridge.state_endpoint(url)
