@@ -64,6 +64,11 @@ stale, malformed or failed proof prevents overall PASS.
 - Extra probe payload fields are removed via allowlist. Exception text
   and raw legacy text/audio are never copied to the report; only a SHA-256
   digest of the old stage report is retained.
+- In-memory per-stage evidence is defensively copied into immutable,
+  scalar-only mappings. JSON exports are detached snapshots, not
+  mutable references to the stored report. This is only in-process
+  immutability, **not** cryptographic provenance, a signed receipt or a
+  tamper-evident persisted hardware evidence chain.
 - A test runner runtime bound is **not** a live timeout: hung callbacks,
   signals, power loss and partial OS restarts still need a separately
   reviewed watchdog, per-stage deadline and safe rollback.

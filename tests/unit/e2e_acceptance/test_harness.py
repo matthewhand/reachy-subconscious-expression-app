@@ -174,6 +174,7 @@ def test_mute_verification_failure_restores_and_never_injects(key, value):
     assert f.events == ["quiet_preflight", "silent_mute", "volume_restore"]
     assert report.stages[1].status == "failed"
     assert report.stages[10].status == "failed"  # Original volume unverified.
+    assert report.stages[10].reason == "invalid, incomplete or stale evidence"
     assert report.stages[2].status == "not_run"
 
 
@@ -456,7 +457,11 @@ def test_e2e_harness_source_has_no_automatic_live_io_or_network_imports():
 
 def test_run_exceeding_synthetic_time_budget_does_not_pass(monkeypatch):
     f = Fake()
-    ticks = iter((0.0, h._MAX_RUN_S + 1.0))
+    import itertools
+
+    # Extra clock observations must remain deterministic, not raise
+    # StopIteration during a future per-stage deadline refactor.
+    ticks = itertools.chain((0.0,), itertools.repeat(h._MAX_RUN_S + 1.0))
     monkeypatch.setattr(h.time, "monotonic", lambda: next(ticks))
     result = run(f)
     assert not result.all_pass
@@ -496,3 +501,37 @@ def test_invalid_allowed_field_value_does_not_leak_to_evidence(field, value):
     assert not report.all_pass
     assert report.stages[0].facts == {}
     assert value not in str(report.as_json_data())
+
+
+def test_evidence_facts_cannot_be_modified_after_creation():
+    original = {"observed_head": SHA, "motors_off": True}
+    record = h.StageEvidence("test", "passed", original)
+    original["observed_head"] = "0" * 40
+    assert record.facts["observed_head"] == SHA
+    with pytest.raises((AttributeError, TypeError)):
+        record.facts["motors_off"] = False
+
+
+def test_run_report_immutable_facts_and_json_copies():
+    import json
+
+    report = run(Fake())
+    assert report.all_pass
+    with pytest.raises((AttributeError, TypeError)):
+        report.stages[0].facts["observed_head"] = "0" * 40
+    exported = report.as_json_data()
+    assert json.loads(json.dumps(exported)) == exported
+    exported["stages"][0]["facts"]["motors_off"] = False
+    assert report.stages[0].facts["motors_off"] is True
+    assert report.all_pass
+
+
+def test_stage_evidence_cannot_hold_nested_mutable_payload():
+    with pytest.raises((ValueError, TypeError)):
+        h.StageEvidence("test", "passed", {"nested": {"secret": "value"}})
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf")])
+def test_stage_record_rejects_nonfinite_direct_evidence(bad):
+    with pytest.raises(ValueError):
+        h.StageEvidence("test", "passed", {"quiet_seconds": bad})

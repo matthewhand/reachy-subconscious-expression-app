@@ -10,8 +10,9 @@ import json
 import math
 import re
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from types import MappingProxyType
 from typing import Any, Callable, Mapping, Protocol
 
 STAGES = (
@@ -71,8 +72,22 @@ _SAFE_FIELDS = {
 class StageEvidence:
     name: str
     status: str  # passed / failed / not_run; skipped never means PASS
-    facts: dict[str, Any] = field(default_factory=dict)
+    facts: Mapping[str, Any] = field(default_factory=dict)
     reason: str = ""
+
+    def __post_init__(self) -> None:
+        # Frozen dataclasses do not freeze dictionaries. Copy first to avoid
+        # external mutation, then forbid all in-place changes to the facts.
+        # Evidence values are deliberately scalar; mutable nested values
+        # cannot be retained in a supposedly immutable acceptance record.
+        if not isinstance(self.facts, Mapping):
+            raise TypeError("stage facts must be a mapping")
+        if any(not isinstance(k, str) or type(v) not in
+               (str, bool, int, float, type(None))
+               or (type(v) is float and not math.isfinite(v))
+               for k, v in self.facts.items()):
+            raise ValueError("stage facts must have string keys and finite scalar values")
+        object.__setattr__(self, "facts", MappingProxyType(dict(self.facts)))
 
 
 @dataclass(frozen=True)
@@ -88,7 +103,23 @@ class RunReport:
     abort_reason: str | None = None
 
     def as_json_data(self) -> dict[str, Any]:
-        return asdict(self)
+        # dataclasses.asdict() deepcopies MappingProxyType and fails. Build a
+        # detached JSON-compatible snapshot without modifying stored evidence.
+        return {
+            "mode": self.mode,
+            "run_id": self.run_id,
+            "head_sha": self.head_sha,
+            "stages": [
+                {"name": stage.name, "status": stage.status,
+                 "facts": dict(stage.facts), "reason": stage.reason}
+                for stage in self.stages
+            ],
+            "all_pass": self.all_pass,
+            "cleanup_order": list(self.cleanup_order),
+            "cleanup_failures": list(self.cleanup_failures),
+            "legacy_sha256": self.legacy_sha256,
+            "abort_reason": self.abort_reason,
+        }
 
 
 def _recent(value: object, now: datetime) -> bool:
@@ -274,7 +305,8 @@ def run_synthetic(adapter: SyntheticAdapter, *, expected_head: str, run_id: str,
         except Exception as error:
             stages[3] = StageEvidence(STAGES[3], "failed", {},
                                       "invalid-legacy:" + type(error).__name__)
-            abort_reason = "legacy-report-invalid"
+            if abort_reason is None:
+                abort_reason = "legacy-report-invalid"
             raise _Halt from error
         for index, item in enumerate(legacy[:5], 3):
             facts = {"observed_at": now().isoformat(),
@@ -296,7 +328,8 @@ def run_synthetic(adapter: SyntheticAdapter, *, expected_head: str, run_id: str,
         except Exception as error:
             stages[8] = StageEvidence(STAGES[8], "failed", {},
                                       "post-close-error:" + type(error).__name__)
-            abort_reason = STAGES[8] + ":probe-error"
+            if abort_reason is None:
+                abort_reason = STAGES[8] + ":probe-error"
     except _Halt:
         pass
     finally:
