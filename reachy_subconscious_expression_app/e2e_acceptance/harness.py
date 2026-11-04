@@ -278,7 +278,10 @@ def run_synthetic(adapter: SyntheticAdapter, *, expected_head: str, run_id: str,
                     abort_reason = STAGES[index] + ":invalid-evidence"
                 return False
             return True
-        except Exception as error:
+        except BaseException as error:
+            # Simulated Ctrl-C/SystemExit is also an aborted probe, not a
+            # reason to skip the next cleanup attempt. A hard process kill
+            # cannot be handled and needs a separate real watchdog.
             # No exception.message: it may contain private audio/URLs/secrets.
             stages[index] = StageEvidence(STAGES[index], "failed", {},
                                           "probe-error:" + type(error).__name__)
@@ -302,7 +305,7 @@ def run_synthetic(adapter: SyntheticAdapter, *, expected_head: str, run_id: str,
             legacy_digest = hashlib.sha256(
                 json.dumps(raw, sort_keys=True, separators=(",", ":")).encode()
             ).hexdigest()
-        except Exception as error:
+        except BaseException as error:
             stages[3] = StageEvidence(STAGES[3], "failed", {},
                                       "invalid-legacy:" + type(error).__name__)
             if abort_reason is None:
@@ -325,7 +328,7 @@ def run_synthetic(adapter: SyntheticAdapter, *, expected_head: str, run_id: str,
                          "legacy_key": legacy[5]["key"]})
             if not mark(8, data):
                 abort_reason = STAGES[8] + ":teardown-unverified"
-        except Exception as error:
+        except BaseException as error:
             stages[8] = StageEvidence(STAGES[8], "failed", {},
                                       "post-close-error:" + type(error).__name__)
             if abort_reason is None:

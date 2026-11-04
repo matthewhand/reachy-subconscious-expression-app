@@ -71,7 +71,10 @@ stale, malformed or failed proof prevents overall PASS.
   tamper-evident persisted hardware evidence chain.
 - A test runner runtime bound is **not** a live timeout: hung callbacks,
   signals, power loss and partial OS restarts still need a separately
-  reviewed watchdog, per-stage deadline and safe rollback.
+  reviewed watchdog, per-stage deadline and safe rollback. Synthetic
+  KeyboardInterrupt/SystemExit during a cleanup callback is recorded as a
+  failed probe so the second cleanup callback is still attempted; SIGKILL
+  and genuine process death cannot be trapped inside this Python runner.
 - A synthetic 11/11 result is marked `mode=synthetic`, is NEVER a hardware
   pass, and three such results cannot meet PR #225's acceptance requirement.
 - There is no live backend, trusted attestor, persistent evidence chain or

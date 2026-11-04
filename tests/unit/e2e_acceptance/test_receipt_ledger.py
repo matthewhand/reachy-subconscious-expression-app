@@ -662,3 +662,74 @@ def test_eight_competing_synthetic_writers_have_no_damaged_chain(ledger, tmp_pat
     snapshot = ledger.audit()
     assert snapshot.entries == 9
     assert snapshot.stage_results_by_run[0][1] == tuple(sorted(STAGES[:8]))
+
+
+def test_stage_cannot_follow_first_cleanup_proof_even_with_second_pending(ledger):
+    """No conversation/stage work can resume after teardown begins."""
+    arm(ledger)
+    cleanup(ledger, "volume_restore")
+    original = ledger.path.read_bytes()
+    with pytest.raises(ValueError, match="stage|cleanup|recovery"):
+        stage(ledger, name="02_silent_mute")
+    assert ledger.path.read_bytes() == original
+
+
+def test_audit_rejects_rehashed_stage_resumption_after_cleanup(ledger):
+    """Full-chain audit must reject plausible but impossible stage chronology."""
+    arm(ledger)
+    last = cleanup(ledger, "volume_restore")
+    forged = {
+        "schema": 1, "seq": 3, "prev": last.tip_sha256,
+        "kind": "stage_result", "run": "synthetic-01", "revision": SHA,
+        "at": WHEN.isoformat(timespec="microseconds"),
+        "action": "02_silent_mute", "proof": PROOF1,
+        "baseline": None, "status": "reported_pass", "elapsed_s": 1.0,
+    }
+    encode = lambda value: json.dumps(
+        value, sort_keys=True, separators=(",", ":"),
+        ensure_ascii=True, allow_nan=False,
+    ).encode("ascii")
+    forged["hash"] = hashlib.sha256(encode(forged)).hexdigest()
+    with ledger.path.open("ab") as handle:
+        handle.write(encode(forged) + b"\n")
+    with pytest.raises(ValueError, match="stage|cleanup|recovery"):
+        ledger.audit()
+
+
+def test_parent_directory_swap_cannot_redirect_journal_writes(
+    tmp_path, monkeypatch,
+):
+    """Race the validated parent dir against a symlink to a second folder."""
+    import reachy_subconscious_expression_app.e2e_acceptance.receipt_ledger as module
+
+    original = tmp_path / "private"
+    relocated = tmp_path / "previous-private"
+    outside = tmp_path / "outside"
+    original.mkdir(mode=0o700)
+    outside.mkdir(mode=0o700)
+    original.chmod(0o700)
+    outside.chmod(0o700)
+    ledger = RecoveryReceiptJournal(original / "receipt.jsonl")
+    os_open = module.os.open
+    swapped = False
+
+    def swap_after_verified_dir_open(path, flags, mode=0o777, **kwargs):
+        nonlocal swapped
+        descriptor = os_open(path, flags, mode, **kwargs)
+        if (not swapped and os.fspath(path) == str(original)
+                and flags & os.O_DIRECTORY):
+            swapped = True
+            original.rename(relocated)
+            original.symlink_to(outside, target_is_directory=True)
+        return descriptor
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module.os, "open", swap_after_verified_dir_open)
+        with pytest.raises((PermissionError, ValueError), match="directory|path|identity"):
+            arm(ledger)
+
+    assert swapped
+    assert not (outside / "receipt.jsonl").exists()
+    assert not (relocated / "receipt.jsonl").exists() or (
+        (relocated / "receipt.jsonl").stat().st_size == 0
+    )

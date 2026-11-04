@@ -535,3 +535,27 @@ def test_stage_evidence_cannot_hold_nested_mutable_payload():
 def test_stage_record_rejects_nonfinite_direct_evidence(bad):
     with pytest.raises(ValueError):
         h.StageEvidence("test", "passed", {"quiet_seconds": bad})
+
+
+@pytest.mark.parametrize("interruption", [KeyboardInterrupt, SystemExit])
+def test_interrupt_during_restoration_still_attempts_injection_off(interruption):
+    fake = Fake()
+    fake.errors["volume_restore"] = interruption("synthetic interruption")
+    result = run(fake)
+    assert fake.events[-2:] == ["volume_restore", "injection_off"]
+    assert result.cleanup_failures == ("volume_restore",)
+    assert result.stages[10].status == "failed"
+    assert result.stages[9].status == "passed"
+    assert not result.all_pass
+
+
+@pytest.mark.parametrize("interruption", [KeyboardInterrupt, SystemExit])
+def test_interrupt_during_injection_off_is_recorded_as_cleanup_failure(interruption):
+    fake = Fake()
+    fake.errors["injection_off"] = interruption("synthetic interruption")
+    result = run(fake)
+    assert fake.events[-2:] == ["volume_restore", "injection_off"]
+    assert result.cleanup_failures == ("injection_off",)
+    assert result.stages[9].status == "failed"
+    assert result.stages[10].status == "passed"
+    assert not result.all_pass

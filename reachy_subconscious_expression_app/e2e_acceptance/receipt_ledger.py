@@ -176,6 +176,10 @@ def _audit_bytes(raw: bytes, *, expected_anchor: str | None = None) -> LedgerSna
         else:
             if (run != active_run or run not in intentions
                     or not pending[run]
+                    # Once any cleanup proof is recorded, the run is winding
+                    # down. A later stage result would fabricate a restarted
+                    # conversation after recovery already began.
+                    or pending[run] != set(RECOVERY_ACTIONS)
                     or intentions[run]["revision"] != record["revision"]
                     or record["baseline"] is not None
                     or record["status"] not in ("reported_pass", "reported_fail")
@@ -240,10 +244,22 @@ class RecoveryReceiptJournal:
                           getattr(os, "O_NOFOLLOW", 0))
             if create:
                 file_flags |= os.O_CREAT
-            file_fd = os.open(self.path, file_flags, 0o600)
+            # Resolve the file through the exact directory descriptor
+            # whose private ownership/mode were checked above. O_NOFOLLOW
+            # on an absolute file path guards only its final component and
+            # would follow a swapped *parent* directory symlink.
+            file_fd = os.open(self.path.name, file_flags, 0o600, dir_fd=dir_fd)
             try:
                 fstat = os.fstat(file_fd)
-                pstat = os.stat(self.path, follow_symlinks=False)
+                pstat = os.stat(self.path.name, dir_fd=dir_fd,
+                                follow_symlinks=False)
+                # If the parent was renamed or swapped during validation,
+                # fail closed rather than return a receipt at a stale path.
+                current_dir = os.stat(parent, follow_symlinks=False)
+                if (not stat.S_ISDIR(current_dir.st_mode) or
+                        (current_dir.st_dev, current_dir.st_ino) !=
+                        (ds.st_dev, ds.st_ino)):
+                    raise PermissionError("journal directory identity changed")
                 if (not stat.S_ISREG(fstat.st_mode) or
                         fstat.st_uid != os.getuid() or
                         stat.S_IMODE(fstat.st_mode) != 0o600 or
@@ -335,6 +351,7 @@ class RecoveryReceiptJournal:
                 existing = {r: set(v) for r, v in snapshot.stage_results_by_run}
                 if (run not in known or snapshot.active_run != run or
                         not known[run] or
+                        known[run] != set(RECOVERY_ACTIONS) or
                         snapshot.revision(run) != revision or
                         not isinstance(action, str) or action not in STAGES or
                         action in existing[run] or baseline is not None or

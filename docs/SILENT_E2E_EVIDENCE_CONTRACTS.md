@@ -74,14 +74,23 @@ driver, motor operation, service restart or paid inference is added.
   and append validation reject overlapping unfinished intents. Inactive
   or completed runs cannot receive later stage receipts.
 - Only an exact run and revision can report cleanup. Missing, duplicate,
-  wrong-revision or malformed proof is rejected. The journal stores
+  wrong-revision or malformed proof is rejected. Once the first cleanup
+  proof has been recorded, stage results cannot resume even if the second
+  recovery obligation remains pending. Full-chain replay independently
+  enforces this chronology, including against recomputed receipt hashes.
+  The journal stores
   bounded scalar baseline settings, stage identity and hashes, never
   transcripts, audio, personal images, raw robot logs or credentials.
 - Entries have a strict canonical JSON schema, sequence numbers and
   SHA-256 previous-record hashes. Each append is fsynced under an
   exclusive **nonblocking** lock. The file must be owned/private mode
-  0600 inside an owner-only 0700 directory. Busy writers fail closed;
-  torn/invalid histories cannot be silently repaired or appended to.
+  0600 inside an owner-only 0700 directory. File access is resolved
+  relative to the already-validated directory file descriptor, and a
+  detected parent rename/symlink swap fails closed rather than redirecting
+  a receipt to another directory. This is not protection against arbitrary
+  malicious same-UID filesystem access or later path replacement.
+  Busy writers fail closed; torn/invalid histories cannot be silently
+  repaired or appended to.
   Journal timestamps must be canonical UTC and nondecreasing across the
   full chain. An observed backwards clock blocks new records until
   independently investigated. A trusted external clock is not included.
