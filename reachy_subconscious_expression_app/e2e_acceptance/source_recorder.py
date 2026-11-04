@@ -48,9 +48,8 @@ class SourceOnlyEvidenceRecorder:
         validate_identity(run_id, revision)
         if operator_approved is not True:
             raise PermissionError("explicit operator acknowledgement is required")
-        if not isinstance(watchdog, WatchdogWitness) or not watchdog.valid_at(
-            now_monotonic
-        ):
+        if (type(watchdog) is not WatchdogWitness or
+                not WatchdogWitness.valid_at(watchdog, now_monotonic)):
             raise PermissionError("recent independent watchdog report required")
         # No mutation can be planned before a verified fsync'd cleanup-intent
         # record exists. A newly armed run holds both obligations, including

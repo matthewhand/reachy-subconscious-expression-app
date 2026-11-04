@@ -164,6 +164,10 @@ def mutation_gate(*, recovery_pending: frozenset[str],
     This is not an authentication boundary. Real execution needs operator
     consent, independently verified receipts and a hardware safety latch.
     """
+    # This is an offline source contract, not an authentication boundary.
+    # Still reject arbitrary duck-typed objects and subclasses overriding
+    # valid_at(): their reported PASS must not bypass the numeric invariants.
     return (type(recovery_pending) is frozenset and
             RECOVERY_ACTIONS.issubset(recovery_pending) and
-            witness is not None and witness.valid_at(now_monotonic))
+            type(witness) is WatchdogWitness and
+            WatchdogWitness.valid_at(witness, now_monotonic))

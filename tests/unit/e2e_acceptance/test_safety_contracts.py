@@ -153,3 +153,32 @@ def test_live_ports_have_no_implementation():
         c.RecoveryPort,
     ):
         assert protocol.__dict__.get("_is_protocol") is True
+
+
+def test_fake_watchdog_method_cannot_satisfy_source_gate():
+    class UntrustedObject:
+        def valid_at(self, now):
+            return True
+
+    assert not c.mutation_gate(
+        recovery_pending=frozenset(c.RECOVERY_ACTIONS),
+        witness=UntrustedObject(),
+        now_monotonic=100.0,
+    )
+
+
+def test_invalid_watchdog_subclass_override_cannot_satisfy_gate():
+    class UntrustedSubclass(c.WatchdogWitness):
+        def valid_at(self, now):
+            return True
+
+    invalid = UntrustedSubclass(
+        observed_by_pid=20, acting_process_pid=20,
+        observed_monotonic=0.0, heartbeat_monotonic=0.0,
+        expires_monotonic=0.0, independent_process=False,
+        actively_monitoring=False, pcm_muted=False,
+    )
+    assert not c.mutation_gate(
+        recovery_pending=frozenset(c.RECOVERY_ACTIONS),
+        witness=invalid, now_monotonic=100.0,
+    )

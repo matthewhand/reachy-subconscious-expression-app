@@ -492,3 +492,173 @@ def test_valid_failed_stage_may_record_unavailable_clock_as_null(ledger):
     last = json.loads(ledger.path.read_text().splitlines()[-1])
     assert last["elapsed_s"] is None
     assert last["status"] == "reported_fail"
+
+
+def test_stage_timestamp_cannot_precede_durable_intent(ledger):
+    from datetime import timedelta
+
+    arm(ledger)
+    original = ledger.path.read_bytes()
+    with pytest.raises(ValueError):
+        ledger.record_stage_result(
+            run_id="synthetic-01", revision=SHA,
+            stage="01_quiet_preflight", reported_pass=True,
+            proof_sha256=PROOF1, at=WHEN - timedelta(seconds=1),
+            elapsed_s=1.0,
+        )
+    assert ledger.path.read_bytes() == original
+
+
+def test_cleanup_timestamp_cannot_precede_durable_intent(ledger):
+    from datetime import timedelta
+
+    arm(ledger)
+    original = ledger.path.read_bytes()
+    with pytest.raises(ValueError):
+        ledger.record_cleanup_proof(
+            run_id="synthetic-01", revision=SHA,
+            action="volume_restore", proof_sha256=PROOF1,
+            at=WHEN - timedelta(seconds=1),
+        )
+    assert ledger.path.read_bytes() == original
+
+
+def test_completed_old_run_cannot_accept_new_stage_after_next_intent(ledger):
+    arm(ledger)
+    cleanup(ledger, "volume_restore")
+    cleanup(ledger, "injection_off")
+    arm(ledger, run="synthetic-02")
+    original = ledger.path.read_bytes()
+    with pytest.raises(ValueError):
+        stage(ledger, run="synthetic-01")
+    assert ledger.path.read_bytes() == original
+
+
+def test_completed_run_rejects_stage_after_both_cleanup_proofs(ledger):
+    arm(ledger)
+    cleanup(ledger, "volume_restore")
+    cleanup(ledger, "injection_off")
+    original = ledger.path.read_bytes()
+    with pytest.raises(ValueError):
+        stage(ledger)
+    assert ledger.path.read_bytes() == original
+
+
+def test_audit_rejects_overlapping_intents_with_correct_record_checksum(ledger):
+    arm(ledger)
+    first = json.loads(ledger.path.read_text().splitlines()[0])
+    second = dict(first)
+    second.update(seq=2, prev=first["hash"], run="synthetic-02")
+    second.pop("hash")
+    canonical = lambda data: json.dumps(
+        data, sort_keys=True, separators=(",", ":"),
+        ensure_ascii=True, allow_nan=False,
+    ).encode("ascii")
+    second["hash"] = hashlib.sha256(canonical(second)).hexdigest()
+    ledger.path.write_bytes(ledger.path.read_bytes() + canonical(second) + b"\n")
+    with pytest.raises(ValueError):
+        ledger.audit()
+    original = ledger.path.read_bytes()
+    with pytest.raises(ValueError):
+        stage(ledger)
+    assert ledger.path.read_bytes() == original
+
+
+def test_backdated_receipt_fails_audit_with_consistent_checksum(ledger):
+    from datetime import timedelta
+
+    arm(ledger)
+    stage(ledger)
+    rows = ledger.path.read_text().splitlines()
+    later = json.loads(rows[1])
+    later["at"] = (WHEN - timedelta(seconds=1)).isoformat(timespec="microseconds")
+    later.pop("hash")
+    canonical = lambda v: json.dumps(
+        v, sort_keys=True, separators=(",", ":"),
+        allow_nan=False, ensure_ascii=True,
+    ).encode("ascii")
+    later["hash"] = hashlib.sha256(canonical(later)).hexdigest()
+    rows[1] = canonical(later).decode("ascii")
+    ledger.path.write_text("\n".join(rows) + "\n")
+    with pytest.raises(ValueError):
+        ledger.audit()
+
+
+def test_synthetic_partial_append_failure_leaves_no_usable_receipt(ledger, monkeypatch):
+    import reachy_subconscious_expression_app.e2e_acceptance.receipt_ledger as module
+
+    original_write = module.os.write
+    writes = [0]
+
+    def partial_then_error(fd, buffer):
+        writes[0] += 1
+        if writes[0] == 1:
+            return original_write(fd, bytes(buffer[:9]))
+        raise OSError("synthetic interrupted append")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module.os, "write", partial_then_error)
+        with pytest.raises(OSError):
+            arm(ledger)
+    assert ledger.path.exists()
+    assert len(ledger.path.read_bytes()) == 9
+    with pytest.raises(ValueError):
+        ledger.audit()
+    with pytest.raises(ValueError):
+        arm(ledger)
+
+
+def test_synthetic_fsync_failure_never_returns_prepared_run(ledger, monkeypatch):
+    import reachy_subconscious_expression_app.e2e_acceptance.receipt_ledger as module
+
+    original_fsync = module.os.fsync
+
+    def fail_regular_file_fsync(fd):
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("synthetic storage failure")
+        return original_fsync(fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module.os, "fsync", fail_regular_file_fsync)
+        with pytest.raises(OSError):
+            arm(ledger)
+
+    # The append may remain visible in volatile cache after fsync failure,
+    # but no caller received a successful confirmation or action permit.
+    visible = ledger.audit()
+    assert visible.entries == 1
+    assert visible.pending("synthetic-01") == {
+        "volume_restore", "injection_off",
+    }
+    with pytest.raises(ValueError):
+        arm(ledger)
+
+
+def test_eight_competing_synthetic_writers_have_no_damaged_chain(ledger, tmp_path):
+    import multiprocessing
+    from reachy_subconscious_expression_app.e2e_acceptance.harness import STAGES
+
+    arm(ledger)
+    contenders = []
+    for index, name in enumerate(STAGES[:8]):
+        result = tmp_path / f"writer-{index}.txt"
+        process = multiprocessing.Process(
+            target=_stage_worker, args=(str(ledger.path), name, str(result)),
+        )
+        process.start()
+        contenders.append((name, process, result))
+    for name, process, result in contenders:
+        process.join(timeout=5)
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=2)
+            pytest.fail("synthetic concurrent writer exceeded bounded wait")
+        assert process.exitcode == 0
+        assert result.read_text() in ("ok", "BlockingIOError")
+    existing = set(ledger.audit().stage_results_by_run[0][1])
+    for name, _, _ in contenders:
+        if name not in existing:
+            stage(ledger, name=name)
+    snapshot = ledger.audit()
+    assert snapshot.entries == 9
+    assert snapshot.stage_results_by_run[0][1] == tuple(sorted(STAGES[:8]))

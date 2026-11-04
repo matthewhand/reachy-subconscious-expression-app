@@ -32,6 +32,10 @@ driver, motor operation, service restart or paid inference is added.
    silence. A `WatchdogWitness` currently rejects collocated PIDs, stale
    heartbeat, expired/overlong leases and false PCM checks. Caller-supplied
    PIDs/booleans are NOT authenticated evidence of actual independence.
+   The proposed gate checks the exact witness type and its original
+   numeric validator: an arbitrary object or subclass overriding
+   `valid_at()` cannot provide a fictitious pass. This remains an
+   in-process data check, not hardware watchdog authentication.
 3. A future approved broker collects **pre-mutation** volume/PCM values
    with injection OFF, and commits a durable `recovery_intent` record for
    both `volume_restore` and `injection_off` BEFORE making any change.
@@ -66,7 +70,9 @@ driver, motor operation, service restart or paid inference is added.
 - `recovery_intent` arms both cleanup obligations. A second run cannot
   start while either obligation is outstanding. `audit()` and
   `pending_recovery()` report pending actions on reopen after a simulated
-  restart. **Nothing automatically performs recovery**.
+  restart. **Nothing automatically performs recovery**. Replay audit
+  and append validation reject overlapping unfinished intents. Inactive
+  or completed runs cannot receive later stage receipts.
 - Only an exact run and revision can report cleanup. Missing, duplicate,
   wrong-revision or malformed proof is rejected. The journal stores
   bounded scalar baseline settings, stage identity and hashes, never
@@ -76,6 +82,9 @@ driver, motor operation, service restart or paid inference is added.
   exclusive **nonblocking** lock. The file must be owned/private mode
   0600 inside an owner-only 0700 directory. Busy writers fail closed;
   torn/invalid histories cannot be silently repaired or appended to.
+  Journal timestamps must be canonical UTC and nondecreasing across the
+  full chain. An observed backwards clock blocks new records until
+  independently investigated. A trusted external clock is not included.
 - A separately retained trusted journal `tip_sha256` is required to detect
   deletion of an otherwise valid history suffix. SHA-256 chains are
   NOT digital signatures. Someone who can rewrite the entire journal
@@ -85,7 +94,9 @@ driver, motor operation, service restart or paid inference is added.
 - `fsync` durability is tested against ordinary local reopen/replay only.
   Sudden power loss, compromised same-UID filesystem access, failed storage,
   SIGKILL before the intent is durable, and reboot-time control of actual
-  injection/torque all require independent hardware acceptance.
+  injection/torque all require independent hardware acceptance. Offline
+  injected partial writes, fsync faults and concurrent writers establish
+  only fail-closed software behavior, not real power-loss recovery.
 - This is Linux/Ubuntu source code using local `fcntl` locking, not a
   cross-host durable execution engine. The future real cleanup agent must
   run independently and respond to unresolved obligations after restart.

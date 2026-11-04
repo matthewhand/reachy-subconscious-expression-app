@@ -68,6 +68,8 @@ class LedgerSnapshot:
     pending_by_run: tuple[tuple[str, tuple[str, ...]], ...]
     revisions_by_run: tuple[tuple[str, str], ...]
     stage_results_by_run: tuple[tuple[str, tuple[str, ...]], ...]
+    active_run: str | None = None
+    last_at: str | None = None
 
     def revision(self, run_id: str) -> str:
         for known_run, revision in self.revisions_by_run:
@@ -93,6 +95,8 @@ def _audit_bytes(raw: bytes, *, expected_anchor: str | None = None) -> LedgerSna
     intentions: dict[str, dict[str, Any]] = {}
     pending: dict[str, set[str]] = {}
     stage_results: dict[str, set[str]] = {}
+    active_run: str | None = None
+    last_time: datetime | None = None
     records = raw.splitlines(keepends=True)
     if len(records) > _LIMIT_ENTRIES:
         raise ValueError("receipt journal has too many entries")
@@ -130,12 +134,17 @@ def _audit_bytes(raw: bytes, *, expected_anchor: str | None = None) -> LedgerSna
             raise ValueError("invalid receipt timestamp") from exc
         if _time(parsed) != record["at"]:
             raise ValueError("receipt timestamp not canonical UTC")
+        if last_time is not None and parsed < last_time:
+            raise ValueError("receipt timestamps moved backwards")
+        last_time = parsed
         if (hashlib.sha256(_canonical(record)).hexdigest() != entry_hash
                 or _canonical({**record, "hash": entry_hash}) + b"\n" != line):
             raise ValueError("receipt hash or canonical encoding mismatch")
         tip = entry_hash
         run = record["run"]
         if record["kind"] == "recovery_intent":
+            if any(pending.values()):
+                raise ValueError("overlapping recovery intents")
             if (run in intentions or record["action"] is not None
                     or record["status"] != "pending"
                     or record["elapsed_s"] is not None
@@ -151,8 +160,9 @@ def _audit_bytes(raw: bytes, *, expected_anchor: str | None = None) -> LedgerSna
             intentions[run] = {"revision": record["revision"]}
             pending[run] = set(RECOVERY_ACTIONS)
             stage_results[run] = set()
+            active_run = run
         elif record["kind"] == "cleanup_proof":
-            if (run not in intentions
+            if (run != active_run or run not in intentions
                     or intentions[run]["revision"] != record["revision"]
                     or record["baseline"] is not None
                     or record["status"] != "reported_verified"
@@ -164,7 +174,8 @@ def _audit_bytes(raw: bytes, *, expected_anchor: str | None = None) -> LedgerSna
                 raise ValueError("unsupported, duplicate or unarmed cleanup proof")
             pending[run].remove(record["action"])
         else:
-            if (run not in intentions
+            if (run != active_run or run not in intentions
+                    or not pending[run]
                     or intentions[run]["revision"] != record["revision"]
                     or record["baseline"] is not None
                     or record["status"] not in ("reported_pass", "reported_fail")
@@ -195,6 +206,8 @@ def _audit_bytes(raw: bytes, *, expected_anchor: str | None = None) -> LedgerSna
         stage_results_by_run=tuple(
             (run, tuple(sorted(actions))) for run, actions in sorted(stage_results.items())
         ),
+        active_run=active_run,
+        last_at=_time(last_time) if last_time is not None else None,
     )
 
 
@@ -299,6 +312,8 @@ class RecoveryReceiptJournal:
             if (expected_prior_tip is not None
                     and snapshot.tip_sha256 != expected_prior_tip):
                 raise ValueError("journal changed since last trusted anchor")
+            if snapshot.last_at is not None and timestamp < snapshot.last_at:
+                raise ValueError("new receipt timestamp predates previous receipt")
             if snapshot.entries >= _LIMIT_ENTRIES:
                 raise ValueError("receipt journal entry cap reached")
             known = {r: set(actions) for r, actions in snapshot.pending_by_run}
@@ -309,7 +324,7 @@ class RecoveryReceiptJournal:
                     raise ValueError("another recovery is pending or run already exists")
                 RecoveryBaseline(**baseline)
             elif kind == "cleanup_proof":
-                if (run not in known or
+                if (run not in known or snapshot.active_run != run or
                         snapshot.revision(run) != revision or
                         not isinstance(action, str) or
                         action not in _ACTIONS or action not in known[run] or
@@ -318,7 +333,8 @@ class RecoveryReceiptJournal:
                     raise ValueError("cleanup proof not armed or already recorded")
             else:
                 existing = {r: set(v) for r, v in snapshot.stage_results_by_run}
-                if (run not in known or
+                if (run not in known or snapshot.active_run != run or
+                        not known[run] or
                         snapshot.revision(run) != revision or
                         not isinstance(action, str) or action not in STAGES or
                         action in existing[run] or baseline is not None or

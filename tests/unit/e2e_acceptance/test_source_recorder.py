@@ -216,3 +216,19 @@ def test_invalid_stage_clock_has_null_elapsed_and_failed_result(recorder):
     entry = json.loads(recorder.journal.path.read_text().splitlines()[-1])
     assert entry["elapsed_s"] is None
     assert entry["status"] == "reported_fail"
+
+
+def test_preparation_rejects_overridden_untrusted_watchdog_class(recorder):
+    class UntrustedSubclass(WatchdogWitness):
+        def valid_at(self, now):
+            return True
+
+    reported = UntrustedSubclass(
+        observed_by_pid=99, acting_process_pid=99,
+        observed_monotonic=0, heartbeat_monotonic=0,
+        expires_monotonic=0, independent_process=False,
+        actively_monitoring=False, pcm_muted=False,
+    )
+    with pytest.raises(PermissionError):
+        prepare(recorder, watchdog=reported)
+    assert not recorder.journal.path.exists()
