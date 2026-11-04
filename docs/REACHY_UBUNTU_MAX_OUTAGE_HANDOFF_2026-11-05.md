@@ -22,9 +22,21 @@ had **zero Git stashes**.
 
 Another historical app checkout, `reachy-sx-20261026`, was clean
 at `a3e8f0eecfa6904138aefc32d4ec8afd6d341ba6`, reachable in
-private remote master. A clean separate `pipecat-reachy-ming3` Git
-workspace had **no remote**; do not publish its unrelated history
-without independent provenance and privacy review.
+private remote master. Two other historically local source workspaces
+were preserved into **separate private repositories** after privacy review:
+
+- `matthewhand/pipecat-reachy-ming3-private` — all 19 Git commits,
+  exact head `c701791a209d359b8ba068e953bbb0f3d9b62b26`;
+  clean original checkout, 70 historic blobs screened for credential and
+  personal media patterns.
+- `matthewhand/pipecat-reachy-terse-source-private` — sanitized source
+  snapshot, exact head `f84ea84984327a8bf91c4757ea175434f5df8404`;
+  12 selected source/dependency files plus manifest. Original non-Git
+  directory untouched. Environment files, logs and historical backups
+  remain on-host, excluded from the private source snapshot.
+
+Neither source archive is automatically merged or deployed into Reachy.
+Restricted artifact recovery remains tracked in issue #239.
 
 ## Protected backup and robot limitations
 
