@@ -12,7 +12,7 @@
     </div>
   </div>
 
-  <div x-data="expressLive({{ catalog|tojson }})" data-testid="express-panel">
+  <div x-data="expressLive({{ catalog|tojson|forceescape }})" data-testid="express-panel">
     <div class="meta" style="font-size:11px;margin:6px 0" data-testid="express-audio-meta">
       SFX filter <strong x-text="pickFilter"></strong>
       · <span x-text="visible().length + ' shown'"></span>

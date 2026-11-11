@@ -24,6 +24,7 @@ from reachy_subconscious_expression_app.behaviours import antenna as ant
 def toggle_file(tmp_path, monkeypatch):
     p = tmp_path / "antenna-listening"
     monkeypatch.setattr(ant, "ANTENNA_LISTENING_FILE", p)
+    monkeypatch.setattr(ant, "HARD_DISABLE", False)
     return p
 
 
@@ -288,6 +289,81 @@ def test_poll_interval_slows_when_near_target(monkeypatch):
     # Hold must never be faster than the move tick.
     monkeypatch.setenv("REACHY_ANTENNA_HOLD_S", "1.0")
     assert ant.poll_interval_s(near_target=True) == pytest.approx(5.0)
+
+
+def test_hard_disable_forces_enabled_and_writes_off(toggle_file, monkeypatch):
+    monkeypatch.setattr(ant, "HARD_DISABLE", True)
+    ant.set_enabled(True)
+    assert toggle_file.read_text().strip() == "on"
+    assert ant.enabled() is False
+    assert ant.allow_writes() is False
+
+
+def test_hard_disable_strips_antennas_and_torques_off(monkeypatch):
+    monkeypatch.setattr(ant, "HARD_DISABLE", True)
+
+    class Fake:
+        def __init__(self):
+            self.targets = []
+            self.gotos = []
+            self.ant_sets = []
+            self.disabled = []
+
+        def set_target(self, **kw):
+            self.targets.append(dict(kw))
+
+        def goto_target(self, **kw):
+            self.gotos.append(dict(kw))
+
+        def set_target_antenna_joint_positions(self, antennas):
+            self.ant_sets.append(list(antennas))
+
+        def disable_motors(self, ids=None):
+            self.disabled.append(list(ids) if ids else ["all"])
+
+        def enable_motors(self):
+            self.disabled.append("enabled")
+
+        def wake_up(self):
+            self.disabled.append("woke")
+            raise TimeoutError("pose confirm slow")
+
+    r = Fake()
+    ant.gate_reachy(r)
+    assert r.disabled == [["left_antenna", "right_antenna"]]
+    r.set_target(head="H", antennas=[0.2, -0.2])
+    assert r.targets == [{"head": "H"}]
+    r.goto_target(body_yaw=0.0, antennas=[0.1, -0.1])
+    assert r.gotos == [{"body_yaw": 0.0}]
+    assert r.set_target_antenna_joint_positions([0.5, -0.5]) is None
+    assert r.ant_sets == []
+    r.enable_motors()
+    assert r.disabled[-1] == ["left_antenna", "right_antenna"]
+    try:
+        r.wake_up()
+    except TimeoutError:
+        pass
+    assert r.disabled[-1] == ["left_antenna", "right_antenna"]
+
+
+def test_hard_disable_never_rest_holds(monkeypatch):
+    monkeypatch.setattr(ant, "HARD_DISABLE", True)
+
+    class Fake:
+        def __init__(self):
+            self.targets = []
+            self.disabled = []
+
+        def set_target(self, **kw):
+            self.targets.append(dict(kw))
+
+        def disable_motors(self, ids=None):
+            self.disabled.append(list(ids) if ids else ["all"])
+
+    r = Fake()
+    ant.gate_reachy(r, hold_rest=True)
+    assert r.targets == []
+    assert r.disabled == [["left_antenna", "right_antenna"]]
 
 
 def test_adjacent_bands_exceed_deadband_so_they_still_move(monkeypatch):

@@ -25,6 +25,7 @@ import logging
 import os
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Protocol
 
@@ -50,6 +51,12 @@ def _out_dir() -> Path:
 
 def _checksum(text: str, extra: str = "") -> str:
     return hashlib.sha256((text + "|" + extra).encode()).hexdigest()[:16]
+
+
+def _prepare_tts_text(text: str) -> str:
+    """Single choke: every engine synth sees sanitised speech text."""
+    from .speech_text import prepare_speech_text
+    return prepare_speech_text(text)
 
 
 # ---------- bounded WAV cache (M24 bug10) ---------------------------------
@@ -307,6 +314,9 @@ class EspeakEngine:
 
     def synthesize_to_wav(self, text: str, voice: str | None = None,
                           instructions: str | None = None) -> Path | None:
+        text = _prepare_tts_text(text)
+        if not text:
+            return None
         out = _out_dir() / f"espeak-{_checksum(text, voice or '')}.wav"
         if out.exists():
             return out
@@ -354,9 +364,17 @@ class PiperEngine:
         short_lang = locale.split("_")[0] if "_" in locale else locale[:2].lower()
         onnx_path = f"{short_lang}/{locale}/{name}/{style}/{voice_id}.onnx"
         json_path = f"{short_lang}/{locale}/{name}/{style}/{voice_id}.onnx.json"
+        # Outside cloud scope use only the cached voice (no Hugging Face call).
+        local_only = False
         try:
-            onnx = hf_hub_download(repo_id="rhasspy/piper-voices", filename=onnx_path)
-            cfg = hf_hub_download(repo_id="rhasspy/piper-voices", filename=json_path)
+            from ..core.processing_scope import allows
+            local_only = not allows("tts", "cloud")
+        except Exception:
+            local_only = False
+        hf_kw = {"local_files_only": True} if local_only else {}
+        try:
+            onnx = hf_hub_download(repo_id="rhasspy/piper-voices", filename=onnx_path, **hf_kw)
+            cfg = hf_hub_download(repo_id="rhasspy/piper-voices", filename=json_path, **hf_kw)
             voice = PiperVoice.load(onnx, config_path=cfg)
             self._voice_cache[voice_id] = voice
             return voice
@@ -366,6 +384,9 @@ class PiperEngine:
 
     def synthesize_to_wav(self, text: str, voice: str | None = None,
                           instructions: str | None = None) -> Path | None:
+        text = _prepare_tts_text(text)
+        if not text:
+            return None
         vid = voice or DEFAULT_PIPER_VOICE
         v = self._load_voice(vid)
         if v is None:
@@ -412,6 +433,9 @@ class SupertonicEngine:
 
     def synthesize_to_wav(self, text: str, voice: str | None = None,
                           instructions: str | None = None) -> Path | None:
+        text = _prepare_tts_text(text)
+        if not text:
+            return None
         vname = voice or DEFAULT_SUPERTONIC_VOICE
         tts = self._load()
         if tts is None:
@@ -436,7 +460,7 @@ class SupertonicEngine:
 
 NETWORK_URL_ENV = "REACHY_TTS_NETWORK_URL"        # base URL e.g. https://api.openai.com/v1
 NETWORK_KEY_ENV = "REACHY_TTS_NETWORK_KEY"
-NETWORK_MODEL_ENV = "REACHY_TTS_NETWORK_MODEL"    # default 'tts-1'
+NETWORK_MODEL_ENV = "REACHY_TTS_NETWORK_MODEL"    # default 'breeze' (tts.network_config)
 NETWORK_VOICE_ENV = "REACHY_TTS_NETWORK_VOICE"    # default 'alloy'
 NETWORK_INSTRUCTIONS_ENV = "REACHY_TTS_NETWORK_INSTRUCTIONS"  # optional stage-direction
 
@@ -554,20 +578,68 @@ class NetworkTTSEngine:
         # Via the M93 resolver (not os.environ): a Voice-tab save of URL+KEY
         # must flip availability live so the failover chain re-evaluates
         # without a service restart.
-        return bool(resolve_network_env(NETWORK_URL_ENV)
-                    and resolve_network_env(NETWORK_KEY_ENV))
+        try:
+            from ..core.processing_scope import current, tts_targets
+            if current() == "device":
+                return False
+            if tts_targets():
+                return True
+        except Exception:
+            pass
+        url = resolve_network_env(NETWORK_URL_ENV)
+        if not url:
+            return False
+        # processing_scope: device never calls network TTS; lan only a LAN URL.
+        try:
+            from ..core.processing_scope import allows_url
+            if not allows_url("tts", str(url)):
+                return False
+        except Exception:
+            pass
+        return True
 
     def synthesize_to_wav(self, text: str, voice: str | None = None,
                           instructions: str | None = None) -> Path | None:
+        text = _prepare_tts_text(text)
+        if not text:
+            return None
         if not self.is_available():
             return None
         # Speak-time resolution (M93): fresh .env beats the stale unit-start
         # process-env snapshot; see resolve_network_env for the precedence.
-        url = resolve_network_env(NETWORK_URL_ENV).rstrip("/")
-        key = resolve_network_env(NETWORK_KEY_ENV)
-        model = resolve_network_env(NETWORK_MODEL_ENV) or "tts-1"
-        chosen_voice = voice or resolve_network_env(NETWORK_VOICE_ENV) or "alloy"
+        from .network_config import normalize_tts_model, speech_url
+        try:
+            from ..core.processing_scope import key_for_url, tts_targets
+            scoped = tts_targets()
+        except Exception:
+            scoped = []
+        if scoped:
+            t = scoped[0]
+            url = t.url
+            key = key_for_url(url, resolve_network_env(NETWORK_KEY_ENV))
+            model = t.model
+        else:
+            url = speech_url(resolve_network_env(NETWORK_URL_ENV))
+            key = resolve_network_env(NETWORK_KEY_ENV)
+            model = resolve_network_env(NETWORK_MODEL_ENV) or ""
+        if not model:
+            model = os.environ.get("LOCAL_TTS_MODEL") or ""
+        if not model:
+            try:
+                from ..core.provider_mode import persisted_tts_model_hint
+                model = persisted_tts_model_hint() or ""
+            except Exception:
+                model = ""
+        model = normalize_tts_model(model)
+        scoped_voice = scoped[0].voice if scoped else ""
+        chosen_voice = voice or scoped_voice or resolve_network_env(NETWORK_VOICE_ENV) or "alloy"
         instructions = instructions or resolve_network_env(NETWORK_INSTRUCTIONS_ENV) or None
+        if not instructions:
+            try:
+                from ..core.provider_mode import persisted_tts_instructions
+                instructions = persisted_tts_instructions()
+            except Exception:
+                instructions = None
 
         cache_key = _checksum(text, f"{model}|{chosen_voice}|{instructions or ''}")
         out = _out_dir() / f"network-{cache_key}.wav"
@@ -580,23 +652,37 @@ class NetworkTTSEngine:
             log.warning("httpx not importable, network TTS disabled: %s", e)
             return None
 
+        from .network_config import network_seed
         payload: dict = {
             "model": model,
             "voice": chosen_voice,
             "input": text,
             "response_format": "wav",
+            "seed": network_seed(),
         }
         if instructions:
             payload["instructions"] = instructions
         try:
+            _headers = {"Content-Type": "application/json"}
+            if key:
+                _headers["Authorization"] = f"Bearer {key}"
+            t0 = time.time()
             r = httpx.post(
-                f"{url}/audio/speech",
-                headers={"Authorization": f"Bearer {key}",
-                         "Content-Type": "application/json"},
+                url,
+                headers=_headers,
                 json=payload,
                 timeout=20.0,
             )
             r.raise_for_status()
+            try:
+                from ..core.service_tracker import ServiceTracker
+                ServiceTracker.get().record_attempt(
+                    "network_tts", True,
+                    latency_ms=int((time.time() - t0) * 1000),
+                    http_code=r.status_code
+                )
+            except Exception:
+                pass
         except Exception as e:
             log.warning("network TTS request failed: %s", e)
             return None
@@ -661,6 +747,14 @@ def resolve_instructions(explicit: str | None, prosody: str | None) -> str | Non
     env_global = resolve_network_env(NETWORK_INSTRUCTIONS_ENV)
     if env_global:
         return env_global
+    # Issue #11: persisted upgrade instructions (non-secret companion field).
+    try:
+        from ..core.provider_mode import persisted_tts_instructions
+        persisted = persisted_tts_instructions()
+        if persisted:
+            return persisted
+    except Exception:
+        pass
     if os.environ.get(PROSODY_INSTRUCTIONS_ENV, "1") != "0" and prosody:
         return PROSODY_INSTRUCTIONS.get(prosody)
     return None
@@ -759,6 +853,7 @@ def speak(text: str, *, engine: str | None = None, voice: str | None = None,
     when disabled this is a silent no-op so announcements never talk over /
     mismatch the conversation agent's own voice.
     """
+    text = _prepare_tts_text(text)
     if not text:
         return False
     try:

@@ -38,3 +38,48 @@ def test_mark_never_raises_on_bad_path(tmp_path, monkeypatch):
     )
     ca.mark_conversation_activity()  # no exception
     assert ca.conversation_activity_age_s() == float("inf")
+
+
+class _CountingPath:
+    """Stands in for the stamp file and counts writes."""
+
+    def __init__(self, real):
+        self.real, self.writes = real, 0
+
+    def write_text(self, text):
+        self.writes += 1
+        return self.real.write_text(text)
+
+    def stat(self):
+        return self.real.stat()
+
+    def unlink(self, missing_ok=False):
+        return self.real.unlink(missing_ok=missing_ok)
+
+
+def test_per_frame_marks_hit_the_disk_at_most_twice_a_second(tmp_path, monkeypatch):
+    # The conv loop marks on every 20 ms speech/reply frame; a file write per
+    # frame starves the loop that also answers WebRTC consent checks.
+    f = _CountingPath(tmp_path / "conv-activity.ts")
+    monkeypatch.setattr(ca, "CONV_ACTIVITY_FILE", f)
+    clock = [1000.0]
+    monkeypatch.setattr(ca.time, "monotonic", lambda: clock[0])
+    for _ in range(25):                       # 0.5 s of 20 ms frames
+        ca.mark_conversation_activity()
+        clock[0] += 0.02
+    assert f.writes == 1
+    clock[0] = 1000.5
+    ca.mark_conversation_activity()           # 0.5 s after the first stamp
+    assert f.writes == 2
+    assert ca.conversation_activity_age_s() < 2.0
+
+
+def test_clear_then_mark_stamps_immediately(tmp_path, monkeypatch):
+    f = _CountingPath(tmp_path / "conv-activity.ts")
+    monkeypatch.setattr(ca, "CONV_ACTIVITY_FILE", f)
+    monkeypatch.setattr(ca.time, "monotonic", lambda: 5.0)
+    ca.mark_conversation_activity()
+    ca.clear_conversation_activity()
+    ca.mark_conversation_activity()
+    assert f.writes == 2
+    assert ca.conversation_activity_age_s() < 2.0

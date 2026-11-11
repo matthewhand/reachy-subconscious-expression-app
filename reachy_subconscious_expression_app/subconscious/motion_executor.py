@@ -47,6 +47,31 @@ from . import motor_state
 log = logging.getLogger("motion_exec")
 
 
+def _cancel_in_flight_goto(reachy) -> None:
+    """Best-effort stop of a previous goto/play so a reset can take the slot."""
+    if reachy is None:
+        return
+    for name in ("cancel_all_goto", "stop_goto", "cancel_goto", "stop_move"):
+        fn = getattr(reachy, name, None)
+        if not callable(fn):
+            continue
+        try:
+            fn()
+            return
+        except Exception:
+            pass
+    head = getattr(reachy, "head", None)
+    if head is not None:
+        for name in ("cancel_all_goto", "stop_goto"):
+            fn = getattr(head, name, None)
+            if callable(fn):
+                try:
+                    fn()
+                    return
+                except Exception:
+                    pass
+
+
 # Pool large enough for back-to-back desires + a small queue.
 _synth_pool = concurrent.futures.ThreadPoolExecutor(
     max_workers=2, thread_name_prefix="tts-synth",
@@ -320,6 +345,127 @@ def _wait_for_quiet_before_announce(
         return 0.0
 
 
+def _chat_is_live() -> bool:
+    """True while the guardian is in a conversation state (issue #77).
+
+    Used so ``stand_up_straight`` does not snap ``body_yaw=0`` mid-chat.
+    Missing/unreadable contract reads as not-in-chat (legacy square-up).
+    """
+    try:
+        from ..core.live_contracts import read_guardian_state
+        snap = read_guardian_state() or {}
+        st = str(snap.get("state") or "").upper()
+        return st in {"LISTENING", "THINKING", "SPEAKING", "MUTED"}
+    except Exception:
+        return False
+
+
+def _execute_think_head(
+    desire: MotionDesire,
+    reachy: ReachyLike,
+    *,
+    wake_motors_fn: Optional[Callable[[], None]] = None,
+    motors_at_rest: bool = False,
+    queue_depth: int = 0,
+    motor_state_path: Optional[Path] = None,
+) -> MotionPlan | None:
+    """#180 — one interpolated head goto; antennas and body yaw uncommanded."""
+    from ..expression import think_cue
+    if reachy is None:
+        think_cue.consume_head_target()
+        return None
+    if not think_cue.motion_allowed():
+        think_cue.consume_head_target()
+        return None
+    target = think_cue.consume_head_target()
+    if target is None:
+        return None
+    if motors_at_rest and wake_motors_fn is not None:
+        try:
+            wake_motors_fn()
+        except Exception:
+            log.debug("think-head wake failed (non-fatal)", exc_info=True)
+        _safe_write(
+            motor_state.write_motor_wake,
+            queue_depth=queue_depth,
+            path=motor_state_path,
+        )
+    pose = think_cue.build_head_matrix(
+        yaw=target.yaw_deg, pitch=target.pitch_deg, roll=target.roll_deg)
+    try:
+        reachy.goto_target(head=pose, duration=float(target.duration_s),
+                           body_yaw=None)
+    except Exception:
+        log.debug("think-head goto failed (non-fatal)", exc_info=True)
+        return None
+    log.info("think-head %s variant=%s roll=%.1f pitch=%.1f yaw=%.1f dur=%.2f",
+             target.phase, target.variant, target.roll_deg, target.pitch_deg,
+             target.yaw_deg, target.duration_s)
+    return None
+
+
+def _execute_micro_head(
+    desire: MotionDesire,
+    reachy: ReachyLike,
+    *,
+    wake_motors_fn: Optional[Callable[[], None]] = None,
+    motors_at_rest: bool = False,
+    queue_depth: int = 0,
+    motor_state_path: Optional[Path] = None,
+) -> MotionPlan | None:
+    """Issue #77 — small head-only nod; never antennas, never body yaw."""
+    from ..motion.micro import MICRO_HEAD_PRIMITIVE, MICRO_HEAD_DURATION_S, MicroHeadMove
+    from ..motion.playback import play_move, prepare_move, rest_from_reachy
+    from ..motion.scale import antenna_scale_for
+
+    if reachy is None:
+        return None
+    if motors_at_rest and wake_motors_fn is not None:
+        try:
+            wake_motors_fn()
+        except Exception:
+            log.exception("wake_motors_fn raised; continuing anyway")
+        _safe_write(
+            motor_state.write_motor_wake,
+            queue_depth=queue_depth,
+            path=motor_state_path,
+        )
+    duration = float(MICRO_HEAD_DURATION_S)
+    plan = desire_to_plan(desire, chosen_primitive=MICRO_HEAD_PRIMITIVE,
+                          duration_s=duration)
+    _safe_write(
+        motor_state.write_primitive_start,
+        name=MICRO_HEAD_PRIMITIVE,
+        kind="emotion",
+        duration_s=duration,
+        queue_depth=queue_depth,
+        path=motor_state_path,
+    )
+    try:
+        move = prepare_move(
+            MicroHeadMove(),
+            intensity=float(getattr(desire, "intensity", 0.2) or 0.2),
+            antenna_scale=antenna_scale_for(desire),
+            rest=rest_from_reachy(reachy),
+        )
+        _notify_watchdog_if_attached(reachy)
+        play_move(reachy, move, sound=False)
+    except Exception:
+        log.debug("micro_head play failed (non-fatal)", exc_info=True)
+        _safe_write(
+            motor_state.write_primitive_done,
+            queue_depth=queue_depth,
+            path=motor_state_path,
+        )
+        return None
+    _safe_write(
+        motor_state.write_primitive_done,
+        queue_depth=queue_depth,
+        path=motor_state_path,
+    )
+    return plan
+
+
 def _persona_voice_or_none() -> str | None:
     """Resolve the current persona's TTS voice, swallowing every failure.
 
@@ -403,21 +549,27 @@ def _resolve_primitive_sequence(
     return [single] if single else []
 
 
+_EMOTIONS_DATASET = "pollen-robotics/reachy-mini-emotions-library"
+# Issue #54 — one RecordedMoves per dataset (it scans the whole snapshot on
+# construction; building one per emotion play was pure overhead).
+
+
 def build_move(name: str, kind: PrimitiveKind):
     """Return the SDK Move object for the named primitive."""
+    # Compat: reachy_mini >=1.8 imports huggingface_hub.errors.
+    # LocalEntryNotFoundError at module import. Applied for dances too — the
+    # vendor dance_emotion_moves module imports RecordedMoves at import time.
+    try:
+        from ..expression.hf_hub_compat import ensure_local_entry_not_found
+        ensure_local_entry_not_found()
+    except Exception:
+        pass
     if kind == "dance":
         from reachy_mini_conversation_app.dance_emotion_moves import DanceQueueMove
         return DanceQueueMove(name)
     if kind == "emotion":
-        # Compat: reachy_mini 1.8 needs LocalEntryNotFoundError on older hubs.
-        try:
-            from ..expression.hf_hub_compat import ensure_local_entry_not_found
-            ensure_local_entry_not_found()
-        except Exception:
-            pass
-        from reachy_mini.motion.recorded_move import RecordedMoves
-        moves = RecordedMoves("pollen-robotics/reachy-mini-emotions-library")
-        return moves.get(name)
+        from ..expression.recorded_moves_cache import get_recorded_moves
+        return get_recorded_moves(_EMOTIONS_DATASET).get(name)
     raise ValueError(f"unknown kind {kind!r}")
 
 
@@ -455,6 +607,17 @@ def _tts_master_on() -> bool:
         return False  # fail closed — WIP default is silent
 
 
+def _max_volume_for_urgent() -> None:
+    """Snap ALSA PCM to 100% + unmute. Urgent announces must not play into a
+    sleep-fade or SFX mute-all latch (those leave the speaker at 0%)."""
+    try:
+        from ..audio.volume import VolumeController
+        VolumeController().restore_full()
+        log.info("urgent broadcast: PCM 100% unmute")
+    except Exception:
+        log.debug("urgent broadcast volume restore failed", exc_info=True)
+
+
 def _speak_only(desire: MotionDesire) -> MotionPlan | None:
     """M86.2 — speak ``announce_text`` with ZERO motor work (guard-paused path).
 
@@ -473,7 +636,10 @@ def _speak_only(desire: MotionDesire) -> MotionPlan | None:
         log.debug("tts_only desire %s has no announce_text — skipping (no motion)",
                   desire.id)
         return None
-    if not _tts_master_on():
+    urgent = bool(getattr(desire, "urgent_broadcast", False))
+    if urgent:
+        _max_volume_for_urgent()
+    if not urgent and not _tts_master_on():
         log.info("tts_only desire %s suppressed (tts master gate OFF/WIP)",
                  desire.id)
         return None
@@ -491,7 +657,7 @@ def _speak_only(desire: MotionDesire) -> MotionPlan | None:
         # Wake-cache fast path (M55.2): a pre-synthesised self-announce still
         # plays instantly even while paused. Keyed on the effective voice.
         cache_voice = eff_voice or _persona_voice_or_none()
-        if cache_voice and engine_id == "piper":
+        if cache_voice and engine_id in {"piper", "network"}:
             cached_bytes = _wake_cache.get_cached_wav(desire.announce_text, cache_voice)
             if cached_bytes is not None:
                 wav = _wake_cache.cache_path(desire.announce_text, cache_voice)
@@ -563,6 +729,50 @@ def execute_desire(
         log.info("calm/0.0 sentinel — no motion executed for desire %s", desire.id)
         return None
 
+    urgent = bool(getattr(desire, "urgent_broadcast", False))
+    paused_media = False
+    if urgent:
+        _max_volume_for_urgent()
+        try:
+            from ..integrations.urgent_media import pause_if_playing
+            paused_media = pause_if_playing()
+        except Exception:
+            log.debug("urgent media pause failed (non-fatal)", exc_info=True)
+    try:
+        return _execute_desire_body(
+            desire, reachy, registry,
+            wake_motors_fn=wake_motors_fn,
+            motors_at_rest=motors_at_rest,
+            queue_depth=queue_depth,
+            motor_state_path=motor_state_path,
+            tts_only=tts_only,
+            announce_wait_read_fn=announce_wait_read_fn,
+            announce_wait_sleep_fn=announce_wait_sleep_fn,
+            announce_wait_now_fn=announce_wait_now_fn,
+        )
+    finally:
+        if urgent:
+            try:
+                from ..integrations.urgent_media import resume_if_paused
+                resume_if_paused(paused_media)
+            except Exception:
+                log.debug("urgent media resume failed (non-fatal)", exc_info=True)
+
+
+def _execute_desire_body(
+    desire: MotionDesire,
+    reachy: ReachyLike,
+    registry: PrimitiveRegistry,
+    *,
+    wake_motors_fn: Optional[Callable[[], None]] = None,
+    motors_at_rest: bool = False,
+    queue_depth: int = 0,
+    motor_state_path: Optional[Path] = None,
+    tts_only: bool = False,
+    announce_wait_read_fn: Optional[Callable[[], Optional[dict]]] = None,
+    announce_wait_sleep_fn: Optional[Callable[[float], None]] = None,
+    announce_wait_now_fn: Optional[Callable[[], float]] = None,
+) -> MotionPlan | None:
     # M47 — politeness wait: hold a SPOKEN desire while the room is loud
     # (bounded ≤ REACHY_ANNOUNCE_WAIT_S, default 3 s; skipped for
     # non-interruptible/critical desires and on any missing/stale ambient
@@ -590,16 +800,26 @@ def execute_desire(
     if "neutral_pose" in desire.primitives:
         if reachy is not None:
             try:
-                import numpy as np
-                from reachy_mini import INIT_HEAD_POSE
-                pose = np.array(INIT_HEAD_POSE, dtype=float)
-                reachy.head.goto_pose(pose, duration_s=1.0)
+                from reachy_mini.utils import create_head_pose
+                from ..core.motor_nudge import write_pose, zero_pose
+                write_pose(zero_pose())
+                pose = create_head_pose(pitch=0.0, yaw=0.0, degrees=True)
+                _cancel_in_flight_goto(reachy)
+                try:
+                    # body_yaw=None: level the head, keep the torso (#54).
+                    reachy.goto_target(head=pose, duration=0.8, body_yaw=None)
+                except Exception:
+                    head = getattr(reachy, "head", None)
+                    if head is not None and hasattr(head, "goto_pose"):
+                        head.goto_pose(pose, duration_s=0.8)
+                    else:
+                        raise
                 if wake_motors_fn:
                     wake_motors_fn()
                 log.info("neutral_pose: head reset to level")
                 return None
             except Exception:
-                log.debug("neutral_pose reset failed (non-fatal)", exc_info=True)
+                log.warning("neutral_pose reset failed (non-fatal)", exc_info=True)
                 return None
         return None
 
@@ -609,6 +829,55 @@ def execute_desire(
     # squares to at centre, exposed as a manual control. Direct motion, no
     # recorded primitive — and like neutral_pose it is deliberately NOT logged
     # to the activity diary (operator reset, not an expression).
+    if "nudge_pose" in desire.primitives:
+        if reachy is not None:
+            try:
+                import math
+                from reachy_mini.utils import create_head_pose
+                from ..core.motor_nudge import (
+                    antennas_only_goto_kwargs,
+                    antennas_to_sdk,
+                    is_antenna_joint,
+                    read_last_joint,
+                    read_pose,
+                    world_look_yaw_deg,
+                )
+                from ..behaviours import antenna as antenna_mod
+                pose = read_pose()
+                joint = read_last_joint()
+                # Antenna-only: omit head + body_yaw so Stewart platform stays put.
+                if is_antenna_joint(joint):
+                    if not antenna_mod.allow_writes():
+                        log.info("nudge_pose antenna skipped — antenna writes off")
+                        return None
+                    _kw = antennas_only_goto_kwargs(pose, duration=0.5)
+                else:
+                    look_yaw = world_look_yaw_deg(pose)
+                    try:
+                        head = create_head_pose(
+                            pitch=pose["head_pitch"], yaw=look_yaw,
+                            roll=pose["head_roll"], degrees=True)
+                    except TypeError:
+                        head = create_head_pose(
+                            pitch=pose["head_pitch"], yaw=look_yaw,
+                            degrees=True)
+                    _kw = {
+                        "head": head,
+                        "body_yaw": math.radians(pose["body_yaw"]),
+                        "duration": 0.5,
+                    }
+                    if antenna_mod.allow_writes():
+                        _kw["antennas"] = antennas_to_sdk(pose)
+                reachy.goto_target(**_kw)
+                if wake_motors_fn:
+                    wake_motors_fn()
+                log.info("nudge_pose applied joint=%s %s", joint, pose)
+                return None
+            except Exception:
+                log.warning("nudge_pose failed (non-fatal)", exc_info=True)
+                return None
+        return None
+
     if "stand_up_straight" in desire.primitives:
         if reachy is not None:
             try:
@@ -618,8 +887,14 @@ def execute_desire(
                 # head pitch up (degrees; 0 = level) + symmetric antenna splay
                 # [-a, +a] + facing forward (yaw 0) — one atomic goto_target.
                 pose = create_head_pose(pitch=gs.neutral_head_up(), degrees=True)
-                reachy.goto_target(
-                    head=pose, antennas=[-a, a], body_yaw=0.0, duration=1.0)
+                from ..behaviours import antenna as antenna_mod
+                _kw = {"head": pose, "duration": 1.0}
+                # Issue #77: during chat the torso is the tracker's; don't
+                # snap body_yaw=0 (SDK None = keep current).
+                _kw["body_yaw"] = None if _chat_is_live() else 0.0
+                if antenna_mod.allow_writes():
+                    _kw["antennas"] = [-a, a]
+                reachy.goto_target(**_kw)
                 if wake_motors_fn:
                     wake_motors_fn()
                 log.info("stand_up_straight: neutral posture applied")
@@ -628,6 +903,26 @@ def execute_desire(
                 log.debug("stand_up_straight failed (non-fatal)", exc_info=True)
                 return None
         return None
+
+    from ..expression.think_cue import THINK_HEAD_PRIMITIVE
+    if THINK_HEAD_PRIMITIVE in desire.primitives:
+        return _execute_think_head(
+            desire, reachy,
+            wake_motors_fn=wake_motors_fn,
+            motors_at_rest=motors_at_rest,
+            queue_depth=queue_depth,
+            motor_state_path=motor_state_path,
+        )
+
+    from ..motion.micro import MICRO_HEAD_PRIMITIVE
+    if MICRO_HEAD_PRIMITIVE in desire.primitives:
+        return _execute_micro_head(
+            desire, reachy,
+            wake_motors_fn=wake_motors_fn,
+            motors_at_rest=motors_at_rest,
+            queue_depth=queue_depth,
+            motor_state_path=motor_state_path,
+        )
 
     # M20.13 — resolve the FULL primitive list. When >1, we play each stage
     # sequentially with TTS aplay running in parallel from stage 1 onward
@@ -667,10 +962,14 @@ def execute_desire(
     # downstream branches stay readable.
     # WIP master gate: when TTS is off, strip announce so motion still plays
     # but no synth/playback runs (voices don't match the conversation agent).
-    announce_text = desire.announce_text if _tts_master_on() else None
+    # High/critical notifies always speak — they must be audible.
+    urgent = bool(getattr(desire, "urgent_broadcast", False))
+    announce_text = desire.announce_text if (_tts_master_on() or urgent) else None
     if desire.announce_text and announce_text is None:
         log.info("desire %s announce suppressed (tts master gate OFF/WIP)",
                  desire.id)
+    if urgent:
+        _max_volume_for_urgent()
 
     notif_synth_first = (
         bool(announce_text)
@@ -694,7 +993,7 @@ def execute_desire(
             # = different waveform; falls through to live synth). The lookup
             # is keyed on the EFFECTIVE voice (persona map / resolve).
             cache_voice = eff_voice or _persona_voice_or_none()
-            if cache_voice and engine_id == "piper":
+            if cache_voice and engine_id in {"piper", "network"}:
                 cached_bytes = _wake_cache.get_cached_wav(
                     desire.announce_text, cache_voice,
                 )
@@ -852,6 +1151,25 @@ def execute_desire(
         )
         try:
             move = build_move(stage_name, stage_kind)
+            # Issue #77 — scale around rest by intensity; antennas 0 for
+            # ambient / micro-expression (dance wiggle only for explicit
+            # gestures). Then issue #54 re-bases torso yaw on the live pose.
+            try:
+                from ..motion.playback import prepare_move, rest_from_reachy
+                from ..motion.scale import antenna_scale_for
+                move = prepare_move(
+                    move,
+                    intensity=float(getattr(desire, "intensity", 1.0) or 1.0),
+                    antenna_scale=antenna_scale_for(desire),
+                    rest=rest_from_reachy(reachy),
+                )
+            except Exception:
+                log.debug("intensity wrap failed (non-fatal)", exc_info=True)
+            try:
+                from ..core.body_yaw import relative_to_current_yaw
+                move = relative_to_current_yaw(move, reachy)
+            except Exception:
+                log.debug("body-yaw re-base failed (non-fatal)", exc_info=True)
             _notify_watchdog_if_attached(reachy)
             # Per-primitive animation-sound policy (Settings → Animation audio).
             # SDK defaults sound=True; we pass False when the operator muted
@@ -865,11 +1183,8 @@ def execute_desire(
                 primary_sound_played is None and stage_idx == 0
             ):
                 primary_sound_played = bool(_sound)
-            try:
-                reachy.play_move(move, sound=_sound)
-            except TypeError:
-                # Test doubles / older stubs may not accept sound=
-                reachy.play_move(move)
+            from ..motion.playback import play_move as _play_move
+            _play_move(reachy, move, sound=_sound)
         except Exception as e:
             motion_failed = True
             log.exception(

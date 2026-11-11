@@ -1,0 +1,54 @@
+{% extends "lab/_base.html" %}
+{% block title %}Index{% endblock %}
+{% block content %}
+<h1 class="lab-h">Reimagined operator surfaces</h1>
+<p class="lab-sub">Four directions for configuring and operating the Reachy Mini,
+each replacing a slice of the current form-and-tabs model with a different
+interaction primitive. All simulated; pick one and kick its tires.</p>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px">
+
+  <a class="card" href="/lab/deck" data-testid="lab-card-deck"
+     style="display:block;color:inherit">
+    <span class="chip">operate</span>
+    <h2 style="font-size:16px;margin:10px 0 6px">Deck</h2>
+    <p style="margin:0;color:var(--muted);font-size:13px">
+      Mission-control tiles instead of tabs. Drag to arrange your own console;
+      every capability is one glance + one tap away, E-stop always pinned.</p>
+  </a>
+
+  <a class="card" href="/lab/rhythm" data-testid="lab-card-rhythm"
+     style="display:block;color:inherit">
+    <span class="chip">configure</span>
+    <h2 style="font-size:16px;margin:10px 0 6px">Rhythm</h2>
+    <p style="margin:0;color:var(--muted);font-size:13px">
+      The robot's day as one 24-hour timeline. Sleep, quiet hours, guard
+      windows and active time become draggable bands — not four buried forms.
+      Emits the config JSON it would produce.</p>
+  </a>
+
+  <a class="card" href="/lab/moodpad" data-testid="lab-card-moodpad"
+     style="display:block;color:inherit">
+    <span class="chip">express</span>
+    <h2 style="font-size:16px;margin:10px 0 6px">Mood Pad</h2>
+    <p style="margin:0;color:var(--muted);font-size:13px">
+      Compose body language on a valence × arousal pad. Watch the avatar lean,
+      antennas perk, face soften as you steer the mood — then record a move
+      and play it back.</p>
+  </a>
+
+  <a class="card" href="/lab/copilot" data-testid="lab-card-copilot"
+     style="display:block;color:inherit">
+    <span class="chip">configure</span>
+    <h2 style="font-size:16px;margin:10px 0 6px">Copilot</h2>
+    <p style="margin:0;color:var(--muted);font-size:13px">
+      Configure by asking. “Make nights quieter”, “guard the desk at nine” —
+      a local intent matcher drafts change-cards you accept or discard, with
+      the exact diff shown before anything sticks.</p>
+  </a>
+
+</div>
+
+<p class="lab-sub" style="margin-top:22px">Feedback shapes which of these
+graduate from the lab into real tabs.</p>
+{% endblock %}

@@ -97,12 +97,24 @@ def _best_effort_unmute() -> None:
     is no ExecStartPre, so we do it here. ``-`` semantics preserved: any
     failure (no amixer, no sound card) is logged and ignored.
     """
+    # Issue #56 (C12): same policy as the standalone unit's ExecStartPre —
+    # night level at night, hands off while the sleep lock holds.
+    pct: int | None = 100
     try:
-        subprocess.run(
-            ["/usr/bin/amixer", "-q", "sset", "PCM", "100%", "unmute"],
-            check=False, timeout=10,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
+        from .audio.boot_volume import target_percent
+        pct = target_percent()
+    except Exception:
+        log.debug("boot volume policy failed; using 100%%", exc_info=True)
+    if pct is None:
+        log.info("boot volume: leaving the mixer unchanged (opt-out / sleep lock)")
+        return
+    try:
+        for ctl in ("PCM", "PCM,1"):
+            subprocess.run(
+                ["/usr/bin/amixer", "-q", "sset", ctl, f"{pct}%", "unmute"],
+                check=False, timeout=10,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
     except Exception:
         log.warning("amixer unmute failed (non-fatal)", exc_info=True)
 

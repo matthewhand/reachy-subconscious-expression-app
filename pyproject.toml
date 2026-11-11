@@ -20,6 +20,9 @@ dependencies = [
     "uvicorn",
     "websockets",
     "pydantic>=2",
+    # FastAPI form parsing (the WebUI's legacy form endpoints) — the WebUI
+    # server fails to import without it (issue #56, C16).
+    "python-multipart",
 ]
 
 [project.optional-dependencies]
@@ -39,6 +42,15 @@ tts = [
     "soundfile",
 ]
 dev = ["pytest", "pytest-asyncio", "httpx"]
+# SmallWebRTC client + mock runner (Pipecat -t webrtc). Optional: the
+# default robot extras stay unchanged and the adapter is off unless
+# REACHY_PIPECAT_ENABLED is set. Do NOT add pipecat-ai: too heavy for
+# the Pi 5. See docs/pipecat-integration.md.
+webrtc = ["aiortc"]
+# Live NeMo diarize uses the in-repo frames.proto codec + existing
+# websockets. Do NOT add pipecat-ai here: 1.13.0 is a ~12 MB wheel and
+# pulls onnxruntime, numba, openai, pillow, resampy, soundfile, soxr —
+# too heavy for the Pi 5 robot env. See docs/LIVE_DIARIZE.md.
 
 [project.scripts]
 reachy-subconscious-expression-webui = "reachy_subconscious_expression_app.webui.__main__:main"
@@ -58,11 +70,16 @@ reachy_subconscious_expression_app = "reachy_subconscious_expression_app.main:Re
 include = ["reachy_subconscious_expression_app*"]
 
 [tool.setuptools.package-data]
-reachy_subconscious_expression_app = ["webui/templates/*.html", "webui/static/*", "webui/data/**/*"]
+reachy_subconscious_expression_app = ["webui/templates/**/*.html", "webui/static/**/*", "webui/data/**/*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = [
+    "hardware: needs the robot SDK (reachy_mini / conversation / dances)",
+    "needs_models: needs on-disk model files (wake-word tflite, YOLO weights)",
+    "needs_clips: needs recorded motion clips or robot mesh assets",
+]
 # Ensure repo root is on sys.path so `from tests.webui...` / `from tests.unit...`
 # work under every pytest import mode and when cwd is not the project root.
 # Without this, import-mode=prepend only puts the test file's directory on

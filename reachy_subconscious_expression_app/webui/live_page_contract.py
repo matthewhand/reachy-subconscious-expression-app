@@ -16,6 +16,7 @@ SLUG_SIBLING_TESTS: Dict[str, List[str]] = {
     "glance": [
         "tests/webui/test_3d_rendering.py",
         "tests/webui/test_webui.py",
+        "tests/webui/test_main_view_swap.py",
     ],
     "overview": [
         "tests/webui/test_auth_tiers.py",
@@ -66,7 +67,7 @@ STRUCTURAL_FORBIDDEN: List[str] = [
     r'<form\b',
     r'<select\b',
     r'<textarea\b',
-    r'<input\b(?![^>]*\btype=["\']?(?:button|hidden)["\']?)',
+    r'<input\b(?![^>]*\btype=["\']?(?:button|hidden|range)["\']?)',
     r'x-model\s*=',
     r'/\*\s*config (deleted|fetch deleted)',
     r'// config (method )?deleted',
@@ -76,7 +77,7 @@ STRUCTURAL_FORBIDDEN: List[str] = [
 ]
 
 # Per strategy: whitelist only the live monitoring scripts that must stay on simple pages.
-ALLOWED_LIVE_SCRIPT_SRCS = ("robot_3d.js", "hud_2d.js", "glance_mode.js", "ambient_chart.js", "overlay_drag.js", "sensor_strip.js")
+ALLOWED_LIVE_SCRIPT_SRCS = ("robot_3d.js", "hud_2d.js", "glance_mode.js", "ambient_chart.js", "overlay_drag.js", "sensor_strip.js", "detect_overlay.js")
 
 # Folded from verif-plan step-2: literal remnants and empty test-anchors (no alpine/jinja) are forbidden on live sources.
 LIVE_REMNANT_STRINGS = ("personas-split", "Edit connectors", "config deleted")
@@ -96,20 +97,24 @@ CONTRACTS: Dict[str, dict] = {
             r'data-testid="mode-tabs"',
             r'data-testid="mode-sleep"',
             r'data-testid="mode-wake"',
+            r'data-testid="mode-glance"',
             r'data-testid="mode-guard"',
             r'data-testid="mode-puppet"',
+            r'data-testid="mode-watch"',
+            r'data-testid="lifecycle-pad"',
             r'mode-tab--active',
             r'data-testid="mode-specifics"',
+            r'data-testid="modes-schedule"',
+            r'openSchedule|schedule-modal|/schedule',
+            r'data-testid="topbar-wake-listen"|toggle-wakeword',
             r'data-testid="mode-status-strip"',
             r'modeStatusStrip|glance_mode\.js',
             r'mode-panel__blurb',
             r'data-testid="sleep-routing"',
             r'data-testid="panel-sleep"',
             r'wakeword_stt|ROUTING_SLEEP',
-            # Sleep-panel wake-word operator pad + overnight Wake-up toggle
+            # Sleep-panel wake-word operator pad (no navbar wake toggle)
             r'data-testid="sleep-wake-pad"',
-            r'data-testid="sleep-listening"',
-            r'data-testid="sleep-wakeup-toggle"',
             r'data-testid="sleep-wake-list"',
             r'data-testid="sleep-wake-save"',
             r'sleep-wake-route|wakeRouteShort|wakeActionWords',
@@ -130,20 +135,29 @@ CONTRACTS: Dict[str, dict] = {
             r'data-testid="active-routing"',
             r'expression_llm|ROUTING_ACTIVE',
             r'data-testid="active-persona"',
+            r'data-testid="sleep-persona-current"',
             r'data-testid="persona-picker-modal"',
+            r'data-testid="puppet-layout-viz"',
             r'data-testid="panel-puppet"',
             r'data-testid="puppet-routing"',
             r'ROUTING_PUPPET|routing-row-tts',
             r'data-testid="puppet-tts"',
             r'data-testid="puppet-tts-input"',
             r'data-testid="puppet-tts-play"',
+            r'data-testid="puppet-tts-history"',
+            r'replayTts|ttsHistory',
             r'playTts|/voice/preview|glance_mode\.js',
             r'data-testid="express-catalog"',
+            r'fireStatusClass|syncFireFromWs',
             r'data-testid="puppet-motors"',
+            r'data-testid="puppet-nudge"',
+            r'puppet-nudge-slider|commitJoint',
+            r'isDesiredPending|fmtDesired',
             r'data-testid="puppet-sim"',
             r'data-testid="simulate-wake-btn"',
             r'data-testid="simulate-text-btn"',
             r"selectMode\('sleep'\)",
+            r'modeHighlight',
             r"selectMode\('guard'\)",
             r"selectMode\('puppet'\)",
             r'glance_mode\.js',
@@ -314,6 +328,11 @@ def check(slug: str, text: str) -> List[str]:
             for name in ("glance_mode.js",):
                 if slug == "glance" and (static / name).exists():
                     companions += "\n" + (static / name).read_text(encoding="utf-8")
+            # Navbar-owned wake On/Off (no longer a glance floater).
+            if slug == "glance":
+                base = Path(__file__).parent / "templates" / "base.html"
+                if base.exists():
+                    companions += "\n" + base.read_text(encoding="utf-8")
         except Exception:
             pass
         wiring_src = src_text + companions

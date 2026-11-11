@@ -35,6 +35,8 @@ def fake_core(monkeypatch):
     core = types.ModuleType("reachy_mini_conversation_app.tools.core_tools")
     core.ALL_TOOLS = {"camera": object(), "do_nothing": object()}
     core.ALL_TOOL_SPECS = [{"name": "camera"}, {"name": "do_nothing"}]
+    core.Tool = type("Tool", (), {})
+    core.ToolDependencies = type("ToolDependencies", (), {})
     monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app", pkg)
     monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app.tools", tools_pkg)
     monkeypatch.setitem(
@@ -237,3 +239,17 @@ def test_installed_tool_is_dispatchable(fake_core):
     out = asyncio.run(looked_up(None, task="ping"))
     assert out["status"] == "done"
     assert out["output"] == "got ping"
+
+def test_install_adds_core_and_secondary_tools():
+    import reachy_mini_conversation_app.tools.core_tools as core
+    token = conv_agent_tool.install_agent_tool()
+    try:
+        assert "delegate_to_agent" in core.ALL_TOOLS
+        assert "delegate_to_hermes_core" in core.ALL_TOOLS
+        assert "delegate_to_hermes_secondary" in core.ALL_TOOLS
+        names = [s.get("name") for s in core.ALL_TOOL_SPECS]
+        assert "delegate_to_agent" in names
+        assert "delegate_to_hermes_core" in names
+        assert "delegate_to_hermes_secondary" in names
+    finally:
+        conv_agent_tool.remove_agent_tool(token)

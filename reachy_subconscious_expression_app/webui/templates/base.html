@@ -5,9 +5,16 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Reachy Subconscious Expression — {{ page_label or (page|capitalize) }}</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/schedule.css">
   <style>[data-is-simple-live="true"] .settings-only { display: none !important; }</style>
   <script>
   (function () {
+    window.reachyIsGlancePath = function () {
+      try {
+        var p = (location.pathname || "/").replace(/\/+$/, "") || "/";
+        return p === "/" || p === "/glance";
+      } catch (e) { return false; }
+    };
     try {
       var q = new URLSearchParams(location.search).get("density");
       var v = (q === "simple" || q === "operate" || q === "setup") ? q : null;
@@ -19,6 +26,13 @@
     } catch (e) {
       document.documentElement.setAttribute("data-ui-density", "simple");
     }
+    try {
+      var tq = new URLSearchParams(location.search).get("theme");
+      var tv = (tq === "light" || tq === "dark") ? tq : "dark";
+      document.documentElement.setAttribute("data-theme", tv);
+    } catch (e3) {
+      document.documentElement.setAttribute("data-theme", "dark");
+    }
   })();
   </script>
   <script>
@@ -28,7 +42,10 @@
       var v = (q === "faceplate" || q === "cockpit" || q === "kiosk") ? q : "";
       if (!v) {
         var d = document.documentElement.getAttribute("data-ui-density") || "simple";
-        if (d === "simple") v = "kiosk";
+        // Kiosk/faceplate/cockpit are glance-only. Settings/diary inherit
+        // Simple density by default; applying kiosk here zeroes #main-content
+        // padding and flush-lefts every admin page.
+        if (d === "simple" && window.reachyIsGlancePath()) v = "kiosk";
       }
       if (v) document.documentElement.setAttribute("data-stage", v);
     } catch (e) {}
@@ -39,11 +56,11 @@
     var overlays = [
       { name: "avatar", store: "reachy-r3d-hud", attr: "data-r3d-hud", def: true },
       { name: "modes", store: "reachy-overlay-modes", attr: "data-overlay-modes", def: true },
-      { name: "wakeup", store: "reachy-overlay-wakeup", attr: "data-overlay-wakeup", def: true },
       { name: "puppet", store: "reachy-overlay-puppet", attr: "data-overlay-puppet", def: false },
+      { name: "sensors", store: "reachy-overlay-sensors", attr: "data-overlay-sensors", def: true },
       { name: "guard", store: "reachy-overlay-guard", attr: "data-overlay-guard", def: true }
     ];
-    var EXCLUSIVE = ["wakeup", "puppet", "guard", "avatar"];
+    var EXCLUSIVE = ["puppet", "guard", "avatar"];
     var MQ = "(max-width: 900px)";
     function byName(name) {
       for (var i = 0; i < overlays.length; i++) if (overlays[i].name === name) return overlays[i];
@@ -62,6 +79,20 @@
     function emit(name, on) {
       try { window.dispatchEvent(new CustomEvent("reachy-overlay", { detail: { name: name, on: !!on } })); }
       catch (e) {}
+      syncPaneToggles();
+    }
+    function syncPaneToggles() {
+      document.querySelectorAll("[data-pane-toggle]").forEach(function (btn) {
+        var name = btn.getAttribute("data-pane-toggle");
+        if (!name) return;
+        var on = window.reachyOverlay ? window.reachyOverlay.isOn(name) : false;
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+        var labels = { modes: "modes", puppet: "puppet", sensors: "audio" };
+        var label = labels[name] || name;
+        var title = (on ? "Hide " : "Show ") + label + " pane";
+        btn.title = title;
+        btn.setAttribute("aria-label", title);
+      });
     }
     function getFocus() {
       return document.documentElement.getAttribute("data-overlay-focus") || "none";
@@ -73,9 +104,11 @@
     function defaultFocus() {
       var mode = "active";
       try { mode = new URLSearchParams(location.search).get("mode") || "active"; } catch (e) {}
-      if (mode === "sleep") return "wakeup";
       if (mode === "guard") return "guard";
-      return "puppet";
+      // Issue #66: a phone's first visit used to default to the Puppet pane,
+      // which covered the Sleep/Modes panel of a sleeping Reachy. No exclusive
+      // pane by default; the mode (Active/Guard) opens its own pane on sync.
+      return "none";
     }
     function paintFocus(name) {
       setFocus(name || "none");
@@ -139,6 +172,33 @@
       }
     }
     syncCompactFlag();
+    document.documentElement.setAttribute("data-r3d-popout", "off");
+    try { localStorage.setItem("reachy-r3d-popout", "off"); } catch (e) {}
+    try {
+      var cam = localStorage.getItem("reachy-camera-stream");
+      document.documentElement.setAttribute("data-camera-stream", cam === "off" ? "off" : "on");
+    } catch (e) {
+      document.documentElement.setAttribute("data-camera-stream", "on");
+    }
+    try {
+      var mv = localStorage.getItem("reachy-main-view");
+      document.documentElement.setAttribute("data-main-view", mv === "avatar" ? "avatar" : "camera");
+    } catch (e) {
+      document.documentElement.setAttribute("data-main-view", "camera");
+    }
+    document.addEventListener("click", function (ev) {
+      var btn = ev.target && ev.target.closest && ev.target.closest("[data-pane-toggle]");
+      if (!btn) return;
+      var name = btn.getAttribute("data-pane-toggle");
+      if (!name || !window.reachyOverlay) return;
+      ev.preventDefault();
+      window.reachyOverlay.toggle(name);
+    });
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", syncPaneToggles, { once: true });
+    } else {
+      syncPaneToggles();
+    }
     try {
       var mq = window.matchMedia(MQ);
       if (mq.addEventListener) mq.addEventListener("change", syncCompactFlag);
@@ -148,7 +208,7 @@
   </script>
 </head>
 <body data-is-simple-live="{{ 'true' if is_simple_live else 'false' }}" data-in-settings="{{ 'true' if in_settings else 'false' }}" data-ui-density="simple" :data-ui-density="uiDensity" :data-stage="uiStage || false"
-      @reachy-overlay.window="if ($event.detail && overlayOn) { overlayOn[$event.detail.name] = !!$event.detail.on; if ($event.detail.name === 'avatar') r3dHudOn = !!$event.detail.on; }"
+      @reachy-overlay.window="if ($event.detail && overlayOn) { overlayOn[$event.detail.name] = !!$event.detail.on; }"
       x-data="{
     wsState: null,
     uiDensity: (function () {
@@ -172,6 +232,9 @@
         }
         if (d === 'operate' || d === 'setup') return '';
       } catch (e) {}
+      try {
+        if (!(window.reachyIsGlancePath && window.reachyIsGlancePath())) return '';
+      } catch (e) {}
       return 'kiosk';
     })(),
     setUiDensity(level) {
@@ -182,7 +245,8 @@
       try {
         var q = new URLSearchParams(location.search).get('stage');
         var forced = (q === 'faceplate' || q === 'cockpit' || q === 'kiosk') ? q : '';
-        var stage = forced || (level === 'simple' ? 'kiosk' : '');
+        var onGlance = window.reachyIsGlancePath && window.reachyIsGlancePath();
+        var stage = forced || (level === 'simple' && onGlance ? 'kiosk' : '');
         this.uiStage = stage;
         if (stage) document.documentElement.setAttribute('data-stage', stage);
         else document.documentElement.removeAttribute('data-stage');
@@ -199,24 +263,99 @@
     overlayOn: {
       avatar: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('avatar') : true,
       modes: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('modes') : true,
-      wakeup: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('wakeup') : true,
       puppet: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('puppet') : false,
+      sensors: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('sensors') : true,
     },
-    r3dHudOn: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('avatar') : true,
+    chatEnabled: true,
+    chatBusy: false,
+    wakeListening: true,
+    wakeArmed: [],
+    wakeBusy: false,
+    _wakeWasLocked: false,
+    scheduleOpen: false,
     toggleOverlay(name) {
       if (!name || !this.overlayOn) return;
       var next = !this.overlayOn[name];
       this.overlayOn[name] = next;
-      if (name === 'avatar') this.r3dHudOn = next;
       try { window.reachyOverlay.set(name, next); } catch (e) {}
     },
-    toggleR3dHud() {
-      this.toggleOverlay('avatar');
+    cameraStreamOn: (function () {
+      try { return document.documentElement.getAttribute('data-camera-stream') !== 'off'; }
+      catch (e) { return true; }
+    })(),
+    cameraRtspUrl: null,
+    cameraStreamBusy: false,
+    _applyCameraStreamAttr() {
+      const v = this.cameraStreamOn ? 'on' : 'off';
+      try {
+        document.documentElement.setAttribute('data-camera-stream', v);
+      } catch (e) {}
+      try { localStorage.setItem('reachy-camera-stream', v); } catch (e) {}
+      try {
+        if (typeof window.reachyApplyCameraStream === 'function') {
+          window.reachyApplyCameraStream();
+        }
+      } catch (e) {}
+    },
+    async loadCameraStream() {
+      try {
+        const r = await this._fetch('/camera/stream');
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.enabled != null) {
+          this.cameraStreamOn = !!j.enabled;
+          this.cameraRtspUrl = j.rtsp_url || null;
+          this._applyCameraStreamAttr();
+        }
+      } catch (e) {}
+    },
+    async toggleCameraStream() {
+      if (this.cameraStreamBusy) return;
+      this.cameraStreamBusy = true;
+      const prev = this.cameraStreamOn;
+      const next = !prev;
+      this.cameraStreamOn = next;
+      this._applyCameraStreamAttr();
+      try {
+        const r = await this._fetch('/camera/stream', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: next }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.ok === false) {
+          if (r.status === 404) {
+            // Older process without /camera/stream: keep the local hide/show.
+            this._flashAudio(
+              this.cameraStreamOn ? 'Stream on' : 'Stream off',
+              true);
+          } else {
+            this.cameraStreamOn = prev;
+            this._applyCameraStreamAttr();
+            this._flashAudio(j.error || 'Stream toggle failed', false);
+          }
+        } else {
+          this.cameraStreamOn = j.enabled != null ? !!j.enabled : next;
+          this.cameraRtspUrl = j.rtsp_url || null;
+          this._applyCameraStreamAttr();
+          this._flashAudio(
+            this.cameraStreamOn
+              ? ('Stream on' + (this.cameraRtspUrl ? (' · ' + this.cameraRtspUrl) : ''))
+              : 'Stream off',
+            true);
+        }
+      } catch (e) {
+        this.cameraStreamOn = prev;
+        this._applyCameraStreamAttr();
+        this._flashAudio('Stream toggle failed', false);
+      } finally {
+        this.cameraStreamBusy = false;
+      }
     },
     killBusy: false,
     killMsg: null,
     killPending: false,
     hangBusy: false,
+    quietBusy: false,
     audioBusy: false,
     audioMsg: null,
     audioMsgOk: false,
@@ -226,6 +365,7 @@
     volumeBusy: false,
     wsConnected: false,
     _wsEverOk: false,
+    processingScope: 'cloud',
     /* M75 — always-on top-bar e-stop. Posts the same kill_motors verb the
        signals-tab button uses; the guardian executes it on the motor owner
        thread (no animation). No confirm dialog: this is an e-stop, it must
@@ -240,7 +380,7 @@
         const b = await r.json().catch(() => ({}));
         this.killMsg = (r.ok && b.ok !== false)
           ? (this.wsConnected
-              ? 'E-stop requested · awaiting motors rest · wake/Active clears'
+              ? 'E-stop requested · awaiting motors rest · Re-enable motors to clear'
               : 'E-stop requested · offline — may not run until guardian is up')
           : ('failed: ' + (b.error || r.status || '?'));
         // Prefer error styling until we see motors_at_rest (request ≠ kill confirmed)
@@ -253,6 +393,163 @@
       finally {
         this.killBusy = false;
         setTimeout(() => { this.killMsg = null; }, 20000);
+      }
+    },
+    /* Issue #54 — the e-stop is a sticky latch: wake / Active no longer
+       clear it. This is the explicit operator re-enable. */
+    estopLatched() {
+      try { return !!(this.wsState && this.wsState.guardian && this.wsState.guardian.motor_estop); }
+      catch (e) { return false; }
+    },
+    async enableMotors() {
+      this.killBusy = true; this.killMsg = null;
+      try {
+        const r = await this._fetch('/control/enable_motors', { method: 'POST' });
+        const b = await r.json().catch(() => ({}));
+        this.killMsg = (r.ok && b.ok !== false)
+          ? 'Re-enable requested · motors energise on next move'
+          : ('failed: ' + (b.error || r.status || '?'));
+        this.killPending = false;
+      } catch (e) { this.killMsg = 'failed: ' + e; }
+      finally {
+        this.killBusy = false;
+        setTimeout(() => { this.killMsg = null; }, 20000);
+      }
+    },
+    glanceOp() {
+      try {
+        const el = document.querySelector('[data-testid=glance-mode]');
+        return (el && window.Alpine) ? Alpine.$data(el) : null;
+      } catch (e) { return null; }
+    },
+    async loadWakeListening() {
+      try {
+        const g = this.glanceOp();
+        if (g && g.wakeListening != null) {
+          this.wakeListening = !!g.wakeListening;
+        } else {
+          const r = await this._fetch('/listening');
+          const j = await r.json().catch(() => ({}));
+          if (r.ok && j.enabled != null) this.wakeListening = !!j.enabled;
+        }
+        if (g && Array.isArray(g.wakeArmed) && g.wakeArmed.length) {
+          this.wakeArmed = g.wakeArmed.slice();
+        } else {
+          const ar = await this._fetch('/wake_words/armed');
+          const aj = await ar.json().catch(() => ({}));
+          if (ar.ok && Array.isArray(aj.armed)) this.wakeArmed = aj.armed.slice();
+        }
+      } catch (e) {}
+    },
+    wakeWordSpoken(n) {
+      return String(n || '').replace(/_/g, ' ');
+    },
+    wakeArmedSpoken() {
+      return (this.wakeArmed || []).map((n) => this.wakeWordSpoken(n));
+    },
+    /* Issue #59 — the header strip reflects the LIVE detector, not just the
+       'listening' master switch: never say 'listening' while the guardian
+       reports the wake word disarmed or the e-stop is latched. */
+    wakeLiveNow() {
+      if (!this.wakeListeningShown()) return false;
+      if (this.estopLatched()) return false;
+      const g = this.wsState && this.wsState.guardian;
+      if (g && g.wake_word_armed === false) return false;
+      // Issue #64 — a sleep-locked Reachy ignores wake words, so the strip
+      // must not claim it is listening.
+      if (g && g.sleep_locked === true) return false;
+      return true;
+    },
+    wakeListeningText() {
+      if (!this.wakeLiveNow()) return '';
+      const words = this.wakeArmedSpoken();
+      if (!words.length) return 'listening';
+      return 'listening · ' + words.join(', ');
+    },
+    wakeListeningTitle() {
+      const words = this.wakeArmedSpoken();
+      if (!this.wakeListeningShown()) return 'Wake-word off';
+      if (this.estopLatched()) return 'Wake-word off — e-stop latched';
+      const gg = this.wsState && this.wsState.guardian;
+      if (gg && gg.sleep_locked === true) return 'Sleep locked — wake words ignored';
+      if (!this.wakeLiveNow()) return 'Wake-word not armed';
+      if (!words.length) return 'Listening for wake words';
+      return 'Listening for: ' + words.join(', ');
+    },
+    wakeLockedByChat() { return this.chatLive(); },
+    wakeListeningShown() { return !!this.wakeListening && !this.wakeLockedByChat(); },
+    async setWakeListening(on) {
+      if (this.wakeLockedByChat()) return;
+      const g = this.glanceOp();
+      if (g && typeof g.setWakeListening === 'function') {
+        await g.setWakeListening(on);
+        this.wakeListening = !!g.wakeListening;
+        this.wakeBusy = !!g.wakeBusy;
+        return;
+      }
+      if (this.wakeBusy) return;
+      const prev = this.wakeListening;
+      this.wakeListening = !!on;
+      this.wakeBusy = true;
+      try {
+        const r = await this._fetch('/listening', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: !!on }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.ok === false) this.wakeListening = prev;
+      } catch (e) {
+        this.wakeListening = prev;
+      } finally {
+        this.wakeBusy = false;
+      }
+    },
+    async toggleWakeListening() {
+      await this.setWakeListening(!this.wakeListening);
+    },
+    openSchedule() {
+      this.scheduleOpen = true;
+      this.$nextTick(() => {
+        window.dispatchEvent(new CustomEvent('reachy-schedule-open'));
+      });
+    },
+    closeSchedule() { this.scheduleOpen = false; },
+    chatLive() {
+      const st = this.wsState;
+      const c = st && st.conscious;
+      if (c && (c.alive || c.session_id)) return true;
+      const s = ((st && st.signals && st.signals.current_state) || '').toLowerCase();
+      return s === 'thinking' || s === 'speaking' || s === 'conversing' || s === 'muted';
+    },
+    async loadChatEnabled() {
+      try {
+        const r = await this._fetch('/control/conversation');
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.enabled != null) this.chatEnabled = !!j.enabled;
+      } catch (e) {}
+    },
+    async toggleChat() {
+      if (this.chatBusy) return;
+      this.chatBusy = true;
+      const next = !this.chatEnabled;
+      try {
+        const r = await this._fetch('/control/conversation', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: next }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.ok !== false) {
+          this.chatEnabled = j.enabled != null ? !!j.enabled : next;
+          this._flashAudio(this.chatEnabled ? 'Chat on' : 'Chat off', true);
+        } else {
+          this._flashAudio(j.error || 'Chat toggle failed', false);
+        }
+      } catch (e) {
+        this._flashAudio('Chat toggle failed', false);
+      } finally {
+        this.chatBusy = false;
       }
     },
     async hangUpChat() {
@@ -276,6 +573,8 @@
       }
     },
     async toggleQuiet() {
+      if (this.quietBusy) return;
+      this.quietBusy = true;
       const q = this.wsState && this.wsState.header && this.wsState.header.quiet_mode;
       const active = !!(q && q.active);
       try {
@@ -299,6 +598,8 @@
         }
       } catch (e) {
         this._flashAudio('Quiet toggle failed', false);
+      } finally {
+        this.quietBusy = false;
       }
     },
     cycleSfx() {
@@ -317,6 +618,10 @@
     },
     onGlobalKey(e) {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Escape') {
+        if (this.showNotifModal) { e.preventDefault(); this.closeNotifs(); return; }
+        if (this.scheduleOpen) { e.preventDefault(); this.closeSchedule(); return; }
+      }
       if (this._typingTarget(e.target)) return;
       const k = e.key;
       if (k === 'e' || k === 'E') { e.preventDefault(); this.killMotors(); return; }
@@ -356,6 +661,26 @@
       if (!p) return '';
       const n = (p.name || p.id || '').toString().trim();
       return n;
+    },
+    processingScopeLabel() {
+      const st = this.wsState;
+      const raw = (st && st.header && st.header.processing_scope)
+        || (st && st.processing_scope)
+        || this.processingScope
+        || 'lan';
+      const v = String(raw).toLowerCase();
+      if (v === 'device') return 'Device';
+      if (v === 'lan') return 'LAN';
+      return 'Cloud';
+    },
+    async loadProcessingScope() {
+      try {
+        const r = await this._fetch('/state');
+        const j = await r.json();
+        const v = (j && (j.processing_scope
+          || (j.header && j.header.processing_scope))) || 'lan';
+        this.processingScope = String(v).toLowerCase();
+      } catch (e) { /* keep default */ }
     },
     lastAnnounceText() {
       const ann = this.wsState && this.wsState.signals && this.wsState.signals.last_announce;
@@ -607,6 +932,8 @@
        the detail list on click. */
     showNotifModal: false,
     notifItems: [],
+    notifErr: null,
+    ackBusyId: null,
     _url(p) {
       try {
         const u = new URL(p, location.origin);
@@ -623,9 +950,14 @@
       });
       try {
         const r = await this._fetch('/notify/pending');
-        const j = await r.json();
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { this.notifItems = []; this.notifErr = 'Could not load notifications'; return; }
         this.notifItems = (j && j.items) || [];
-      } catch (e) { this.notifItems = []; }
+        this.notifErr = null;
+      } catch (e) {
+        this.notifItems = [];
+        this.notifErr = 'Could not load notifications';
+      }
     },
     closeNotifs() {
       this.showNotifModal = false;
@@ -633,18 +965,41 @@
         if (this.$refs.notifBtn) this.$refs.notifBtn.focus();
       });
     },
+    /* Tab wraps inside the modal while it is open. */
+    notifTab(e) {
+      if (!this.showNotifModal) return;
+      const card = document.querySelector('.notif-modal .notif-panel');
+      if (!card) return;
+      const els = Array.from(card.querySelectorAll('button, [href], input, select, textarea'))
+        .filter(el => !el.disabled && el.offsetParent !== null && el.getAttribute('tabindex') !== '-1');
+      if (!els.length) return;
+      const cur = document.activeElement;
+      if (!card.contains(cur)) { e.preventDefault(); els[0].focus(); return; }
+      if (e.shiftKey && cur === els[0]) { e.preventDefault(); els[els.length - 1].focus(); }
+      else if (!e.shiftKey && cur === els[els.length - 1]) { e.preventDefault(); els[0].focus(); }
+    },
     async ackNotif(id) {
+      if (this.ackBusyId != null) return;
+      this.ackBusyId = id;
       try {
         const fd = new FormData();
         fd.append('id', id);
-        await this._fetch('/notify/ack', { method: 'POST', body: fd });
+        const a = await this._fetch('/notify/ack', { method: 'POST', body: fd });
+        if (!a.ok) { this.notifErr = 'Could not ack notification'; return; }
         const r = await this._fetch('/notify/pending');
-        const j = await r.json();
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { this.notifErr = 'Could not load notifications'; return; }
         this.notifItems = (j && j.items) || [];
-      } catch (e) {}
+        this.notifErr = null;
+      } catch (e) {
+        this.notifErr = 'Could not ack notification';
+      } finally {
+        this.ackBusyId = null;
+      }
     },
     /* Alpine binds this for init()/methods; attribute-style init eval uses window. */
     init() {
+      window.reachyHud = this;
       const connectWS = () => {
         const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
         const sock = new WebSocket(proto + location.host + '/ws/state');
@@ -652,8 +1007,22 @@
           this.wsState = JSON.parse(e.data);
           this.wsConnected = true;
           this._wsEverOk = true;
+          const scope = (this.wsState && this.wsState.header
+            && this.wsState.header.processing_scope)
+            || (this.wsState && this.wsState.processing_scope);
+          if (scope) this.processingScope = String(scope).toLowerCase();
           window.__lastWsState = this.wsState;
           window.dispatchEvent(new CustomEvent('ws-state-update', { detail: this.wsState }));
+          const cs = this.wsState && this.wsState.header && this.wsState.header.camera_stream;
+          if (cs && cs.enabled != null && !this.cameraStreamBusy) {
+            this.cameraStreamOn = !!cs.enabled;
+            this.cameraRtspUrl = cs.rtsp_url || null;
+            this._applyCameraStreamAttr();
+          }
+          const locked = this.chatLive();
+          if (locked && !this._wakeWasLocked) this.wakeListening = false;
+          if (!locked && this._wakeWasLocked) this.loadWakeListening();
+          this._wakeWasLocked = locked;
         };
         sock.onerror = () => console.warn('ws error');
         sock.onclose = () => {
@@ -663,6 +1032,14 @@
       };
       connectWS();
       this.loadVolume();
+      this.loadChatEnabled();
+      this.loadWakeListening();
+      this.loadCameraStream();
+      this.loadProcessingScope();
+      try {
+        const p = (location.pathname || '').replace(/\/+$/, '') || '/';
+        if (p === '/schedule') this.openSchedule();
+      } catch (e) {}
       this._volumePoll = setInterval(() => { if (!this.volumeBusy) this.loadVolume(); }, 15000);
       window.addEventListener('keydown', (e) => this.onGlobalKey(e));
     },
@@ -685,14 +1062,16 @@
     <div class="brand" title="Reachy">
       <h1>
         <span class="brand__product">Reachy</span>
+        <span class="brand__scope" data-testid="topbar-processing-scope"
+              :title="'Processing: ' + processingScopeLabel()"
+              x-text="processingScopeLabel()">Cloud</span>
         <span class="brand__rest" x-cloak
               x-show="personaName() || (wsState && wsState.signals && wsState.signals.current_state)">
           <span class="brand__persona" x-text="personaName() || '—'"></span>
-          <span class="brand__sep" aria-hidden="true">·</span>
-          <span class="brand__state"
-                x-text="(wsState && wsState.signals && wsState.signals.current_state)
-                  ? String(wsState.signals.current_state).toLowerCase()
-                  : '…'"></span>
+          <span class="brand__listen" data-testid="brand-listening"
+                x-show="wakeLiveNow()" x-cloak
+                :title="wakeListeningTitle()"
+                x-text="wakeListeningText()">listening</span>
         </span>
       </h1>
       <span class="version sr-only">v0.0.1</span>
@@ -733,7 +1112,7 @@
          {% if page == 'glance' %}aria-current="page"{% endif %}>
         <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
       </a>
-      <div class="ui-density" data-testid="ui-density" role="group" aria-label="Simple or full features">
+      <div class="ui-density ui-density--hidden" data-testid="ui-density" role="group" aria-label="Simple or full features" hidden>
         <button type="button" class="ui-density__btn ui-density__btn--toggle ui-density__btn--on"
                 data-testid="ui-density-simple"
                 :aria-pressed="uiDensity === 'simple' ? 'true' : 'false'"
@@ -761,112 +1140,6 @@
          away no matter where the operator is. -->
     {# Do not x-cloak the whole bar — e-stop/home must paint before Alpine. #}
     <div class="topbar-actions">
-      <div class="hud-island hud-island--sound">
-      {# Dual-audio: announcement TTS toggle (+ light Voice deep link) + SFX. #}
-      <div class="topbar-announce" data-testid="topbar-announce">
-        <button type="button" class="btn topbar-audio-btn"
-                data-testid="topbar-announce-toggle"
-                :class="announceOn() ? 'topbar-audio-btn--on' : 'topbar-audio-btn--off'"
-                :disabled="audioBusy || !audioReady()"
-                :aria-pressed="announceOn() ? 'true' : 'false'"
-                :aria-busy="audioBusy ? 'true' : 'false'"
-                aria-label="Announcement speech"
-                :title="announceOn()
-                  ? 'Announce speech on — notifications & greets speak (N). Voice settings via link.'
-                  : 'Announce speech off — notifications silent (N). Voice settings via link.'"
-                @click="toggleAnnounce()">
-          <span class="topbar-audio-btn__icon" aria-hidden="true"><svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg></span>
-          <span class="sr-only" x-text="!audioReady() ? 'Announce · …' : (announceOn() ? 'Announce · on' : 'Announce · off')"></span>
-        </button>
-        <a :href="_url('/voice')" href="/voice" class="btn topbar-audio-btn topbar-announce__voice"
-           data-testid="topbar-announce-voice"
-           title="Voice settings — TTS engines & announce voice"
-           aria-label="Voice settings"><span class="topbar-audio-btn__icon" aria-hidden="true"><svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></span><span class="sr-only">Voice</span></a>
-      </div>
-      <div class="topbar-sfx" data-testid="topbar-sfx"
-           @keydown.escape.window="sfxMenuOpen = false"
-           @click.outside="sfxMenuOpen = false">
-        <button type="button" class="btn topbar-audio-btn"
-                data-testid="topbar-sfx-toggle"
-                id="topbar-sfx-toggle-btn"
-                :class="sfxMode() === 'sound' ? 'topbar-audio-btn--on'
-                  : (sfxMode() === 'silent' ? 'topbar-audio-btn--mid' : 'topbar-audio-btn--off')"
-                :disabled="audioBusy || !audioReady()"
-                :aria-busy="audioBusy ? 'true' : 'false'"
-                aria-label="Animation sound effects — click to cycle"
-                :title="'Animation SFX — ' + sfxBtnLabel() + ' (click cycles · X · ▾ for menu)'"
-                @click="cycleSfx()">
-          <span class="topbar-audio-btn__icon" aria-hidden="true"><svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg></span>
-          <span class="sr-only" x-text="!audioReady() ? 'SFX · …' : sfxBtnLabel()"></span>
-        </button>
-        <button type="button" class="btn topbar-audio-btn topbar-sfx__menu-btn"
-                data-testid="topbar-sfx-menu-btn"
-                aria-haspopup="menu"
-                aria-controls="topbar-sfx-menu-el"
-                :aria-expanded="sfxMenuOpen ? 'true' : 'false'"
-                aria-label="Open SFX menu"
-                title="SFX menu"
-                :disabled="audioBusy || !audioReady()"
-                @click="sfxMenuOpen = !sfxMenuOpen">
-          <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-        </button>
-        <div class="topbar-sfx__menu" x-show="sfxMenuOpen" x-cloak
-             id="topbar-sfx-menu-el"
-             data-testid="topbar-sfx-menu" role="menu"
-             aria-labelledby="topbar-sfx-toggle-btn">
-          <button type="button" role="menuitemradio" class="topbar-sfx__item"
-                  data-testid="topbar-sfx-off"
-                  :aria-checked="(sfxMode() === 'off' || sfxMode() === 'mute_all') ? 'true' : 'false'"
-                  :class="(sfxMode() === 'off' || sfxMode() === 'mute_all') ? 'topbar-sfx__item--active' : ''"
-                  @click="setSfxMode('off')">
-            Mute all speakers (vol 0%)
-            <span class="muted">latches silence — announce &amp; chat silent until SFX on</span>
-          </button>
-          <button type="button" role="menuitemradio" class="topbar-sfx__item"
-                  data-testid="topbar-sfx-silent"
-                  :aria-checked="sfxMode() === 'silent' ? 'true' : 'false'"
-                  :class="sfxMode() === 'silent' ? 'topbar-sfx__item--active' : ''"
-                  @click="setSfxMode('silent')">
-            Moves only
-            <span class="muted">silent animations preferred</span>
-          </button>
-          <button type="button" role="menuitemradio" class="topbar-sfx__item"
-                  data-testid="topbar-sfx-sound"
-                  :aria-checked="sfxMode() === 'sound' ? 'true' : 'false'"
-                  :class="sfxMode() === 'sound' ? 'topbar-sfx__item--active' : ''"
-                  @click="setSfxMode('sound')">
-            SFX on
-            <span class="muted">motion sound effects allowed</span>
-          </button>
-          <a :href="_url('/animation_audio')" href="/animation_audio" class="topbar-sfx__link"
-             data-testid="topbar-sfx-settings"
-             @click="sfxMenuOpen = false">Per-move sound list…</a>
-        </div>
-      </div>
-      {# Speaker PCM volume (ALSA). Distinct from SFX mute-all / night schedule. #}
-      <div class="topbar-volume" data-testid="topbar-volume"
-           :title="'Speaker volume (ALSA) — ' + volumeLabel() + (speakersMuted() ? ' · mute-all latched' : '')">
-        <span class="topbar-volume__icon" aria-hidden="true"><svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg></span>
-        <label class="topbar-volume__label sr-only" for="topbar-volume-slider"
-               data-testid="topbar-volume-label"
-               x-text="volumeLabel()"></label>
-        <input type="range" class="topbar-volume__slider setting-control"
-               id="topbar-volume-slider"
-               data-testid="topbar-volume-slider"
-               min="0" max="100" step="5"
-               :value="volumeDisplay()"
-               :disabled="volumeBusy"
-               :aria-valuenow="volumeDisplay()"
-               aria-valuemin="0" aria-valuemax="100"
-               aria-label="Speaker volume percent"
-               @input="volumeDrag = Math.max(0, Math.min(100, Math.round(Number($event.target.value))))"
-               @change="setVolume($event.target.value)" />
-      </div>
-      <span class="topbar-audio-msg" data-testid="topbar-audio-msg" role="status" aria-live="polite"
-            x-show="audioMsg" x-cloak
-            :class="audioMsgOk ? 'topbar-audio-msg--ok' : 'topbar-audio-msg--err'"
-            x-text="audioMsg"></span>
-      </div>
 
       <div class="hud-island hud-island--safety">
       <span class="noise-ticker" x-cloak
@@ -907,8 +1180,48 @@
               x-text="(wsState && wsState.queue && wsState.queue.pending) || 0"
               :title="'pending: ' + ((wsState && wsState.queue && wsState.queue.pending)||0) + ' (urgent: ' + ((wsState && wsState.queue && wsState.queue.urgent_pending)||0) + ')'"></span>
       </button>
+      <button type="button" class="btn topbar-icon-btn topbar-chat-btn" style="display:none"
+              data-testid="topbar-chat"
+              :disabled="chatBusy"
+              :aria-busy="chatBusy ? 'true' : 'false'"
+              :aria-pressed="chatEnabled ? 'true' : 'false'"
+              :class="{
+                'topbar-icon-btn--off': !chatEnabled,
+                'topbar-chat-btn--live': chatEnabled && chatLive(),
+                'topbar-chat-btn--off': !chatEnabled
+              }"
+              @click="toggleChat()"
+              :aria-label="chatEnabled
+                ? (chatLive() ? 'Chat on, in conversation — click to disable' : 'Chat on — click to disable')
+                : 'Chat off — click to enable'"
+              :title="chatEnabled
+                ? (chatLive() ? 'Chat on · in conversation' : 'Chat on')
+                : 'Chat off'">
+        <svg class="hud-icon" x-show="chatEnabled" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
+        <svg class="hud-icon" x-show="!chatEnabled" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.9A9 9 0 0 0 9.1 3.5"/><path d="m2 2 20 20"/><path d="M5.6 5.6A9 9 0 0 0 4 16.1L2 22l5.9-2A9 9 0 0 0 18.4 18.4"/></svg>
+        <span class="topbar-chat-dot" x-show="chatEnabled && chatLive()" x-cloak aria-hidden="true"></span>
+        <span class="topbar-icon-label" x-text="chatEnabled ? (chatLive() ? 'Chat · live' : 'Chat') : 'Chat off'"></span>
+      </button>
+      <button type="button" class="btn topbar-icon-btn" style="display:none"
+              data-testid="topbar-camera-stream"
+              :class="cameraStreamOn ? '' : 'topbar-icon-btn--off'"
+              :aria-pressed="cameraStreamOn ? 'true' : 'false'"
+              @click="toggleCameraStream()"
+              :disabled="cameraStreamBusy"
+              :aria-busy="cameraStreamBusy ? 'true' : 'false'"
+              :title="cameraStreamOn
+                ? ('Camera stream on' + (cameraRtspUrl ? (' · ' + cameraRtspUrl) : '') + ' — click to disable')
+                : 'Camera stream off — click to enable'"
+              :aria-label="cameraStreamOn
+                ? 'Camera stream on — click to disable'
+                : 'Camera stream off — click to enable'">
+        <svg class="hud-icon" x-show="cameraStreamOn" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+        <svg class="hud-icon" x-show="!cameraStreamOn" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 5H14l2.5 3H20a2 2 0 0 1 2 2v9"/><path d="M2 2l20 20"/><path d="M6.7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16"/><path d="M9 13a3 3 0 0 0 3 3"/></svg>
+        <span class="topbar-icon-label" x-text="cameraStreamOn ? 'Stream' : 'Stream off'"></span>
+      </button>
       <button type="button" class="btn topbar-icon-btn topbar-hangup-btn"
               data-testid="topbar-hangup"
+              x-show="chatLive()" x-cloak
               :disabled="hangBusy"
               :aria-busy="hangBusy ? 'true' : 'false'"
               @click="hangUpChat()"
@@ -925,44 +1238,80 @@
          {% if page == 'diary' %}aria-current="page"{% endif %}>
         <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
       </a>
-      <div class="topbar-overlays" data-testid="topbar-overlays" role="group" aria-label="Overlay popups">
+      <button type="button" class="btn topbar-icon-btn"
+              data-testid="topbar-wake-listen"
+              :class="wakeListeningShown() ? '' : 'topbar-icon-btn--off'"
+              :aria-pressed="wakeListeningShown() ? 'true' : 'false'"
+              :disabled="wakeBusy || wakeLockedByChat()"
+              :aria-busy="wakeBusy ? 'true' : 'false'"
+              @click="toggleWakeListening()"
+              :title="wakeLockedByChat()
+                ? 'Wake-word off while in chat'
+                : (wakeListeningShown()
+                ? (wakeListeningTitle() + ' — click to stop')
+                : 'Wake-word off — click to listen')"
+              :aria-label="wakeLockedByChat()
+                ? 'Wake-word off while in chat'
+                : (wakeListeningShown()
+                ? (wakeListeningTitle() + ' — click to stop')
+                : 'Wake-word off — click to listen')">
+        <svg class="hud-icon" x-show="wakeListeningShown()" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M3.2 20v-.4a4.8 4.8 0 0 1 9.6 0V20"/><path d="M16 8.2a4.8 4.8 0 0 1 0 7.6"/><path d="M19.2 5.5a8.5 8.5 0 0 1 0 13"/></svg>
+        <svg class="hud-icon" x-show="!wakeListeningShown()" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M3.2 20v-.4a4.8 4.8 0 0 1 9.6 0V20"/><path d="M16 9v6"/><path d="M2 2l20 20"/></svg>
+        <span class="topbar-icon-label" x-text="wakeListeningShown() ? 'Listening' : 'Wake off'"></span>
+      </button>
+      <button type="button" class="btn topbar-icon-btn"
+              data-testid="topbar-schedule"
+              :class="scheduleOpen ? 'active' : ''"
+              :aria-pressed="scheduleOpen ? 'true' : 'false'"
+              @click="scheduleOpen ? closeSchedule() : openSchedule()"
+              title="Schedule — daily sleep, quiet, and guard windows"
+              aria-label="Schedule">
+        <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></svg>
+        <span class="topbar-icon-label">Schedule</span>
+      </button>
+      <div class="topbar-overlays" data-testid="topbar-overlays" role="group" aria-label="Pane toggles">
         <button type="button" class="btn topbar-icon-btn"
                 data-testid="topbar-overlay-modes"
                 :class="overlayOn.modes ? '' : 'topbar-icon-btn--off'"
                 :aria-pressed="overlayOn.modes ? 'true' : 'false'"
-                title="Mode selector overlay"
-                aria-label="Toggle mode selector"
+                title="Mode pane"
+                aria-label="Toggle mode pane"
                 @click="toggleOverlay('modes')">
           <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-        </button>
-        <button type="button" class="btn topbar-icon-btn"
-                data-testid="topbar-overlay-wakeup"
-                :class="overlayOn.wakeup ? '' : 'topbar-icon-btn--off'"
-                :aria-pressed="overlayOn.wakeup ? 'true' : 'false'"
-                title="Wake-up overlay"
-                aria-label="Toggle wake-up overlay"
-                @click="toggleOverlay('wakeup')">
-          <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
         </button>
         <button type="button" class="btn topbar-icon-btn"
                 data-testid="topbar-overlay-puppet"
                 :class="overlayOn.puppet ? '' : 'topbar-icon-btn--off'"
                 :aria-pressed="overlayOn.puppet ? 'true' : 'false'"
-                title="Puppet tools overlay"
-                aria-label="Toggle puppet overlay"
+                title="Puppet pane"
+                aria-label="Toggle puppet pane"
                 @click="toggleOverlay('puppet')">
           <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16"/><path d="M8 5V3"/><path d="M16 5V3"/><path d="M12 5v3"/><circle cx="12" cy="10.2" r="2"/><path d="M8 5l-1.2 6.2"/><path d="M16 5l1.2 6.2"/><path d="M10.2 12.2 8 16.5"/><path d="M13.8 12.2 16 16.5"/><path d="M11 12.4 9.6 21"/><path d="M13 12.4 14.4 21"/></svg>
         </button>
-        <button type="button" class="btn topbar-icon-btn"
-                data-testid="topbar-r3d-hud"
-                :class="r3dHudOn ? '' : 'topbar-icon-btn--off'"
-                :aria-pressed="r3dHudOn ? 'true' : 'false'"
-                title="3D pose overlay"
-                aria-label="Toggle 3D pose overlay"
-                @click="toggleR3dHud()">
-          <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
-        </button>
       </div>
+      {# /lab experimental prototypes — icon-only by design, not a tab. #}
+      <a :href="_url('/lab')" href="/lab" class="btn topbar-icon-btn"
+         data-testid="topbar-lab"
+         title="Lab — experimental operator surfaces (simulated data)"
+         aria-label="Lab — experimental pages">
+        <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></svg>
+      </a>
+      <!-- Active Stack Indicator: Local LAN vs Cloud Hugging Face -->
+      <a :href="_url('/status')" href="/status" class="topbar-stack-badge"
+         data-testid="topbar-active-stack"
+         title="{{ (active_stack.label if active_stack else '') ~ ' · ' ~ (active_stack.description if active_stack else '') }}"
+         style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; text-decoration: none; margin-right: 4px; height: 26px; {% if active_stack and active_stack.is_local %}background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.35);{% else %}background: rgba(59, 130, 246, 0.15); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.35);{% endif %}">
+        <span>{{ (active_stack.badge if active_stack and active_stack.badge else 'AI Stack') }}</span>
+      </a>
+
+      {# /status — connected services attempt status & latency #}
+      <a :href="_url('/status')" href="/status" class="btn topbar-icon-btn{{ ' active' if page == 'status' else '' }}"
+         data-testid="topbar-status"
+         title="Connected Services Status (Health & Latency)"
+         aria-label="Connected Services Status">
+        <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+      </a>
+
       <a :href="_url('/settings')" href="/settings" class="btn topbar-icon-btn{{ ' active' if in_settings else '' }}"
          data-testid="topbar-settings"
          title="Settings"
@@ -972,7 +1321,7 @@
         <span class="topbar-icon-label">Settings</span>
       </a>
       <details class="topbar-cheatsheet">
-        <summary class="btn topbar-icon-btn topbar-cheatsheet__sum" title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></summary>
+        <summary class="btn topbar-icon-btn topbar-cheatsheet__sum" data-testid="topbar-cheatsheet-toggle" title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></summary>
         <span class="chip chip--hotkeys muted" data-testid="topbar-hotkey-legend"
               title="Keyboard shortcuts when not typing (1–4 modes on Home only)">
           E stop · H hangup · 1–4 Home · N announce · X sfx · Q quiet · B notifs
@@ -989,9 +1338,15 @@
         <span class="estop-label-full" x-text="killBusy ? '…' : 'E-STOP'"></span>
         <span class="estop-label-short" aria-hidden="true" x-text="killBusy ? '…' : 'E-STOP'"></span>
       </button>
+      <button type="button" class="btn"
+              data-testid="topbar-enable-motors"
+              x-show="estopLatched()" x-cloak
+              :disabled="killBusy"
+              @click="enableMotors()"
+              title="Lift the e-stop latch (wake / Active do not)">Re-enable motors</button>
       <span class="estop-msg" role="status" aria-live="assertive"
             x-show="killMsg" x-cloak x-text="killMsg"
-            :class="(killMsg && (killMsg.indexOf('fail') >= 0 || killPending)) ? 'estop-msg--err' : 'estop-msg--ok'"></span>
+            :class="(killMsg && (killMsg.indexOf('fail') >= 0 || killMsg.indexOf('offline') >= 0 || killPending)) ? 'estop-msg--err' : 'estop-msg--ok'"></span>
       </div>
     </div>
 
@@ -1005,10 +1360,10 @@
               x-text="wsState.signals.current_state.toLowerCase()"></span>
       </template>
       <template x-if="personaName()">
-        <a :href="_url('/glance?mode=active')" href="/glance?mode=active"
+        <a :href="_url('/glance?mode=sleep')" href="/glance?mode=sleep"
            class="chip chip--persona"
            data-testid="topbar-persona-chip"
-           :title="'Persona: ' + personaName() + ' — open Active'"
+           :title="'Persona: ' + personaName() + ' — open Sleep wake-word / persona'"
            :aria-label="'Persona ' + personaName()"
            x-text="personaName()"></a>
       </template>
@@ -1022,6 +1377,7 @@
         <button type="button" class="chip chip--quiet"
                 data-testid="topbar-quiet-chip"
                 @click="toggleQuiet()"
+                :disabled="quietBusy"
                 :title="'Quiet mode active — ' + quietChipLabel() + ' — click to clear (Q)'"
                 :aria-label="'Clear quiet mode: ' + quietChipLabel()"
                 x-text="quietChipLabel()"></button>
@@ -1030,6 +1386,7 @@
         <button type="button" class="chip chip--quiet-off"
                 data-testid="topbar-quiet-enable"
                 @click="toggleQuiet()"
+                :disabled="quietBusy"
                 title="Quiet 30 min — batch non-critical announces (Q)"
                 aria-label="Enable quiet mode 30 minutes">Quiet 30m</button>
       </template>
@@ -1039,7 +1396,7 @@
       </template>
       <template x-if="motorsAtRestChip()">
         <span class="chip chip--estop" data-testid="topbar-estop-latch"
-              title="Motors de-energized (e-stop or nap) — wake or Active re-energizes">motors off</span>
+              :title="estopLatched() ? 'E-stop latched — Re-enable motors to clear' : 'Motors de-energized (nap / Statue rest) — wake, wave or Active re-energizes'">motors off</span>
       </template>
     </div>
   </header>
@@ -1070,7 +1427,21 @@
     {% block content %}{% endblock %}
   </main>
 
-  <footer>
+  <div x-show="scheduleOpen" x-cloak class="modal-overlay schedule-modal-overlay"
+       data-testid="schedule-modal" @click="closeSchedule()"
+       @keydown.escape.window="if (scheduleOpen) closeSchedule()">
+    <div class="modal-card modal-card--wide schedule-modal" role="dialog" aria-modal="true"
+         aria-labelledby="schedule-modal-title" tabindex="-1" @click.stop>
+      <div class="modal-card__head">
+        <strong id="schedule-modal-title">Schedule</strong>
+        <button type="button" class="btn btn--small" data-testid="schedule-modal-close"
+                @click="closeSchedule()" style="margin-left:auto" aria-label="Close schedule">Close</button>
+      </div>
+      {% include "_schedule_editor.html" %}
+    </div>
+  </div>
+
+  <footer class="site-footer" data-testid="site-footer">
     <span>Robot control · chat · motion · watch</span>
   </footer>
 
@@ -1080,6 +1451,7 @@
      it paints a full-screen dimmer before Alpine applies x-show=false. #}
   <div x-show="showNotifModal" x-cloak class="modal-overlay notif-modal" @click="closeNotifs()"
        @keydown.escape.window="if (showNotifModal) closeNotifs()"
+       @keydown.tab.window="notifTab($event)"
        data-testid="topbar-notif-modal">
     <div @click.stop class="modal-card notif-panel" role="dialog" aria-modal="true"
          aria-labelledby="topbar-notif-title" tabindex="-1">
@@ -1090,7 +1462,10 @@
                 x-ref="notifClose"
                 @click="closeNotifs()" style="margin-left:auto" aria-label="Close notifications">Close</button>
       </div>
-      <div x-show="!notifItems || notifItems.length === 0" class="empty-state empty-state--compact">
+      <div x-show="notifErr" class="empty-state empty-state--compact t-danger" role="status" aria-live="polite">
+        <span x-text="notifErr"></span>
+      </div>
+      <div x-show="!notifErr && (!notifItems || notifItems.length === 0)" class="empty-state empty-state--compact">
         No pending notifications right now.
       </div>
       <template x-for="n in notifItems" :key="n.id">
@@ -1104,6 +1479,8 @@
             <span x-text="n.source || ''"></span>
             <span x-text="n.received_at ? new Date(n.received_at*1000).toLocaleTimeString() : ''"></span>
             <button type="button" class="btn btn--small" @click="ackNotif(n.id)"
+                    :disabled="ackBusyId === n.id"
+                    data-testid="topbar-notif-ack"
                     style="margin-left:auto">Ack</button>
           </div>
         </div>
@@ -1115,6 +1492,7 @@
   </div>
 
 
+  <script defer src="/static/schedule.js"></script>
   <!-- Alpine loads LAST ... -->
   <script defer src="/static/vendor/alpine.min.js"></script>
 </body>

@@ -68,9 +68,21 @@ class InProcessConsciousHook(ConsciousHook):
             snap = prepare_hf_conv_environment()
             try:
                 import reachy_mini_conversation_app.openai_realtime as stock_oa
-                from ..conversation.huggingface_realtime import HuggingFaceRealtimeHandler
-                stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
-                logging.getLogger("conscious.hook").info("HOOK-LEVEL FORCED (sanitized) HuggingFaceRealtimeHandler")
+                # Issue #71: remember the genuine stock class before rebinding,
+                # so the realtime cost guard can subclass it later.
+                from .conv_manager import remember_stock_openai_class
+                remember_stock_openai_class(stock_oa)
+                if _os.environ.get("CONVERSATION_BACKEND") == "local":
+                    try:
+                        from ..conversation.local_pipeline import LocalPipelineHandler
+                        stock_oa.OpenaiRealtimeHandler = LocalPipelineHandler
+                        logging.getLogger("conscious.hook").info("HOOK-LEVEL FORCED LocalPipelineHandler (local backend mode)")
+                    except Exception:
+                        logging.getLogger("conscious.hook").debug("hook-level LocalPipelineHandler force failed", exc_info=True)
+                else:
+                    from ..conversation.huggingface_realtime import HuggingFaceRealtimeHandler
+                    stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+                    logging.getLogger("conscious.hook").info("HOOK-LEVEL FORCED (sanitized) HuggingFaceRealtimeHandler")
             finally:
                 _restore_env_snapshot(snap)
         except Exception:
@@ -170,7 +182,10 @@ class InProcessConsciousHook(ConsciousHook):
         deadline = time.monotonic() + budget
         while not mgr.stop_event.is_set() and time.monotonic() < deadline:
             try:
-                st = motor_state.read_state()
+                # Issue #54: ignore a record left by another process/boot —
+                # a stale motors_at_rest=False used to skip this wait while
+                # the head was still docked.
+                st = motor_state.read_state(same_process=True)
             except Exception:
                 log.debug("awake-posture probe failed; proceeding", exc_info=True)
                 return

@@ -14,6 +14,10 @@ from reachy_subconscious_expression_app.guard import antennas as A
 def _isolate_ambient(tmp_path, monkeypatch):
     f = tmp_path / "ambient.json"
     monkeypatch.setattr(A, "AMBIENT_NOISE_FILE", f)
+    from reachy_subconscious_expression_app.behaviours import antenna as antenna_mod
+    monkeypatch.setattr(antenna_mod, "HARD_DISABLE", False)
+    monkeypatch.setattr(antenna_mod, "ANTENNA_LISTENING_FILE", tmp_path / "antenna-listening")
+    antenna_mod.set_enabled(True)
     return f
 
 

@@ -56,6 +56,8 @@ const STATE_POLL_MS = 3000;
 const GUARD_POLL_MS = 5000;
 const ANNOUNCE_HOLD_MS = 4000;
 
+let stopped = false;
+
 // Motion thresholds between consecutive 1 Hz ticks. Generous enough to
 // ignore encoder jitter, small enough that any commanded move trips them.
 export const EPS_RAD = 0.005;   // joint angle, radians
@@ -248,6 +250,7 @@ export function mount(root) {
   // ---- /ws/state (1 Hz) — same reconnect pattern as robot_3d.js ----------
   let ws = null;
   function connectWs() {
+    if (stopped) return;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     try {
       ws = new WebSocket(`${proto}//${location.host}${WS_PATH}`);
@@ -260,15 +263,20 @@ export function mount(root) {
       try { data = JSON.parse(ev.data); } catch (e) { return; }
       onWsMessage(data);
     });
-    ws.addEventListener('close', () => { ws = null; setTimeout(connectWs, 2000); });
+    ws.addEventListener('close', () => {
+      ws = null;
+      if (!stopped) setTimeout(connectWs, 2000);
+    });
     ws.addEventListener('error', () => { try { ws.close(); } catch (_) { /* noop */ } });
   }
+  stopped = false;
   connectWs();
 
   // ---- GET /state @3 s — guardian lifecycle (mic / speaker) --------------
   async function pollState() {
     try {
       const r = await _reachyFetch('/state');
+      if (!r.ok) return;
       const body = await r.json();
       live.guardian = guardianFlags(body.guardian);
       render();
@@ -281,6 +289,7 @@ export function mount(root) {
   async function pollGuard() {
     try {
       const r = await _reachyFetch('/guard/status');
+      if (!r.ok) return;
       const body = await r.json();
       live.camera = body.guard_mode_engaged === true;
       render();
@@ -295,6 +304,7 @@ export function mount(root) {
     // exposed for debugging/tests
     _live: live,
     stop() {
+      stopped = true;
       clearInterval(statePoll);
       clearInterval(guardPoll);
       clearTimeout(pulseTimer);

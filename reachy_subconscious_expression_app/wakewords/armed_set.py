@@ -5,7 +5,8 @@ persisted operator choice. It is deliberately a pure STORE — no listener,
 no guardian import (the guardian imports us) — so the precedence chain
 stays in one obvious place:
 
-    file (this module)  >  REACHY_WAKE_MODELS env  >  DEFAULT_WAKE_MODELS
+    file (this module)  >  user setting wake_words  >  REACHY_WAKE_WORDS
+    / REACHY_WAKE_MODELS env  >  DEFAULT_WAKE_MODELS (okay_nabu only)
 
 ``guardian.orchestrator.resolve_wake_models()`` consults
 :func:`armed_override` first and only falls through to its historical
@@ -71,6 +72,11 @@ BROKEN_MODELS: dict[str, str] = {
         "runtime (result.item() raises 'can only convert an array of size 1 to a "
         "Python scalar' on every chunk) — needs a replacement model before "
         "Boris is wake-summonable"
+    ),
+    "hey_luna": (
+        "false-fires too often with nobody present (removed from defaults in "
+        "7ab48b0); kept out of the armed set so a persisted wake-armed.json "
+        "cannot re-enable it"
     ),
 }
 
@@ -223,7 +229,7 @@ def set_armed(armed: list[str], default: str | None = None,
     """WebUI write path: validate + persist the armed set (+ default + library).
 
     Raises ValueError (the route 400s with the message) on: empty list,
-    unknown name, the stop-word, a known-broken model (hey_monster — with
+    unknown name, the stop-word, a known-broken model (hey_monster / hey_luna — with
     the incompatibility explanation), or a default outside the armed set.
     `library` if given must be one of SUPPORTED_LIBRARIES.
     The armed list is filtered to the (target) library.

@@ -32,7 +32,13 @@ HELP_WAKE_MODEL = "okay_computer"
 # persona, so it is deliberately excluded from the spoken capability list below.
 # Temporarily bound to the existing ``alexa`` model (the closest shipped word);
 # swapping to a dedicated 'guard mode' ONNX later is a one-line change here.
-GUARD_WAKE_MODEL = "alexa"
+# Issue #15: configurable via REACHY_GUARD_WAKE_MODEL env var (default "alexa").
+# Set to empty string/unset to disable the guard toggle wake entirely;
+# guard can still be toggled via POST /guard/enter and /guard/exit.
+import os as _os
+_raw_guard = _os.environ.get("REACHY_GUARD_WAKE_MODEL", "alexa").strip()
+GUARD_WAKE_MODEL: str = "" if _raw_guard.lower() in ("none", "off", "disabled", "false", "0", "") else _raw_guard
+del _os
 
 # The listener's stop-word (M8). Spoken in the announcement so users know how
 # to end a conversation.
@@ -60,18 +66,22 @@ def wake_mode_for(wake_id: str) -> str:
       * the guard word  -> "guard toggle (action)"
       * the stop word   -> "stop word"
       * mode ha_assist  -> ``HA_ASSIST_MODE_LABEL`` (stub falls back, M65)
+      * mode idle       -> "idle (no conversation)"
       * mode expressive_chat + persona -> "chat — <Persona>"
       * anything else   -> "unassigned"
     """
     if wake_id == HELP_WAKE_MODEL:
         return "help / announce (action)"
-    if wake_id == GUARD_WAKE_MODEL:
+    if GUARD_WAKE_MODEL and wake_id == GUARD_WAKE_MODEL:
         return "guard toggle (action)"
     if wake_id == STOP_WORD:
         return "stop word"
     from ..wakewords import mode_map  # lazy: mode_map lazily imports us back
-    if mode_map.mode_for(wake_id) == mode_map.MODE_HA_ASSIST:
+    mode = mode_map.mode_for(wake_id)
+    if mode == mode_map.MODE_HA_ASSIST:
         return HA_ASSIST_MODE_LABEL
+    if mode == getattr(mode_map, "MODE_IDLE", "idle"):
+        return "idle (no conversation)"
     try:
         p = personas.persona_for_wake(wake_id)
     except Exception:

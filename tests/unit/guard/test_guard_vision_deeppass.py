@@ -68,7 +68,7 @@ def client():
 @pytest.fixture
 def lan_client():
     """LAN-shaped client IP so the loopback bypass doesn't short-circuit auth."""
-    return TestClient(server.app, client=("10.0.0.5", 12345))
+    return TestClient(server.app, client=("192.0.2.5", 12345))
 
 
 @pytest.fixture
@@ -99,7 +99,7 @@ def _write_env(p: Path, mapping: dict) -> None:
 
 def _configure(env_file: Path, *, key=SECRET, enabled=True):
     m = {
-        "VISION_LLM_URL": "http://endpoint.local/v1",
+        "VISION_LLM_URL": "http://endpoint.lan/v1",
         "VISION_LLM_MODEL": "llava",
         "VISION_LLM_ENABLED": "on" if enabled else "off",
     }
@@ -256,6 +256,50 @@ def test_build_payload_has_base64_data_url(clean_family, env_file):
     assert url.startswith("data:image/jpeg;base64,")
     decoded = base64.b64decode(url.split(",", 1)[1])
     assert decoded == jpeg
+    assert payload["max_tokens"] >= 1
+    assert payload["response_format"]["type"] == "json_schema"
+    schema = payload["response_format"]["json_schema"]["schema"]
+    assert schema["properties"]["person"]["type"] == "boolean"
+    assert "holding_weapon" in schema["required"]
+    assert "multiple_people" in schema["required"]
+    assert "dog" not in schema["required"]
+
+
+def test_build_payload_json_object_when_env_says_so(clean_family, env_file, monkeypatch):
+    monkeypatch.setenv("REACHY_VISION_RESPONSE_FORMAT", "json_object")
+    payload = vl.VisionLLMClient().build_payload(b"\xff\xd8", model="gpt-4o-mini")
+    assert payload["response_format"] == {"type": "json_object"}
+
+
+def test_parse_verdict_boolean_questions():
+    c = vl.VisionLLMClient()
+    v = c.parse_verdict(
+        '{"person": true, "holding_weapon": true, "multiple_people": false, '
+        '"spoken": "Person holding a weapon. Calling for backup."}')
+    assert v is not None
+    assert v.labels == ["person", "holding_weapon"]
+    assert "weapon" in v.description.lower()
+    empty = c.parse_verdict(
+        '{"person": false, "holding_weapon": false, "multiple_people": false, '
+        '"spoken": ""}')
+    assert empty is not None and empty.labels == []
+    # No spoken → composed from labels.
+    composed = c.parse_verdict(
+        '{"person": true, "holding_weapon": false, "multiple_people": true}')
+    assert composed is not None
+    assert "two people" in composed.description.lower()
+    # mixed legacy list still works
+    legacy = c.parse_verdict('{"labels": ["Person"], "description": "x"}')
+    assert legacy.labels == ["person"] and legacy.description == "x"
+
+
+def test_compose_alert_line_covers_weapon_and_group():
+    assert "weapon" in vl.compose_alert_line(["person", "holding_weapon"]).lower()
+    assert "two people" in vl.compose_alert_line(["multiple_people"]).lower()
+    assert "armed" in vl.compose_alert_line(
+        ["holding_weapon", "multiple_people"]).lower()
+    assert vl.compose_alert_line(["dog"]) == ""
+    assert vl.compose_alert_line([]) == ""
 
 
 def test_verify_builds_correct_request_and_parses_verdict(clean_family, env_file, monkeypatch):
@@ -268,11 +312,31 @@ def test_verify_builds_correct_request_and_parses_verdict(clean_family, env_file
     assert v.labels == ["person", "dog"]
     assert v.description == "a person and a dog"
     # request shape
-    assert captured["url"] == "http://endpoint.local/v1/chat/completions"
+    assert captured["url"] == "http://endpoint.lan/v1/chat/completions"
     assert captured["headers"]["Authorization"] == f"Bearer {SECRET}"
     assert captured["json"]["model"] == "llava"
     assert captured["json"]["messages"][0]["content"][1]["image_url"]["url"].startswith(
         "data:image/jpeg;base64,")
+
+
+def test_verify_reads_reasoning_content_when_content_empty(
+        clean_family, env_file, monkeypatch):
+    _configure(env_file)
+
+    class _ReasoningResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {
+                "role": "assistant",
+                "content": "",
+                "reasoning_content": '{"person": true, "holding_weapon": false, "multiple_people": false}',
+            }}]}
+
+    _mock_post(monkeypatch, {}, _ReasoningResp())
+    v = vl.VisionLLMClient().verify(b"\xff\xd8\xfff")
+    assert v is not None and v.labels == ["person"]
 
 
 def test_verify_no_auth_header_when_no_key(clean_family, env_file, monkeypatch):
@@ -347,6 +411,38 @@ def test_enable_toggle_off_disables_even_with_url_model(clean_family, env_file):
     _write_env(env_file, {"VISION_LLM_URL": "http://x/v1", "VISION_LLM_MODEL": "llava",
                           "VISION_LLM_ENABLED": "off"})
     assert vl.VisionLLMClient().is_configured() is False
+
+
+def test_enabled_cloud_url_blocked_under_lan_scope(
+    clean_family, env_file, monkeypatch, tmp_path,
+):
+    from reachy_subconscious_expression_app.core import processing_scope as ps
+    from reachy_subconscious_expression_app.core import user_settings as us
+
+    monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    ps.set_scope("lan")
+    _write_env(env_file, {
+        "VISION_LLM_URL": "https://api.openai.com/v1",
+        "VISION_LLM_MODEL": "gpt-4o-mini",
+        "VISION_LLM_ENABLED": "on",
+    })
+    posted = []
+
+    def _post(*a, **k):
+        posted.append((a, k))
+        raise AssertionError("lan scope must not POST a cloud vision model")
+
+    import httpx
+    monkeypatch.setattr(httpx, "post", _post)
+    c = vl.VisionLLMClient()
+    assert c.is_configured() is False
+    assert c.verify(b"\xff\xd8\xffframe") is None
+    assert posted == []
+    us._cache["key"] = None
+    us._cache["data"] = {}
 
 
 # ===========================================================================
@@ -595,7 +691,7 @@ def test_settings_panel_prepopulates_and_hides_key(client, clean_family, env_fil
     _configure(env_file)
     r = client.get("/settings")
     assert r.status_code == 200
-    assert 'value="http://endpoint.local/v1"' in r.text
+    assert 'value="http://endpoint.lan/v1"' in r.text
     assert 'value="llava"' in r.text
     assert 'data-testid="vision-llm-configured"' in r.text
     # secret canary: the key is NEVER in the page; only the last-4 hint shows
@@ -607,7 +703,7 @@ def test_settings_panel_prepopulates_and_hides_key(client, clean_family, env_fil
 
 def test_save_roundtrips_to_env_file(client, clean_family, env_file):
     r = client.post("/settings/vision_llm/save", json={
-        "url": "http://saved.local/v1", "model": "qwen2-vl",
+        "url": "http://saved.lan/v1", "model": "qwen2-vl",
         "key": SECRET, "enabled": True,
     })
     assert r.status_code == 200, r.text
@@ -618,7 +714,7 @@ def test_save_roundtrips_to_env_file(client, clean_family, env_file):
     assert body["key_set"] is True
     assert body["key_last4"] == SECRET[-4:]
     stored = creds.read_env_file(env_file)
-    assert stored["VISION_LLM_URL"] == "http://saved.local/v1"
+    assert stored["VISION_LLM_URL"] == "http://saved.lan/v1"
     assert stored["VISION_LLM_MODEL"] == "qwen2-vl"
     assert stored["VISION_LLM_KEY"] == SECRET
     assert stored["VISION_LLM_ENABLED"] == "on"
@@ -628,7 +724,7 @@ def test_save_roundtrips_to_env_file(client, clean_family, env_file):
 def test_save_blank_key_keeps_secret(client, clean_family, env_file):
     _configure(env_file)
     r = client.post("/settings/vision_llm/save", json={
-        "url": "http://new.local/v1", "model": "llava", "key": "", "enabled": True,
+        "url": "http://new.lan/v1", "model": "llava", "key": "", "enabled": True,
     })
     assert r.json()["ok"] is True
     assert creds.read_env_file(env_file)["VISION_LLM_KEY"] == SECRET

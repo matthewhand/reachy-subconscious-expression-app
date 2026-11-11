@@ -100,7 +100,7 @@ def _probe_tts() -> dict:
         st = tts_engines.network_status()  # M93 — never includes the key
         kind = "network"
         detail = (f"endpoint {st.get('url') or '(unset)'}; "
-                  f"model {st.get('model') or 'tts-1'}")
+                  f"model {st.get('model') or 'breeze'}")
     else:
         kind = "local"
         detail = "on-device synth"
@@ -158,6 +158,13 @@ def _probe_conversation() -> dict:
     from reachy_subconscious_expression_app.core import live_contracts
 
     data = live_contracts.read_conv_backend()
+    try:
+        voice_path = live_contracts.published_voice_path()
+    except Exception:
+        voice_path = "local (configured)"
+    extra = {}
+    if voice_path == "pipecat_unavailable":
+        extra["severity"] = "warn"
     if data and data.get("backend"):
         backend = str(data["backend"])
         kind = "local" if backend == "ollama" else "network"
@@ -166,7 +173,7 @@ def _probe_conversation() -> dict:
         return {"engine": "conversation", "active_backend": backend,
                 "kind": kind,
                 "detail": "; ".join(bits) or "published by conversation app",
-                "source": "file"}
+                "source": "file", "voice_path": voice_path, **extra}
 
     sel = (os.environ.get("BACKEND_PROVIDER") or "").strip().lower()
     backend = sel or "huggingface"
@@ -174,7 +181,8 @@ def _probe_conversation() -> dict:
             "kind": "local" if backend == "ollama" else "network",
             "detail": "configured; conversation app not running "
                       "(no backend contract published)",
-            "source": "env" if sel else "default"}
+            "source": "env" if sel else "default",
+            "voice_path": voice_path, **extra}
 
 
 def _probe_wakeword_stt() -> dict:
@@ -258,11 +266,27 @@ def _probe_agents() -> dict:
                 "detail": f"selected but unconfigured "
                           f"(set {hermes_mod.HERMES_URL_ENV})",
                 "source": source, "severity": "warn"}
-    url = hermes_mod.hermes_url() if name == "hermes" else None
-    key_note = ("key set" if hermes_mod.hermes_key() else "no key") \
-        if name == "hermes" else ""
-    detail = f"url {url}" + (f"; {key_note}" if key_note else "") \
-        if url else "configured"
+    url_val = getattr(agent, "url", None)
+    if callable(url_val):
+        url_val = url_val()
+    elif not url_val and hasattr(agent, "_url"):
+        url_val = agent._url()
+    
+    key_val = None
+    if hasattr(agent, "key") and callable(agent.key):
+        key_val = agent.key()
+    elif hasattr(agent, "_key") and callable(agent._key):
+        key_val = agent._key()
+    elif hasattr(agent, "api_key"):
+        key_val = agent.api_key() if callable(agent.api_key) else agent.api_key
+    elif hasattr(agent, "key_env"):
+        key_val = os.environ.get(agent.key_env)
+    else:
+        key_val = os.environ.get("HERMES_API_KEY")
+        
+    has_key = bool(key_val)
+    key_note = "key set" if has_key else "no key"
+    detail = f"url {url_val}" + (f"; {key_note}" if key_note else "") if url_val else "configured"
     return {"engine": "agents", "active_backend": name,
             "kind": "network", "detail": detail, "source": source}
 

@@ -30,7 +30,8 @@ def resolve_live_mode() -> str | None:
     """
     try:
         from ...core import live_contracts
-        gs = live_contracts.read_guardian_state()
+        # Issue #56 (C6): a stale / stopped state file is not a live mode.
+        gs = live_contracts.read_live_guardian_state()
         if not isinstance(gs, dict):
             return None
         if gs.get("guard_mode_engaged"):
@@ -52,7 +53,10 @@ def register(app) -> None:
     from .. import server as S
     from .express_page import catalog_snapshot
 
-    @app.get("/glance", response_class=HTMLResponse, tags=["webui"])
+    _FAMILY = S._FAMILY
+
+    @app.get("/glance", response_class=HTMLResponse, tags=["webui"],
+             dependencies=_FAMILY)  # issue #56 (C3)
     async def glance(request: Request) -> HTMLResponse:
         # Explicit ?mode= wins (deep links from /motors, /express, /guard).
         # Otherwise open on the robot's current lifecycle mode when confirmed;
@@ -74,7 +78,7 @@ def register(app) -> None:
             initial_live_mode=live,
         )
 
-    @app.get("/active/last_detection", tags=["webui"])
+    @app.get("/active/last_detection", tags=["webui"], dependencies=_FAMILY)
     async def active_last_detection_meta() -> JSONResponse:
         """Metadata for last active person/face detection: deltas + flags + image url.
         Returns 404-style present:false when no data (UI hides component).
@@ -93,7 +97,7 @@ def register(app) -> None:
         except Exception:
             return JSONResponse({"present": False})
 
-    @app.get("/active/last_detection.jpg", tags=["webui"])
+    @app.get("/active/last_detection.jpg", tags=["webui"], dependencies=_FAMILY)
     async def active_last_detection_image() -> Response:
         """Raw jpeg of the last relevant active detection image (person+face)."""
         p = path_for("active_last_detection_jpg")

@@ -67,13 +67,5 @@ def assert_live_contract(slug: str, html: str, *, require_patterns: bool = True)
         src_path = _TMPL_DIR / f"{slug}.html"
         if src_path.exists():
             src = src_path.read_text(encoding="utf-8")
-            # Force pattern check even if rendered text was passed
-            c = contract.CONTRACTS.get(slug, {})
-            pat_errs = []
-            for pat in c.get("required_template_patterns", []):
-                if not contract._has_pattern(src, pat):
-                    pat_errs.append(f"missing required data-wiring pattern: {pat}")
-            # also run full check on source for scaffolding
-            src_errs = [e for e in contract.check(slug, src) if "scaffolding" in e or "data-wiring" in e]
-            all_errs = pat_errs + src_errs
-            assert not all_errs, f"wiring/scaffolding violations in source for {slug}: {all_errs}"
+            errs = contract.check(slug, src)
+            assert not errs, f"wiring/scaffolding violations in source for {slug}: {errs}"

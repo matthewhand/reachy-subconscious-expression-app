@@ -18,6 +18,8 @@ We monkeypatch ``server.live_contracts.read_guardian_state`` and
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -48,7 +50,8 @@ def _state(engaged: bool, *, locked_on: bool = False,
         "guard_body_yaw": body_yaw,
         "guard_yaw_extent": yaw_extent,
         "since_ts": 0.0,
-        "updated_at": 0.0,
+        # Fresh heartbeat: a stale file now reads as offline (issue #56, C6).
+        "updated_at": time.time(),
     }
 
 
@@ -162,7 +165,7 @@ def test_status_reflects_engaged_true(client, monkeypatch):
     assert r.json() == {
         "guard_mode_engaged": True, "locked_on": False, "tracked_label": None,
         "body_yaw": None, "yaw_extent": None, "patrol_enabled": True,
-        "head_pitch": None}
+        "head_pitch": None, "label_blacklist": ["cat"]}
 
 
 def test_status_reflects_engaged_false(client, monkeypatch):
@@ -173,7 +176,7 @@ def test_status_reflects_engaged_false(client, monkeypatch):
     assert r.json() == {
         "guard_mode_engaged": False, "locked_on": False, "tracked_label": None,
         "body_yaw": None, "yaw_extent": None, "patrol_enabled": True,
-        "head_pitch": None}
+        "head_pitch": None, "label_blacklist": ["cat"]}
 
 
 def test_status_false_when_state_missing(client, monkeypatch):
@@ -185,7 +188,7 @@ def test_status_false_when_state_missing(client, monkeypatch):
     assert r.json() == {
         "guard_mode_engaged": False, "locked_on": False, "tracked_label": None,
         "body_yaw": None, "yaw_extent": None, "patrol_enabled": True,
-        "head_pitch": None}
+        "head_pitch": None, "label_blacklist": ["cat"]}
 
 
 def test_status_false_when_flag_absent(client, monkeypatch):
@@ -202,7 +205,7 @@ def test_status_false_when_flag_absent(client, monkeypatch):
     assert r.json() == {
         "guard_mode_engaged": False, "locked_on": False, "tracked_label": None,
         "body_yaw": None, "yaw_extent": None, "patrol_enabled": True,
-        "head_pitch": None}
+        "head_pitch": None, "label_blacklist": ["cat"]}
 
 
 # ---- /guard/status lock-on badge ---------------------------------------
@@ -216,7 +219,7 @@ def test_status_reports_lockon_with_label(client, monkeypatch):
     assert r.json() == {
         "guard_mode_engaged": True, "locked_on": True, "tracked_label": "person",
         "body_yaw": None, "yaw_extent": None, "patrol_enabled": True,
-        "head_pitch": None}
+        "head_pitch": None, "label_blacklist": ["cat"]}
 
 
 def test_status_lockon_without_label(client, monkeypatch):

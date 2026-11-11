@@ -19,11 +19,13 @@ import os
 import time
 from typing import Callable
 
-from ..core import live_contracts
-from ..core.capabilities import GUARD_WAKE_MODEL
+from ..core import live_contracts, user_settings
 from ..wakewords import armed_set as wake_armed_set
 from ..wakewords import registry as wakeword_registry
 from ..wakewords.registry import DEFAULT_WAKE
+
+ENV_WAKE_WORDS = "REACHY_WAKE_WORDS"
+ENV_WAKE_MODELS = "REACHY_WAKE_MODELS"
 
 log = logging.getLogger("guardian")
 
@@ -232,31 +234,14 @@ def _detections_have_person(detections) -> bool:
         return False
 
 
-# Default armed wake-word set. We arm the primary personas by default.
-# `hey_luna` is disabled by default (triggers too many false alarms).
-# `alexa` is the special Guard-mode ACTION wake-word (not a persona summon).
-# `stop` is the stop-word (not a persona summon) and is excluded here.
-# Override via the REACHY_WAKE_MODELS env var (CSV) or the Wake Words tab in
-# the WebUI (persisted to wake-armed.json); unknown names warn + skip,
-# all-unknown falls back to [DEFAULT_WAKE] so the listener always starts.
+# Default armed wake-word set (issue #111): only okay_nabu. Loading six
+# models cost ~27% of a core in motors-off Statue. Extra words (help,
+# guard, personas) stay selectable via the Wake Words tab, the
+# ``wake_words`` user setting, REACHY_WAKE_WORDS, or the legacy
+# REACHY_WAKE_MODELS env. Unknown names warn + skip; all-unknown falls
+# back to [DEFAULT_WAKE] so the listener always starts.
 DEFAULT_WAKE_MODELS: list[str] = [
-    DEFAULT_WAKE,           # okay_nabu  -> Nabu   (default)
-    "okay_computer",       # okay_computer -> Computer
-    "hey_mycroft",         # -> Mycroft
-    "hey_home_assistant",  # -> Casey
-    "choo_choo_homie",     # -> Homie
-    # M86 — `alexa` is armed as the Guard-mode ACTION wake-word (not a persona
-    # summon): saying it toggles the watchful patrol on/off. See
-    # capabilities.GUARD_WAKE_MODEL + Guardian._handle_guard_wake. It is
-    # deliberately NOT advertised as a persona in build_capability_announcement
-    # (mirrors how okay_computer is excluded as the help word).
-    GUARD_WAKE_MODEL,      # alexa -> Guard mode (action, not a persona)
-    # NOTE: `hey_monster` (-> Boris) is intentionally NOT armed. Its bundled
-    # .tflite is incompatible with the microWakeWord runtime (pymicro_wakeword)
-    # — every audio chunk raises `ValueError: can only convert an array of size
-    # 1 to a Python scalar` (output tensor size != 1), so it can never fire and
-    # floods the log. Boris stays selectable manually on the Personas tab;
-    # re-arm once a working model ships (tracked in STATUS M67 notes).
+    DEFAULT_WAKE,           # okay_nabu  -> Nabu
 ]
 
 
@@ -264,23 +249,25 @@ def resolve_wake_models(
     env_value: str | None = None,
     available: dict | None = None,
 ) -> list[str]:
-    """Resolve the armed wake-model list. Precedence (M67):
+    """Resolve the armed wake-model list. Precedence (M67 + issue #111):
 
         file-backed armed-set (``wakewords.armed_set``, WebUI-managed)
-          > ``REACHY_WAKE_MODELS`` env (CSV)
-          > ``DEFAULT_WAKE_MODELS``
+          > user setting ``wake_words``
+          > ``REACHY_WAKE_WORDS`` env (CSV)
+          > ``REACHY_WAKE_MODELS`` env (legacy CSV alias)
+          > ``DEFAULT_WAKE_MODELS`` (okay_nabu only)
 
     Respects the chosen "library" (micro/open) from armed-set: only models
     for the current library are returned (via filtered list_models).
 
     The file override is validated + default-first ordered by
     ``armed_set.armed_override``; an unusable file (absent / corrupt / no
-    valid names) falls through to the historical env chain. Env parsing:
-    empty / unset → ``DEFAULT_WAKE_MODELS``; unknown names log WARN and are
-    dropped; if every name is unknown, falls back to ``[DEFAULT_WAKE]`` so
-    the listener can still start (better one model than none). Passing an
-    explicit ``env_value`` (tests) skips the file override — it asks
-    specifically for the env-parse behaviour.
+    valid names) falls through. Env parsing: empty / unset →
+    ``DEFAULT_WAKE_MODELS``; unknown names log WARN and are dropped; if
+    every name is unknown, falls back to ``[DEFAULT_WAKE]`` so the
+    listener can still start. Passing an explicit ``env_value`` (tests)
+    skips the file override and the user setting — it asks specifically
+    for the env-parse behaviour.
     """
     lib = wake_armed_set.effective_library()
     if env_value is None:
@@ -292,7 +279,17 @@ def resolve_wake_models(
             file_set = None
         if file_set is not None:
             return file_set
-        env_value = os.environ.get("REACHY_WAKE_MODELS", "")
+        try:
+            setting = user_settings.get("wake_words")
+        except Exception:
+            setting = None
+        if isinstance(setting, str) and setting.strip():
+            env_value = setting
+        else:
+            env_value = (
+                os.environ.get(ENV_WAKE_WORDS, "")
+                or os.environ.get(ENV_WAKE_MODELS, "")
+            )
     raw = [tok.strip() for tok in env_value.split(",") if tok.strip()]
     if not raw:
         # default also filtered by library
@@ -306,9 +303,15 @@ def resolve_wake_models(
                           "using requested set as-is")
             return raw
     known = set(available.keys())
+    broken = wake_armed_set.BROKEN_MODELS
     valid: list[str] = []
     for name in raw:
-        if name in known:
+        if name in broken:
+            log.warning(
+                "REACHY_WAKE_MODELS: known-broken model %r — skipping (%s)",
+                name, broken[name],
+            )
+        elif name in known:
             valid.append(name)
         else:
             log.warning(

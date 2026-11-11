@@ -547,8 +547,12 @@ def test_lifecycle_lock_is_reentrant(queue):
     spawned = []
 
     class _FakeThread:
-        def __init__(self, *a, **k): pass
-        def start(self): spawned.append(True)
+        def __init__(self, *a, name=None, **k): self.name = name
+        # Count only the subconscious spawn: wake() also starts helper
+        # threads (e.g. guardian-chat-volume) that are not under test here.
+        def start(self):
+            if self.name == "subconscious":
+                spawned.append(True)
         def is_alive(self): return False
 
     class _FakeService:
@@ -682,9 +686,9 @@ def lc_paths(tmp_path, monkeypatch):
     # isolate both to tmp — otherwise these tests pick up ambient machine state.
     # Module-level Paths, computed at import from persistent_path(), so setenv
     # wouldn't take — patch the attributes. The boot file is pinned to an
-    # explicit 'awake' (not left missing): the default is now 'disabled', and a
-    # disabled/sleep boot would suppress the announce + sleep, breaking the
-    # awake-boot assertions here. Listening left default (on).
+    # explicit 'awake' (not left missing): the default is now 'statue' (no boot
+    # chat, issue #48), and a statue/disabled/sleep boot would break the
+    # awake-boot (auto-chat + announce) assertions here. Listening left default (on).
     from reachy_subconscious_expression_app.guard import boot as _boot
     from reachy_subconscious_expression_app.behaviours import listening as _listening
     boot_file = tmp_path / "guard-on-boot"
@@ -1363,9 +1367,11 @@ def test_inactivity_loop_defers_sleep_while_chat_active(queue, monkeypatch):
     monkeypatch.setattr(g, "last_user_event_age", lambda: 9999.0)
 
     slept: list[str] = []
-    touched: list[bool] = []
-    monkeypatch.setattr(g, "sleep", lambda reason="": slept.append(reason))
-    monkeypatch.setattr(g, "touch_activity", lambda: touched.append(True))
+    ticks: list[bool] = []
+    monkeypatch.setattr(g, "sleep", lambda reason="", lock=None: slept.append(reason))
+    real_limit = g._return_to_sleep_s
+    monkeypatch.setattr(g, "_return_to_sleep_s",
+                        lambda: ticks.append(True) or real_limit())
 
     chat = {"active": True}
     monkeypatch.setattr(g, "_chat_active", lambda: chat["active"])
@@ -1373,14 +1379,12 @@ def test_inactivity_loop_defers_sleep_while_chat_active(queue, monkeypatch):
     t = threading.Thread(target=g._inactivity_loop, daemon=True)
     t.start()
     try:
-        # Load-tolerance (overnight-gate flake class): the old fixed-sleep window
-        # raced a starved daemon thread. Wait for PROOF the loop iterated while
-        # chat was active (touch_activity is called every tick on the chat-active
-        # path), THEN assert it did NOT sleep mid-chat. The negative keeps its
-        # teeth: if the conv-active defer regresses, `slept` becomes non-empty
-        # before `touched`.
-        assert _wait_until(lambda: bool(touched)), \
-            "activity clock not kept fresh during chat"
+        # Proof the loop iterated while chat was active (the return-to-sleep
+        # threshold is read every tick). Do not reset the activity clock on
+        # those ticks — only a real chat turn does. Still must not sleep
+        # mid-chat.
+        assert _wait_until(lambda: bool(ticks)), \
+            "inactivity loop did not tick during chat"
         assert slept == [], "guardian slept mid-chat"
 
         # Chat ends — within an idle window it should now sleep. Poll until it

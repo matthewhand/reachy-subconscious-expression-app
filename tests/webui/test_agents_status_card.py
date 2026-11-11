@@ -50,7 +50,7 @@ def test_card_grey_not_configured_when_no_agent(client, isolated_agent_state):
 
 def test_card_green_ready_when_hermes_configured(client, isolated_agent_state,
                                                  monkeypatch):
-    monkeypatch.setenv(HERMES_URL_ENV, "http://10.0.0.30")
+    monkeypatch.setenv(HERMES_URL_ENV, "http://hermes.example")
     r = client.get("/agents")
     badge = _badge(r.text)
     assert ">ready<" in badge
@@ -92,7 +92,7 @@ def test_card_verdict_matches_routing_board_row(client, isolated_agent_state,
                                                 monkeypatch):
     """Equal output: the card's probe context is byte-equal to the agents
     row the Overview routing board renders."""
-    monkeypatch.setenv(HERMES_URL_ENV, "http://10.0.0.30")
+    monkeypatch.setenv(HERMES_URL_ENV, "http://hermes.example")
     board_row = next(r for r in routing_mod.build_routing_board()
                      if r["engine"] == "agents")
     assert routing_mod.probe_row("agents") == board_row

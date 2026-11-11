@@ -41,10 +41,11 @@ from .. import activations as _activations
 # ---------- M50.5 — ambient-noise history (time series) ------------------
 #
 # The M50.1 publisher only writes a point-in-time snapshot; M50.5 adds a
-# bounded in-memory deque (HISTORY_MAXLEN entries ≈ 5 h at 5 s cadence)
-# that the publisher rewrites WHOLE to a tmpfs JSON file every tick. This
-# endpoint reads that snapshot + filters by ``since_s`` so the Signals
-# tab can render a real time-series chart.
+# time-windowed deque (HISTORY_WINDOW_S = 1 h) that the publisher
+# rewrites WHOLE to a tmpfs JSON file every tick. This endpoint reads
+# that snapshot + filters by ``since_s`` so the Signals tab can render
+# a real time-series chart. Request cap is still 5 h; retained rows
+# are the 1 h window (#46 item 2).
 #
 # History was originally a SD-card-resident append-JSONL; rewritten
 # 2026-05-17 per user correction "the serverside should just be in
@@ -55,7 +56,7 @@ from .. import activations as _activations
 # thresholds, samples[]}`) is unchanged.
 
 _AMBIENT_HISTORY_DEFAULT_SINCE_S = 3600   # 1 h
-_AMBIENT_HISTORY_MAX_SINCE_S = 18000      # 5 h — matches the publisher cap
+_AMBIENT_HISTORY_MAX_SINCE_S = 18000      # 5 h request cap; publisher keeps 1 h
 
 
 class _AmbientHistorySample(BaseModel):
@@ -227,10 +228,71 @@ def register(app) -> None:
     async def health() -> dict:
         return {"ok": True, "ts": time.time()}
 
+    @app.get("/debug/statue_peek", tags=["state"], dependencies=_FAMILY)
+    async def statue_peek_view() -> JSONResponse:
+        """Issue #89 — read-only peek-view check (metrics only, never images).
+
+        Returns the configured peek pose plus the last guardian occlusion
+        report (and, if a published camera JPEG exists and can be decoded,
+        a fresh analysis of that frame). Never writes or returns image bytes.
+        """
+        from ...guardian import statue_peek
+        pose = statue_peek.pose_view()
+        last = statue_peek.read_peek_view() or {}
+        published = live_contracts.read_camera_frame()
+        live = statue_peek.analyze_published_jpeg(published) if published else None
+        report = live or last
+        return JSONResponse({
+            "pose": pose,
+            "occluded": report.get("occluded") if report else None,
+            "bottom_uniformity": report.get("bottom_uniformity") if report else None,
+            "bottom_std": report.get("bottom_std") if report else None,
+            "frame": "published" if published else "missing",
+            "source": "live_frame" if live else ("last_check" if last else None),
+            "defaults": {
+                "yaw_deg": statue_peek.DEFAULT_YAW_DEG,
+                "pitch_deg": statue_peek.DEFAULT_PITCH_DEG,
+                "roll_deg": statue_peek.DEFAULT_ROLL_DEG,
+                "ease_s": statue_peek.DEFAULT_EASE_S,
+                "hold_s": statue_peek.DEFAULT_HOLD_S,
+            },
+        })
+
+    @app.get("/debug/camera_dash", tags=["state"], dependencies=_FAMILY)
+    async def camera_dash_view() -> JSONResponse:
+        """Issue #100 — read-only Camera pane snapshot (numbers, no images)."""
+        from .. import camera_dash as dash
+        return JSONResponse(dash.build_camera_dash(
+            S._safe(S._state_guardian),
+            S._safe(S._state_subconscious),
+        ))
+
+    @app.get("/robot-3d/mesh-index", tags=["state"])
+    async def robot_3d_mesh_index() -> JSONResponse:
+        """Issue #105 — whether the vendored STL meshes are on disk.
+
+        ``*.stl`` is gitignored, so /glance must not 404-spam missing files.
+        Always 200. Names only — never image bytes or home paths.
+        """
+        mesh_dir = Path(__file__).resolve().parent.parent / "static" / "robot-3d" / "meshes"
+        files: list[str] = []
+        if mesh_dir.is_dir():
+            files = sorted(
+                p.name for p in mesh_dir.iterdir()
+                if p.suffix.lower() == ".stl" and p.is_file()
+            )
+        return JSONResponse({
+            "ok": True,
+            "available": len(files) >= 1,
+            "count": len(files),
+            "files": files,
+        })
+
     # NOTE: no return annotations on the two response_model routes below —
     # the models live on the server module (S.*) which isn't resolvable from
     # this module's globals; `response_model=` carries the schema instead.
-    @app.get("/state", response_model=S.StateResponse, tags=["state"])
+    @app.get("/state", response_model=S.StateResponse, tags=["state"],
+             dependencies=_FAMILY)  # issue #56 (C3)
     async def state_aggregator():
         """M49.4 — one-call snapshot of the live system state.
 
@@ -263,6 +325,10 @@ def register(app) -> None:
             conv_backend=S._safe(S._state_conv_backend),
             transcript=S._safe(S._state_transcript, default=[]) or [],
             audio=S._safe(S._state_audio),
+            processing_scope=S._safe(S._state_processing_scope),
+            processing_plan=S._safe(S._state_processing_plan, default={}) or {},
+            think_cue=S._safe(S._state_think_cue),
+            voice_path=S._safe(S._state_voice_path) or "local (configured)",
         )
 
     # ---------- M59.2 — transcript + categorisation feed ---------------------
@@ -273,7 +339,8 @@ def register(app) -> None:
     # independently. `model_id` is the currently-selected expression LLM so
     # the UI can show which model produced the categorisations.
 
-    @app.get("/transcript", response_model=S.TranscriptResponse, tags=["state"])
+    @app.get("/transcript", response_model=S.TranscriptResponse, tags=["state"],
+             dependencies=_FAMILY)  # issue #56 (C3): household speech
     async def transcript_feed(
         since_s: float | None = Query(
             None, description="Keep only events within the last N seconds."
@@ -383,6 +450,7 @@ def register(app) -> None:
         "/ambient_noise/history",
         response_model=_AmbientHistoryResponse,
         tags=["state"],
+        dependencies=_FAMILY,  # issue #67: reveals when the room is occupied
         responses={400: _ERR_400},
     )
     async def ambient_noise_history(
@@ -391,8 +459,9 @@ def register(app) -> None:
             ge=1, le=_AMBIENT_HISTORY_MAX_SINCE_S,
             description=(
                 "How far back to return samples, in seconds. Default 3600 (1 h),"
-                f" capped at {_AMBIENT_HISTORY_MAX_SINCE_S} (5 h — matches the"
-                " publisher's in-memory deque cap)."
+                f" request-capped at {_AMBIENT_HISTORY_MAX_SINCE_S} (5 h)."
+                " The publisher retains 1 h; a larger since_s still returns"
+                " those rows (it is a lower-bound filter, not a required span)."
             ),
         ),
     ) -> _AmbientHistoryResponse:

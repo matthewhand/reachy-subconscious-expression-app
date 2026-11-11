@@ -25,7 +25,7 @@ def test_limiter_allows_below_threshold(monkeypatch):
     )
     lim = SlidingWindowLimiter()
     for i in range(10):
-        allowed, count, limit, retry = lim.check("ha", "192.168.1.50")
+        allowed, count, limit, retry = lim.check("ha", "192.0.2.50")
         assert allowed is True, f"request {i+1} unexpectedly denied"
         assert limit == 10
         assert retry == 0
@@ -39,8 +39,8 @@ def test_limiter_denies_above_threshold(monkeypatch):
     )
     lim = SlidingWindowLimiter()
     for _ in range(10):
-        lim.check("ha", "192.168.1.50")
-    allowed, count, limit, retry = lim.check("ha", "192.168.1.50")
+        lim.check("ha", "192.0.2.50")
+    allowed, count, limit, retry = lim.check("ha", "192.0.2.50")
     assert allowed is False
     assert count == 11
     assert limit == 10
@@ -55,10 +55,10 @@ def test_limiter_different_sources_isolated(monkeypatch):
     )
     lim = SlidingWindowLimiter()
     for _ in range(10):
-        assert lim.check("ha", "192.168.1.50")[0] is True
+        assert lim.check("ha", "192.0.2.50")[0] is True
     # Different source — fresh bucket.
     for i in range(10):
-        allowed, _, _, _ = lim.check("agent", "192.168.1.50")
+        allowed, _, _, _ = lim.check("agent", "192.0.2.50")
         assert allowed is True, f"source=agent request {i+1} denied"
 
 
@@ -69,10 +69,10 @@ def test_limiter_different_ips_isolated(monkeypatch):
     )
     lim = SlidingWindowLimiter()
     for _ in range(5):
-        lim.check("ha", "192.168.1.50")
-    assert lim.check("ha", "192.168.1.50")[0] is False
+        lim.check("ha", "192.0.2.50")
+    assert lim.check("ha", "192.0.2.50")[0] is False
     # Same source from a different IP — fresh bucket.
-    assert lim.check("ha", "192.168.1.51")[0] is True
+    assert lim.check("ha", "192.0.2.51")[0] is True
 
 
 def test_limiter_env_default(monkeypatch):
@@ -103,7 +103,7 @@ def test_is_localhost():
     assert is_localhost("127.0.0.1") is True
     assert is_localhost("::1") is True
     assert is_localhost("localhost") is True
-    assert is_localhost("192.168.1.50") is False
+    assert is_localhost("192.0.2.50") is False
     assert is_localhost("") is False
     assert is_localhost(None) is False
 
@@ -168,7 +168,7 @@ def test_enforce_mode_429_after_eleventh(client, monkeypatch):
     # uses to read the client host. (The TestClient's transport always
     # presents `testclient`; this is the cleanest seam.)
     from reachy_subconscious_expression_app.webui import rate_limit as rl
-    monkeypatch.setattr(rl, "client_ip", lambda req: "192.168.1.123")
+    monkeypatch.setattr(rl, "client_ip", lambda req: "192.0.2.123")
 
     for i in range(10):
         r = _post_notify(client, "ha")
@@ -179,7 +179,7 @@ def test_enforce_mode_429_after_eleventh(client, monkeypatch):
     assert body["ok"] is False
     assert "rate limited" in body["error"]
     assert "source=ha" in body["error"]
-    assert "ip=192.168.1.123" in body["error"]
+    assert "ip=192.0.2.123" in body["error"]
     assert body["hint"].startswith("Burst your sends")
     # Retry-After header in seconds.
     retry = r.headers.get("retry-after")
@@ -193,7 +193,7 @@ def test_enforce_mode_different_sources_independent(client, monkeypatch):
     monkeypatch.setenv("REACHY_RATE_LIMIT_MODE", "enforce")
     monkeypatch.setenv("REACHY_NOTIFY_RATE_LIMIT_PER_MIN", "10")
     from reachy_subconscious_expression_app.webui import rate_limit as rl
-    monkeypatch.setattr(rl, "client_ip", lambda req: "192.168.1.123")
+    monkeypatch.setattr(rl, "client_ip", lambda req: "192.0.2.123")
 
     for _ in range(10):
         assert _post_notify(client, "ha").status_code == 200

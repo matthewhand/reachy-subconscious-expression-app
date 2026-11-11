@@ -204,22 +204,53 @@ class Backend:
 
 
 def _selected_backend() -> str:
-    """Resolve currently-selected conv backend from env, default 'huggingface'."""
+    """Resolve currently-selected conv backend from env or provider_mode."""
+    conv_backend = (os.environ.get("CONVERSATION_BACKEND") or "").strip().lower()
+    if conv_backend in ("local", "local_pipeline"):
+        return "local"
+    try:
+        from ..core.provider_mode import desired_llm_backend
+        desired = (desired_llm_backend() or "").strip().lower()
+        if desired in ("local", "local_pipeline"):
+            return "local"
+        if desired:
+            return desired
+    except Exception:
+        pass
     return (os.environ.get("BACKEND_PROVIDER") or "huggingface").strip().lower()
 
 
 def backends() -> list[Backend]:
     sel = _selected_backend()
+    try:
+        from ..conversation import remote_stt
+        local_label = f"Local Pipeline ({remote_stt.primary_label()} + LiteLLM + Breeze)"
+        local_notes = remote_stt.stack_notes()
+    except Exception:
+        local_label = "Local Pipeline (STT + LiteLLM + Breeze)"
+        local_notes = (
+            "100% local LAN stack: configurable STT, LiteLLM, and Breeze TTS. "
+            "Zero Hugging Face cloud dependency."
+        )
     return [
+        Backend(
+            name="local", label=local_label,
+            needs_key=False, on_device=True, selected=(sel == "local"),
+            notes=local_notes,
+        ),
         Backend(
             name="huggingface", label="Hugging Face (deployed)",
             needs_key=False, on_device=False, selected=(sel == "huggingface"),
-            notes="Free; uses HF's hosted realtime server. Default."
+            notes="Hosted HF realtime. Uses HF_TOKEN only (classic hf_…; "
+                  "oauth hub-cache tokens 401)."
         ),
         Backend(
-            name="openai", label="OpenAI Realtime",
+            name="openai", label="OpenAI-compatible Realtime",
             needs_key=True, on_device=False, selected=(sel == "openai"),
-            notes="gpt-realtime-2. Requires OPENAI_API_KEY."
+            notes="Stock OpenAI Realtime path. OPENAI_API_KEY here is a "
+                  "LiteLLM proxy bearer and MUST be paired with "
+                  "OPENAI_BASE_URL — not an api.openai.com key. Live "
+                  "deploy uses Hugging Face, not this backend."
         ),
         Backend(
             name="gemini", label="Gemini Live",
@@ -274,6 +305,14 @@ def tools_by_thread() -> dict[str, list[Tool]]:
                  "Toggle the head-track loop (M18)."),
             Tool("sleep", "sleep(reason: str)", "🤖",
                  "Tear down conscious + subconscious; wake via wake-word."),
+            Tool("delegate_to_hermes_core", "delegate_to_hermes_core(task: str) -> dict", "🔀",
+                 "Core Hermes (HERMES_CORE_URL) with 10 MCP tools (OpenSwarm, Home Assistant, Notion, Asana, WordPress, VirusTotal, WolframAlpha, Brave search, Kanban, Notes)."),
+            Tool("delegate_to_hermes_secondary", "delegate_to_hermes_secondary(task: str) -> dict", "🔀",
+                 "Secondary Hermes (HERMES_SECONDARY_URL) for auxiliary / legacy DevOps automation."),
+            Tool("delegate_to_agent", "delegate_to_agent(task: str) -> dict", "🔀",
+                 "Delegate to active background AI agent (synchronous await)."),
+            Tool("submit_agent_task", "submit_agent_task(task: str) -> dict", "🔀",
+                 "Submit task asynchronously to active agent (spoken notification upon completion)."),
         ],
         "subconscious": [
             Tool("drain_desires_queue", "drain_desires_queue()", "🤖",
@@ -405,9 +444,10 @@ def signals_snapshot() -> dict:
     current_state: str | None = "unknown"
     try:
         from reachy_subconscious_expression_app.core.live_contracts import (
-            read_guardian_state,
+            read_live_guardian_state,
         )
-        gs = read_guardian_state()
+        # Issue #56 (C6): stale / stopped guardian → "unknown" (offline).
+        gs = read_live_guardian_state()
         if isinstance(gs, dict) and gs.get("state"):
             current_state = str(gs["state"])
         else:

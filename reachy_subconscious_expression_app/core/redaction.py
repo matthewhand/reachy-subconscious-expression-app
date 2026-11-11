@@ -1,94 +1,61 @@
-"""Credential redaction helpers for debug output and logging.
+"""Redact known credential fields and token shapes in diagnostic output."""
 
-Prevents accidental token/key leakage in logs, print statements, and error messages.
-"""
+from __future__ import annotations
 
 import re
 from typing import Any
 
-
-# Patterns for common credential formats
-_TOKEN_PATTERNS = [
-    (re.compile(r'\b(sk-[a-zA-Z0-9]{20,})\b'), 'sk-REDACTED'),  # OpenAI keys
-    (re.compile(r'\b(hf_[a-zA-Z0-9]{30,})\b'), 'hf_REDACTED'),  # HuggingFace tokens
-    (re.compile(r'\b(ghp_[a-zA-Z0-9]{36,})\b'), 'ghp_REDACTED'),  # GitHub tokens
-    (re.compile(r'\b(gho_[a-zA-Z0-9]{36,})\b'), 'gho_REDACTED'),  # GitHub OAuth
-    (re.compile(r'\b(AIza[a-zA-Z0-9_-]{35})\b'), 'AIza-REDACTED'),  # Google API keys
-    (re.compile(r'\b(eyJ[a-zA-Z0-9_-]{20,}\.eyJ[a-zA-Z0-9_-]{20,}\.[a-zA-Z0-9_-]{20,})\b'), 
-     'JWT-REDACTED'),  # JWT tokens
-]
-
-# Field names that should always be redacted when printing dicts
-_SENSITIVE_KEYS = {
-    'api_key', 'apikey', 'token', 'bearer', 'password', 'secret',
-    'key', 'authorization', 'auth', 'credentials', 'credential',
-    'private_key', 'access_token', 'refresh_token',
-}
+_TOKEN_PATTERNS = (
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"), "sk-REDACTED"),
+    (re.compile(r"\bhf_[A-Za-z0-9]{30,}\b"), "hf_REDACTED"),
+    (re.compile(r"\bghp_[A-Za-z0-9]{36,}\b"), "ghp_REDACTED"),
+    (re.compile(r"\bgho_[A-Za-z0-9]{36,}\b"), "gho_REDACTED"),
+    (re.compile(r"\bAIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])"), "AIza-REDACTED"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\b"),
+     "JWT-REDACTED"),
+)
+_CREDENTIAL_CONTAINERS = {"auth", "credential", "credentials"}
+_SECRET_FIELDS = {"key", "pass", "passwd"}
+_SECRET_SUFFIXES = (
+    "apikey", "authorization", "bearer", "password", "privatekey", "secret", "token",
+)
 
 
 def redact_tokens(text: str) -> str:
-    """Redact common token patterns from a string.
-    
-    Args:
-        text: Input string that may contain tokens
-        
-    Returns:
-        String with tokens replaced by placeholders
-        
-    Example:
-        >>> redact_tokens("Token: sk-abc123def456...")
-        "Token: sk-REDACTED"
-    """
-    result = text
+    """Replace known credential patterns before a diagnostic is printed."""
     for pattern, replacement in _TOKEN_PATTERNS:
-        result = pattern.sub(replacement, result)
-    return result
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def _redact_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        return redact_dict(value)
+    if isinstance(value, list):
+        return [_redact_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_redact_value(item) for item in value)
+    if isinstance(value, str):
+        return redact_tokens(value)
+    return value
 
 
 def redact_dict(data: dict[str, Any]) -> dict[str, Any]:
-    """Recursively redact sensitive values from a dictionary.
-    
-    Args:
-        data: Dictionary that may contain sensitive fields
-        
-    Returns:
-        New dictionary with sensitive values replaced by "[REDACTED]"
-        
-    Example:
-        >>> redact_dict({"url": "http://api.com", "api_key": "sk-secret"})
-        {"url": "http://api.com", "api_key": "[REDACTED]"}
-    """
+    """Copy a diagnostic dictionary, masking credentials and keeping other fields."""
     redacted = {}
     for key, value in data.items():
-        key_lower = key.lower().replace('_', '').replace('-', '')
-        if any(sensitive in key_lower for sensitive in _SENSITIVE_KEYS):
-            redacted[key] = "[REDACTED]" if value else value
-        elif isinstance(value, dict):
+        field = re.sub(r"[^a-z0-9]", "", str(key).casefold())
+        if field in _CREDENTIAL_CONTAINERS and isinstance(value, dict):
             redacted[key] = redact_dict(value)
-        elif isinstance(value, str):
-            redacted[key] = redact_tokens(value)
+        elif (field in _CREDENTIAL_CONTAINERS or field in _SECRET_FIELDS
+              or field.endswith(_SECRET_SUFFIXES)):
+            redacted[key] = "[REDACTED]" if value else value
         else:
-            redacted[key] = value
+            redacted[key] = _redact_value(value)
     return redacted
 
 
 def safe_repr(obj: Any, max_length: int = 200) -> str:
-    """Safe representation of an object with token redaction and length limit.
-    
-    Args:
-        obj: Object to represent
-        max_length: Maximum string length before truncation
-        
-    Returns:
-        String representation with tokens redacted and length limited
-    """
-    if isinstance(obj, dict):
-        obj = redact_dict(obj)
-    
-    text = repr(obj)
-    text = redact_tokens(text)
-    
-    if len(text) > max_length:
-        text = text[:max_length] + "..."
-    
-    return text
+    """Format a diagnostic value and redact it before applying a length cap."""
+    text = redact_tokens(repr(_redact_value(obj)))
+    return text[:max_length] + "..." if len(text) > max_length else text

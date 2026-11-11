@@ -60,6 +60,7 @@ def register(app) -> None:
         # The sticky patrol on/off flag so the Guard tab's patrol toggle reflects
         # the live state (defaults True — automatic panning on — when unset).
         from ...core import live_contracts
+        from ...guardian.guard_config import _guard_label_blacklist
         return JSONResponse({
             "guard_mode_engaged": S._guard_mode_engaged(),
             "locked_on": locked_on,
@@ -70,4 +71,6 @@ def register(app) -> None:
             # The commanded head-pitch override (degrees) or null when the sweep
             # controls the head. Open-loop: the commanded target, not a readback.
             "head_pitch": live_contracts.read_head_pitch(),
+            # Issue #43 — labels suppressed for announce/lock-on (inspectable).
+            "label_blacklist": sorted(_guard_label_blacklist()),
         })

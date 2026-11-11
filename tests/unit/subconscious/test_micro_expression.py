@@ -17,6 +17,7 @@ from reachy_subconscious_expression_app.subconscious.micro_expression import (
     DEFAULT_MICRO_EXPR_INTERVAL_S,
     MICRO_EXPRESSION_ROTATION,
     MICRO_EXPR_INTERVAL_ENV,
+    MICRO_HEAD_PRIMITIVE,
     MicroExpressionEmitter,
 )
 
@@ -86,8 +87,8 @@ def test_fires_once_when_engaged_idle_not_suppressed_interval_elapsed(monkeypatc
     assert len(enqueued) == 1
     d = enqueued[0]
     assert isinstance(d, MotionDesire)
-    # Carries exactly one primitive, drawn from the rotation.
-    assert d.primitives and d.primitives[0] in ROTATION_NAMES
+    # Issue #77: always the small generated head-only nod.
+    assert d.primitives == [MICRO_HEAD_PRIMITIVE]
     # Small warm acknowledging beat per the design.
     assert d.source == "ambient"
     assert d.intent == "acknowledge"
@@ -201,7 +202,7 @@ def test_env_override_interval_respected(monkeypatch):
 # ---- weighted rotation ----------------------------------------------------
 
 def test_weighted_rotation_favours_uh_huh_tilt(monkeypatch):
-    """The selector is handed all three names with uh_huh_tilt weighted heaviest."""
+    """Issue #77: the rotation selector is no longer consulted; head-only marker."""
     monkeypatch.delenv(MICRO_EXPR_INTERVAL_ENV, raising=False)
     clock = FakeClock()
     enqueued: list[MotionDesire] = []
@@ -210,18 +211,10 @@ def test_weighted_rotation_favours_uh_huh_tilt(monkeypatch):
 
     em.step()  # seed
     clock.advance(DEFAULT_MICRO_EXPR_INTERVAL_S + 0.1)
-    em.step()  # fires, calling the selector once
+    em.step()
 
-    assert len(sel.calls) == 1
-    names, weights = sel.calls[0]
-    # All three listening moves are offered.
-    assert set(names) == {"uh_huh_tilt", "simple_nod", "side_glance_flick"}
-    assert "uh_huh_tilt" in names
-    # uh_huh_tilt carries the single largest weight.
-    by_name = dict(zip(names, weights))
-    assert by_name["uh_huh_tilt"] == max(weights)
-    assert by_name["uh_huh_tilt"] > by_name["simple_nod"]
-    assert by_name["uh_huh_tilt"] > by_name["side_glance_flick"]
+    assert sel.calls == []
+    assert enqueued and enqueued[0].primitives == [MICRO_HEAD_PRIMITIVE]
 
 
 def test_rotation_constant_shape_and_primary():
@@ -256,8 +249,9 @@ def test_selector_exception_is_swallowed(monkeypatch):
 
     em.step()  # seed
     clock.advance(DEFAULT_MICRO_EXPR_INTERVAL_S + 0.1)
-    em.step()  # selector raises — must be swallowed, nothing enqueued
-    assert enqueued == []
+    em.step()  # selector unused (#77); still fires the head-only marker
+    assert len(enqueued) == 1
+    assert enqueued[0].primitives == [MICRO_HEAD_PRIMITIVE]
 
 
 def test_enqueue_exception_is_swallowed(monkeypatch):
@@ -280,10 +274,6 @@ def test_enqueue_exception_is_swallowed(monkeypatch):
     em.step()  # seed
     clock.advance(DEFAULT_MICRO_EXPR_INTERVAL_S + 0.1)
     em.step()  # enqueue raises — must be swallowed (no exception propagates)
-    # The raise came from enqueue, not an early bail-out: the emitter ran the
-    # whole pipeline (it consulted the selector to pick a micro-expression)
-    # before the exception was swallowed.
-    assert len(selector.calls) >= 1
 
 
 def test_enqueue_failure_does_not_consume_interval(monkeypatch):
@@ -343,7 +333,7 @@ from reachy_subconscious_expression_app.subconscious.micro_expression import (
 )
 
 
-@pytest.fixture()
+@pytest.fixture(autouse=True)
 def _mood_isolation(tmp_path, monkeypatch):
     """Hermetic toggle + recency files; default env tunables."""
     monkeypatch.setattr(
@@ -419,12 +409,8 @@ def test_toggle_off_pins_exact_rotation_behaviour(_mood_isolation):
     em.step()  # seed
     _fire(em, clock)
 
-    # Selector saw exactly the rotation, in order, with its weights.
-    assert sel.calls == [(
-        [n for n, _w in MICRO_EXPRESSION_ROTATION],
-        [w for _n, w in MICRO_EXPRESSION_ROTATION],
-    )]
-    # The desire is pinned to today's exact shape.
+    # Issue #77: mood off still uses the head-only marker, not the rotation.
+    assert sel.calls == []
     assert len(enqueued) == 1
     d = enqueued[0]
     assert d.source == "ambient"
@@ -432,7 +418,7 @@ def test_toggle_off_pins_exact_rotation_behaviour(_mood_isolation):
     assert d.prosody == "warm"
     assert d.intensity == pytest.approx(0.2)
     assert d.duration_hint_s == pytest.approx(0.6)
-    assert d.primitives == ["uh_huh_tilt"]
+    assert d.primitives == [MICRO_HEAD_PRIMITIVE]
 
 
 def test_default_gate_is_the_persistent_toggle_off_by_default(_mood_isolation):
@@ -448,8 +434,8 @@ def test_default_gate_is_the_persistent_toggle_off_by_default(_mood_isolation):
     )
     em.step()
     _fire(em, clock)
-    assert len(sel.calls) == 1
-    assert enqueued and enqueued[0].primitives[0] in ROTATION_NAMES
+    assert sel.calls == []
+    assert enqueued and enqueued[0].primitives == [MICRO_HEAD_PRIMITIVE]
 
 
 # -- toggle ON: distribution shifts toward the mood pool -----------------------
@@ -477,16 +463,9 @@ def test_pinned_mood_shifts_pick_distribution(_mood_isolation):
 
     picks = [d.primitives[0] for d in enqueued]
     assert len(picks) == 200
-    # Every single pick came from the mood pool...
-    assert set(picks) <= set(pool)
-    # ...the rotation path never ran...
+    # Issue #77: mood on does NOT pull the full emotion/dance pool.
+    assert set(picks) == {MICRO_HEAD_PRIMITIVE}
     assert sel.calls == []
-    # ...and the distribution actually shifted: names the rotation could
-    # never produce dominate (the excited pool is mostly non-rotation moves).
-    outside_rotation = [n for n in picks if n not in ROTATION_NAMES]
-    assert len(outside_rotation) > 100
-    # Weighted-RANDOM, not argmax: a healthy spread of distinct picks.
-    assert len(set(picks)) >= 5
 
 
 def test_mood_pick_desire_keeps_the_ambient_contract(_mood_isolation):
@@ -508,7 +487,7 @@ def test_mood_pick_desire_keeps_the_ambient_contract(_mood_isolation):
     assert d.prosody == "warm"
     assert d.intensity == pytest.approx(0.2)
     assert d.duration_hint_s == pytest.approx(0.6)
-    assert len(d.primitives) == 1
+    assert d.primitives == [MICRO_HEAD_PRIMITIVE]
 
     # And the throttle re-anchors: an immediate next tick must not fire.
     clock.advance(0.1)
@@ -533,9 +512,9 @@ def test_mood_read_failure_falls_back_to_rotation(_mood_isolation):
     )
     em.step()
     _fire(em, clock)
-    assert len(sel.calls) == 1            # rotation selector ran
-    assert len(enqueued) == 1             # and still fired exactly once
-    assert enqueued[0].primitives[0] in ROTATION_NAMES
+    assert sel.calls == []
+    assert len(enqueued) == 1
+    assert enqueued[0].primitives == [MICRO_HEAD_PRIMITIVE]
 
 
 def test_mood_gate_failure_reads_as_off(_mood_isolation):
@@ -554,8 +533,8 @@ def test_mood_gate_failure_reads_as_off(_mood_isolation):
     )
     em.step()
     _fire(em, clock)
-    assert len(sel.calls) == 1
-    assert enqueued and enqueued[0].primitives[0] in ROTATION_NAMES
+    assert sel.calls == []
+    assert enqueued and enqueued[0].primitives == [MICRO_HEAD_PRIMITIVE]
 
 
 def test_empty_mood_pool_falls_back_to_rotation(_mood_isolation):
@@ -570,8 +549,8 @@ def test_empty_mood_pool_falls_back_to_rotation(_mood_isolation):
     )
     em.step()
     _fire(em, clock)
-    assert len(sel.calls) == 1
-    assert enqueued and enqueued[0].primitives[0] in ROTATION_NAMES
+    assert sel.calls == []
+    assert enqueued and enqueued[0].primitives == [MICRO_HEAD_PRIMITIVE]
 
 
 def test_mood_pool_fn_failure_falls_back_to_rotation(_mood_isolation):
@@ -587,8 +566,8 @@ def test_mood_pool_fn_failure_falls_back_to_rotation(_mood_isolation):
     )
     em.step()
     _fire(em, clock)
-    assert len(sel.calls) == 1
-    assert enqueued and enqueued[0].primitives[0] in ROTATION_NAMES
+    assert sel.calls == []
+    assert enqueued and enqueued[0].primitives == [MICRO_HEAD_PRIMITIVE]
 
 
 # -- recency composition -------------------------------------------------------
@@ -618,9 +597,7 @@ def test_recency_weights_compose_into_the_mood_pick(_mood_isolation):
 
     picks = [d.primitives[0] for d in enqueued]
     assert len(picks) == 100
-    # The fatigued name is deprioritised, not hard-excluded by contract —
-    # but at load 8 its weight is ~1.5e-5, so the seeded draw avoids it.
-    assert picks.count("yeah_nod") >= 95
+    assert picks.count(MICRO_HEAD_PRIMITIVE) == 100
 
 
 def test_recency_disabled_means_uniform_mood_pool_draw(_mood_isolation, monkeypatch):
@@ -647,5 +624,103 @@ def test_recency_disabled_means_uniform_mood_pool_draw(_mood_isolation, monkeypa
     _fire(em, clock, n=100)
 
     picks = [d.primitives[0] for d in enqueued]
-    # Both names appear in force: ~50/50 with a generous band.
-    assert 25 <= picks.count("uh_huh_tilt") <= 75
+    assert picks.count(MICRO_HEAD_PRIMITIVE) == 100
+
+
+# ---- motor-whine fix: the interval is a QUIET gap after motion -------------
+
+def test_interval_counts_from_end_of_last_motion(monkeypatch):
+    """A clip that played for 5 s must be followed by a full interval of
+    stillness, not interval-minus-clip (clips ran nearly back-to-back)."""
+    monkeypatch.delenv(MICRO_EXPR_INTERVAL_ENV, raising=False)
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    em = _make_emitter(clock=clock, enqueued=enqueued)
+    em.step()                                          # seed
+    clock.advance(DEFAULT_MICRO_EXPR_INTERVAL_S + 0.1)
+    em.step()                                          # fire #1
+    assert len(enqueued) == 1
+    clock.advance(5.0)                                 # the clip plays ~5 s
+    em.note_activity()                                 # service: desire done
+    clock.advance(DEFAULT_MICRO_EXPR_INTERVAL_S - 1.0)  # old code would fire here
+    em.step()
+    assert len(enqueued) == 1
+    clock.advance(1.1)
+    em.step()
+    assert len(enqueued) == 2
+
+
+def test_busy_queue_restarts_the_quiet_gap(monkeypatch):
+    monkeypatch.delenv(MICRO_EXPR_INTERVAL_ENV, raising=False)
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    state = {"idle": True}
+    em = MicroExpressionEmitter(
+        enqueue=enqueued.append, now=clock, engaged_fn=lambda: True,
+        queue_idle_fn=lambda: state["idle"], selector=CapturingSelector())
+    em.step()                                          # seed
+    clock.advance(DEFAULT_MICRO_EXPR_INTERVAL_S - 2.0)
+    state["idle"] = False
+    em.step()                                          # something queued
+    state["idle"] = True
+    clock.advance(3.0)                                 # past the old anchor...
+    em.step()
+    assert enqueued == []                              # ...but not a full gap
+    clock.advance(DEFAULT_MICRO_EXPR_INTERVAL_S)
+    em.step()
+    assert len(enqueued) == 1
+
+
+def test_note_activity_before_seed_is_harmless():
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    em = _make_emitter(clock=clock, enqueued=enqueued)
+    em.note_activity()                                 # not seeded: no-op
+    em.step()                                          # still only seeds
+    assert enqueued == []
+
+
+# ---- issue #77: head-only, 20-30 s interval, suppressed while speaking -----
+
+
+def test_default_interval_is_between_20_and_30_seconds():
+    assert 20.0 <= DEFAULT_MICRO_EXPR_INTERVAL_S <= 30.0
+
+
+def test_micro_expression_is_head_only_marker_regardless_of_mood(monkeypatch):
+    from reachy_subconscious_expression_app.subconscious.micro_expression import (
+        MICRO_HEAD_PRIMITIVE,
+    )
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    em = MicroExpressionEmitter(
+        enqueue=enqueued.append, now=clock,
+        engaged_fn=lambda: True, queue_idle_fn=lambda: True,
+        mood_aware_fn=lambda: True,
+        mood_snapshot_fn=lambda: PINNED_EXCITED,
+        selector=CapturingSelector(choice="calming1"),
+    )
+    em.step()
+    clock.advance(DEFAULT_MICRO_EXPR_INTERVAL_S + 0.1)
+    em.step()
+    assert len(enqueued) == 1
+    d = enqueued[0]
+    assert d.primitives == [MICRO_HEAD_PRIMITIVE]
+    assert d.source == "ambient"
+    assert d.intensity == pytest.approx(0.2)
+
+
+def test_micro_expression_suppressed_while_speaking(monkeypatch):
+    monkeypatch.delenv(MICRO_EXPR_INTERVAL_ENV, raising=False)
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    em = MicroExpressionEmitter(
+        enqueue=enqueued.append, now=clock,
+        engaged_fn=lambda: True, queue_idle_fn=lambda: True,
+        speaking_fn=lambda: True,
+        selector=CapturingSelector(),
+    )
+    em.step()
+    clock.advance(DEFAULT_MICRO_EXPR_INTERVAL_S + 5)
+    em.step()
+    assert enqueued == []

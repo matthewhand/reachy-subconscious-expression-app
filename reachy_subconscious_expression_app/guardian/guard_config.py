@@ -121,11 +121,12 @@ def _guard_black_heal_decision(mean, run, last_t, now):
     return run, now, True
 
 
-# Detection labels the guard DROPS entirely — never announced, tracked, OR
-# written to a gallery sidecar. "cat" is a frequent false positive on this
-# camera (the operator asked to blacklist it). Override with a CSV in
-# REACHY_GUARD_LABEL_BLACKLIST (case-insensitive; set it empty to disable).
-GUARD_LABEL_BLACKLIST_DEFAULT = "cat, face"
+# Detection labels suppressed for announce / lock-on only. Gallery annotate
+# still records them (issue #43). "cat" is a frequent false positive on this
+# camera. ``face`` is never suppressed — Haar face boxes drive face-pitch
+# centering. Override with a CSV in REACHY_GUARD_LABEL_BLACKLIST
+# (case-insensitive; set it empty to disable).
+GUARD_LABEL_BLACKLIST_DEFAULT = "cat"
 
 
 def _guard_label_blacklist() -> frozenset:

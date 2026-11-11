@@ -193,6 +193,9 @@ def test_preview_resolves_explicit_primitive_and_enqueues_nothing(client, desire
     assert body["would_enqueue"] is False
     assert body["primitive"] == name
     assert body["kind"] == "dance"
+    assert "frames" in body
+    assert isinstance(body["frames"], list)
+    # Seeded registry name is not a live DanceMove — frames may be empty.
     # The whole point of preview: the queue is untouched.
     if desires_path.exists():
         assert desires_path.read_text() == ""

@@ -180,7 +180,7 @@ def _seed_registry(tmp_path, server_id="ha_test", env_dict=None):
     seed_file = tmp_path / "seed.json"
     seed_file.write_text(json.dumps(seed))
     state_file = tmp_path / "state.json"
-    return MCPRegistry(state_path=state_file, seed_path=seed_file)
+    return MCPRegistry(state_path=state_file, starter_path=seed_file)
 
 
 def test_resolve_bridge_unknown_id_raises_with_known_list(tmp_path):
@@ -194,11 +194,11 @@ def test_resolve_bridge_expands_envvars_from_base_env(tmp_path):
     cfg = H.resolve_bridge_launch(
         "ha_test", registry=reg,
         env_file=tmp_path / "no.env",
-        base_env={"HA_URL": "http://10.0.0.111:8123", "HA_TOKEN": "abc"},
+        base_env={"HA_URL": "http://ha.example:8123", "HA_TOKEN": "abc"},
     )
     assert cfg.command == "uvx"
     assert cfg.args == ["mcp-openapi-proxy"]
-    assert cfg.env["SERVER_URL_OVERRIDE"] == "http://10.0.0.111:8123/api"
+    assert cfg.env["SERVER_URL_OVERRIDE"] == "http://ha.example:8123/api"
     assert cfg.env["API_KEY"] == "abc"
 
 

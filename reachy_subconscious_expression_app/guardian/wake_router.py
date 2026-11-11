@@ -32,6 +32,7 @@ log = logging.getLogger("wake_router")
 ROUTE_HELP = "help"                       # the help action word — announce capabilities
 ROUTE_GUARD = "guard"                     # the guard action word — toggle the patrol
 ROUTE_HA_ASSIST = "ha_assist"             # mode ha_assist (M65 stub today)
+ROUTE_IDLE = "idle"                       # energise/animate/listen, no conversation
 ROUTE_EXPRESSIVE_CHAT = "expressive_chat"  # the historical persona-chat path
 
 
@@ -57,9 +58,12 @@ class WakeRouter:
         Action words win first (they never reach mode resolution). Any failure
         resolving the mode falls back to ``expressive_chat`` so a wake is never
         swallowed."""
-        if model_name == self._help_model:
+        model_name = wake_mode_map.normalize_wake_model(model_name)
+        help_model = wake_mode_map.normalize_wake_model(self._help_model)
+        guard_model = wake_mode_map.normalize_wake_model(self._guard_model)
+        if model_name == help_model:
             return ROUTE_HELP
-        if model_name == self._guard_model:
+        if guard_model and model_name == guard_model:
             return ROUTE_GUARD
         mode_for = self._mode_for or wake_mode_map.mode_for
         try:
@@ -70,4 +74,6 @@ class WakeRouter:
             mode = wake_mode_map.MODE_EXPRESSIVE_CHAT
         if mode == wake_mode_map.MODE_HA_ASSIST:
             return ROUTE_HA_ASSIST
+        if mode == wake_mode_map.MODE_IDLE:
+            return ROUTE_IDLE
         return ROUTE_EXPRESSIVE_CHAT

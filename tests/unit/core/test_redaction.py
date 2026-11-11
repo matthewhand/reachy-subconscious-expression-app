@@ -34,7 +34,7 @@ def test_redact_github_tokens():
 
 def test_redact_gemini_keys():
     """Verify Gemini API keys are redacted."""
-    text = "Key: AIzaSyAbc123Def456Ghi789Jkl012Mno345"
+    text = "Key: AIza" + "A" * 35
     result = redact_tokens(text)
     assert "AIza-REDACTED" in result
     assert "AIzaSyAbc" not in result
@@ -185,7 +185,74 @@ def test_redact_dict_preserves_non_sensitive():
         "model": "meta-llama/Llama-3.3-70B-Instruct",
         "temperature": 0.7,
         "max_tokens": 128,
+        "monkey": "visible",
         "metadata": {"version": "1.0", "env": "production"},
     }
     result = redact_dict(data)
     assert result == data  # No changes when no sensitive fields
+
+
+def test_redact_prefixed_tokens_in_nested_sequence():
+    key = "sk-proj-" + "a" * 30
+    data = [{"OPENAI_API_KEY": "raw-key-value", "body": f"using {key}"}]
+    preview = safe_repr(data, max_length=500)
+    assert "raw-key-value" not in preview
+    assert key not in preview
+    assert "sk-REDACTED" in preview
+    assert data[0]["OPENAI_API_KEY"] == "raw-key-value"
+    assert key in data[0]["body"]
+
+
+@pytest.mark.asyncio
+async def test_llm_harness_redacts_display_without_changing_dispatch(monkeypatch, tmp_path, capsys):
+    import json
+    import sys
+    from types import ModuleType, SimpleNamespace
+
+    from reachy_subconscious_expression_app.llm import llm_harness
+
+    reply_token = "sk-proj-" + "b" * 30
+    args = {"api_key": "synthetic-argument-value"}
+    result = [{"authorization": "synthetic-result-value"}]
+    invocations = []
+    tool = SimpleNamespace(name="preview_tool")
+    message = SimpleNamespace(
+        content=f"using {reply_token}",
+        tool_calls=[SimpleNamespace(function=SimpleNamespace(
+            name=tool.name, arguments=json.dumps(args)))],
+    )
+
+    async def completion(**_kwargs):
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    async def dispatch(target, name, supplied_args):
+        invocations.append((target, name, supplied_args))
+        return result
+
+    openai = ModuleType("openai")
+    openai.AsyncOpenAI = lambda **_: SimpleNamespace(chat=SimpleNamespace(
+        completions=SimpleNamespace(create=completion)))
+    monkeypatch.setitem(sys.modules, "openai", openai)
+    registry = ModuleType("reachy_subconscious_expression_app.integrations.mcp_registry")
+    registry.MCPRegistry = lambda: SimpleNamespace(aggregated_prompt_addendum=lambda: "")
+    monkeypatch.setitem(sys.modules, registry.__name__, registry)
+    cold_start = ModuleType("reachy_subconscious_expression_app.behaviours.cold_start")
+    cold_start.cold_start_preamble = lambda: ""
+    monkeypatch.setitem(sys.modules, cold_start.__name__, cold_start)
+    monkeypatch.setattr(llm_harness, "to_openai_tool_spec", lambda _: {})
+    monkeypatch.setattr(llm_harness, "dispatch_tool_call", dispatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://example.invalid")
+    instructions = tmp_path / "instructions.txt"
+    instructions.write_text("Respond to the synthetic prompt.")
+
+    assert await llm_harness._llm_flow(
+        tools=[tool], prompt="test prompt", persona=None,
+        instructions_txt=instructions, dry_run=False,
+    ) == 0
+    output = capsys.readouterr().out
+    assert invocations == [(tool, tool.name, args)]
+    assert reply_token not in output
+    assert "synthetic-argument-value" not in output
+    assert "synthetic-result-value" not in output
+    assert output.count("[REDACTED]") == 2

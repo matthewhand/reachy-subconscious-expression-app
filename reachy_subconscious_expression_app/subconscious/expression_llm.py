@@ -38,12 +38,21 @@ T_THROTTLE_S = float(os.environ.get("EXPRESS_T_THROTTLE", "2.0"))
 # more.  When the executor falls behind (motor latency, busy signal), we skip
 # the enqueue so LLM cost doesn't grow with the backlog.
 MAX_QUEUE_DEPTH = int(os.environ.get("EXPRESS_MAX_QUEUE_DEPTH", "3"))
-CHAT_HISTORY_FILE = path_for("chat_history")
 
-# LLM call constants: keep request/response sizes manageable
-HISTORY_LOOKBACK_ITEMS = 10  # how many recent chat messages to include
-CONTENT_TRUNCATE_CHARS = 500  # max length of each message content
-MAX_LLM_RESPONSE_TOKENS = 128  # token budget for LLM reply
+
+def express_max_retries() -> int:
+    """Issue #61 — total retries for one expression call, capped at 1.
+
+    ``EXPRESS_LLM_MAX_RETRIES`` (default 1, clamped to 0..1) is applied to the
+    OpenAI transport (timeouts / connection errors); instructor gets a single
+    attempt, so one call costs at most two HTTP requests. Previously the SDK
+    default (2 transport retries) multiplied with instructor's 2 attempts."""
+    try:
+        v = int(float(os.environ.get("EXPRESS_LLM_MAX_RETRIES", "1") or 1))
+    except ValueError:
+        v = 1
+    return max(0, min(1, v))
+CHAT_HISTORY_FILE = path_for("chat_history")
 
 
 # Type of the LLM callable. Takes (history, prompt) and returns a parsed
@@ -54,6 +63,109 @@ LLMCallable = Callable[[list[dict], str], Optional[MotionDesire]]
 def noop_llm(history: list[dict], prompt: str) -> Optional[MotionDesire]:
     """Default LLM stub — never emits anything. Replace via dep injection."""
     return None
+
+
+def _non_cloud_expression(history: list[dict], prompt: str):
+    """LAN/device expression call, or None. Never falls through to cloud."""
+    from ..core.processing_scope import (
+        current,
+        expression_call_allowed,
+        expression_target,
+        model_allowed_for_scope,
+    )
+    if current() == "cloud":
+        return _CLOUD_EXPRESSION
+    if not expression_call_allowed():
+        log.info("expression LLM skipped (device chat in flight)")
+        return None
+    target = expression_target()
+    if target is None:
+        log.info("expression LLM skipped (processing_scope)")
+        return None
+    try:
+        if not model_allowed_for_scope(getattr(target, "model", None)):
+            log.error(
+                "expression LLM refuse model=%s dest=%s scope=%s",
+                getattr(target, "model", None),
+                getattr(target, "destination", None),
+                current(),
+            )
+            return None
+    except Exception:
+        log.exception("expression LLM scope-model check failed; fail-closed")
+        return None
+    return openai_compat_expression(history, prompt, target)
+
+
+_CLOUD_EXPRESSION = object()
+
+
+def _expression_scope_result(history: list[dict], prompt: str):
+    """LAN/device desire, ``_CLOUD_EXPRESSION``, or None. Never fail-open."""
+    try:
+        return _non_cloud_expression(history, prompt)
+    except Exception:
+        log.exception("expression LLM scope check failed; fail-closed")
+        try:
+            from ..core.processing_scope import current
+            if current() == "cloud":
+                return _CLOUD_EXPRESSION
+        except Exception:
+            pass
+        return None
+
+
+def openai_compat_expression(
+    history: list[dict],
+    prompt: str,
+    target,
+) -> Optional[MotionDesire]:
+    """Chat-completions call against a LAN or on-device OpenAI-compatible URL."""
+    try:
+        import httpx
+    except Exception as e:
+        log.warning("httpx not importable: %s", e)
+        return None
+    messages: list[dict] = [{"role": "system", "content": prompt}]
+    for h in history[-10:]:
+        role = h.get("role", "user")
+        content = h.get("content", "")
+        if role and content:
+            messages.append({"role": role, "content": str(content)[:500]})
+    headers = {"Content-Type": "application/json"}
+    try:
+        from ..core.processing_scope import expression_call_allowed
+    except Exception:
+        return None
+    # Gate outside the key lookup's except: a failure there must not skip it.
+    if not expression_call_allowed():
+        return None
+    try:
+        from ..core.processing_scope import key_for_url
+        key = key_for_url(getattr(target, "url", None), "")
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+    except Exception:
+        pass
+    body = {
+        "model": target.model,
+        "messages": messages,
+        "max_tokens": 128,
+        "temperature": 0.7,
+    }
+    try:
+        from ..core.processing_scope import no_think_fields
+        body.update(no_think_fields(getattr(target, "destination", None)))
+    except Exception:
+        pass
+    try:
+        resp = httpx.post(target.url, headers=headers, json=body, timeout=8.0)
+        resp.raise_for_status()
+        payload = resp.json()["choices"][0]["message"]["content"] or ""
+    except Exception as e:
+        log.warning("scoped expression LLM failed: %s", e)
+        return None
+    return parse_llm_json_to_desire(payload)
 
 
 def hf_llm(
@@ -70,6 +182,9 @@ def hf_llm(
 
     Returns None on any failure (network, parse, validation) — caller swallows.
     """
+    scoped = _expression_scope_result(history, prompt)
+    if scoped is not _CLOUD_EXPRESSION:
+        return scoped
     try:
         from huggingface_hub import InferenceClient
     except Exception as e:
@@ -91,16 +206,18 @@ def hf_llm(
     # Build a chat-completion call. Recent history as messages; the express
     # prompt as the system role.
     messages: list[dict] = [{"role": "system", "content": prompt}]
-    for h in history[-HISTORY_LOOKBACK_ITEMS:]:
+    for h in history[-10:]:
         role = h.get("role", "user")
         content = h.get("content", "")
         if role and content:
-            messages.append({"role": role, "content": str(content)[:CONTENT_TRUNCATE_CHARS]})
+            messages.append({"role": role, "content": str(content)[:500]})
 
     try:
         client = InferenceClient(model=model, token=token, timeout=timeout_s)
-        rsp = client.chat_completion(messages=messages, max_tokens=MAX_LLM_RESPONSE_TOKENS, temperature=0.7)
+        rsp = client.chat_completion(messages=messages, max_tokens=128, temperature=0.7)
     except Exception as e:
+        from ..conversation.llm_circuit import note_http_error_from_exc
+        note_http_error_from_exc(e)
         log.warning("HF inference failed: %s", e)
         return None
 
@@ -113,6 +230,38 @@ def hf_llm(
     return parse_llm_json_to_desire(payload)
 
 
+def _call_instructor_hf(
+    messages: list[dict],
+    prompt: str = "",
+    history: list[dict] | None = None,
+    model: str | None = None,
+    timeout_s: float = 8.0,
+) -> Optional[MotionDesire]:
+    """Call the analysis client to produce a structured MotionDesire.
+
+    Uses `llm_models.analysis_client(model=model, timeout_s=timeout_s)`.
+    Catches all exceptions, logs a warning, and returns None cleanly.
+    """
+    scoped = _expression_scope_result(history or [], prompt)
+    if scoped is not _CLOUD_EXPRESSION:
+        return scoped
+    from ..llm import llm_models
+    try:
+        client, chosen_model = llm_models.analysis_client(
+            model=model, timeout_s=timeout_s, max_retries=express_max_retries())
+        return client.chat.completions.create(
+            model=chosen_model,
+            response_model=MotionDesire,
+            messages=messages,
+            max_retries=1,   # instructor: total attempts (1 = no re-ask)
+        )
+    except Exception as e:
+        from ..conversation.llm_circuit import note_http_error_from_exc
+        note_http_error_from_exc(e)
+        log.warning("instructor/HF call failed: %s", e)
+        return None
+
+
 @_llm_health.tracked("expression")
 def instructor_llm(
     history: list[dict],
@@ -123,35 +272,15 @@ def instructor_llm(
 ) -> Optional[MotionDesire]:
     """LLM call with **guaranteed structured output** via `instructor`.
 
-    Wraps an OpenAI-compatible client (pointed at the HF router) and uses
-    instructor's tool-call mode under the hood to force the model to emit
-    a valid MotionDesire — no JSON parsing on our side, no recovery dance.
-
-    Default model: google/gemma-4-26B-A4B-it (live-audited 2026-05-16:
-    5/5 valid JSON, 5/5 plausible primitive, 1.2 s avg roundtrip — the
-    fastest reliable model in the catalog).
+    Wraps an OpenAI-compatible client (pointed at local LiteLLM or HF router)
+    and uses instructor to force the model to emit a valid MotionDesire —
+    no JSON parsing on our side, no recovery dance.
 
     Returns None on any failure (network, validation) — caller swallows.
     """
-    try:
-        import instructor
-        from openai import OpenAI
-    except Exception as e:
-        log.warning("instructor or openai SDK not importable: %s", e)
-        return None
-
-    from ..llm import llm_models
-    token = llm_models.hf_token()
-    if not token:
-        log.warning("no HF_TOKEN in env or ~/.cache/huggingface/token")
-        return None
-
-    model = (
-        model
-        or os.environ.get("EXPRESS_HF_MODEL")
-        or llm_models.EXPRESSION_DEFAULT_MODEL_ID
-    )
-
+    scoped = _expression_scope_result(history, prompt)
+    if scoped is not _CLOUD_EXPRESSION:
+        return scoped
     # Constrain the model to the actual primitive registry: pass the valid
     # names in the system prompt so the model doesn't invent (celebrate1,
     # warm1, gentle1 etc. that don't exist).
@@ -169,23 +298,20 @@ def instructor_llm(
         pass
 
     messages: list[dict] = [{"role": "system", "content": prompt}]
-    for h in history[-HISTORY_LOOKBACK_ITEMS:]:
+    for h in history[-10:]:
         role = h.get("role", "user")
         content = h.get("content", "")
         if role and content:
-            messages.append({"role": role, "content": str(content)[:CONTENT_TRUNCATE_CHARS]})
+            messages.append({"role": role, "content": str(content)[:500]})
 
-    try:
-        base = OpenAI(api_key=token, base_url=llm_models.hf_router_base_url(), timeout=timeout_s)
-        client = instructor.from_openai(base, mode=instructor.Mode.TOOLS)
-        desire = client.chat.completions.create(
-            model=model,
-            response_model=MotionDesire,
-            messages=messages,
-            max_retries=2,
-        )
-    except Exception as e:
-        log.warning("instructor/HF call failed: %s", e)
+    desire = _call_instructor_hf(
+        messages=messages,
+        prompt=prompt,
+        history=history,
+        model=model,
+        timeout_s=timeout_s,
+    )
+    if desire is None:
         return None
 
     # Drop any primitive names the model invented despite the prompt.
@@ -303,7 +429,26 @@ def _current_express_model() -> str:
     ``hf_llm``/``instructor_llm`` use (env ``EXPRESS_HF_MODEL`` then the
     curated expression default). Used only to label transcript events."""
     from ..llm import llm_models
-    return os.environ.get("EXPRESS_HF_MODEL") or llm_models.EXPRESSION_DEFAULT_MODEL_ID
+    try:
+        return llm_models.analysis_endpoint()["model"]
+    except Exception:
+        return os.environ.get("EXPRESS_HF_MODEL") or llm_models.EXPRESSION_DEFAULT_MODEL_ID
+
+
+def _barge_storm_active() -> bool:
+    try:
+        from ..core import barge_signal
+        return barge_signal.storm_active()
+    except Exception:
+        return False
+
+
+def _barge_cancel_gen() -> int:
+    try:
+        from ..core import barge_signal
+        return barge_signal.cancel_generation()
+    except Exception:
+        return 0
 
 
 class ExpressionLLM:
@@ -321,6 +466,7 @@ class ExpressionLLM:
         *,
         engaged_fn: Callable[[], bool] | None = None,
         word_threshold: int = 0,
+        anim_gate_fn: Callable[[], bool] | None = None,
     ) -> None:
         self.state = state
         self.queue = queue
@@ -334,6 +480,8 @@ class ExpressionLLM:
         # (we wire the M62 conversation-activity heartbeat). None preserves the
         # historical SPEAKING/THINKING gate (standalone + existing tests).
         self.engaged_fn = engaged_fn
+        # Engaged + tracker-lock gate (anim handoff). None = no extra close.
+        self.anim_gate_fn = anim_gate_fn
         # M78 — content-driven cadence: instead of a wall-clock throttle, fire one
         # ambient expression per ``word_threshold`` words of NEW transcript, so
         # HF cost tracks how much was actually said (nothing while quiet). 0
@@ -350,6 +498,7 @@ class ExpressionLLM:
         self._cum_words: int = 0
         self._lines_consumed: int = 0
         self._words_at_last_call: int = 0
+        self._last_storm_log_ts: float = 0.0
 
     # ---- public lifecycle ------------------------------------------------
 
@@ -432,6 +581,13 @@ class ExpressionLLM:
                 return False
         elif self.state.current not in (State.SPEAKING, State.THINKING):
             return False
+        if self.anim_gate_fn is not None:
+            try:
+                if not self.anim_gate_fn():
+                    return False
+            except Exception:
+                log.debug("anim_gate_fn raised; gating closed", exc_info=True)
+                return False
         if now - self._last_call_ts < self.t_throttle_s:
             return False
         if now - self._last_enqueue_ts < self.t_quiet_s:
@@ -454,23 +610,49 @@ class ExpressionLLM:
 
     def step(self) -> Optional[MotionDesire]:
         """One iteration. Returns the desire it enqueued (or None)."""
+        try:
+            from ..conversation.llm_circuit import get_expression_circuit
+            if get_expression_circuit().is_open():
+                return None
+        except Exception:
+            pass
         if not self.is_gated_open():
             return None
+        try:
+            from ..core.processing_scope import expression_call_allowed
+            if not expression_call_allowed():
+                return None
+        except Exception:
+            pass
         self._last_call_ts = time.monotonic()
         # Consume the word budget: the next expression needs another
         # word_threshold words of fresh transcript, whatever the LLM returns.
         self._words_at_last_call = self._cum_words
+        # Issue #61 — an interruption storm (e.g. a TV talking over the chat)
+        # makes every expression stale before it lands: skip the call.
+        if _barge_storm_active():
+            now = time.monotonic()
+            if now - self._last_storm_log_ts > 10.0:
+                self._last_storm_log_ts = now
+                log.info("expression-llm: skipping calls during an interruption storm")
+            return None
+        gen0 = _barge_cancel_gen()
         history = load_history()
         prompt = load_express_prompt()
         t0 = time.monotonic()
         try:
             desire = self.llm(history, prompt)
-        except Exception as e:
-            log.exception("LLM callable raised (%s: %s); skipping this iteration",
-                         type(e).__name__, str(e).split('\n')[0][:100])
+        except Exception:
+            log.exception("LLM callable raised; skipping this iteration")
             return None
         latency_s = time.monotonic() - t0
         if desire is None:
+            return None
+        # Issue #61 — the turn this call reacted to was cancelled while the
+        # (uncancellable, synchronous) call was in flight: drop the result.
+        if _barge_cancel_gen() != gen0:
+            log.info("expression-llm: discarding result — the conversation turn "
+                     "was cancelled mid-call (%.1fs)", latency_s)
             return None
         # M60 follow-through — publish the heard line + this categorisation to
         # the M59 transcript ring (the conv introspection tool and the WebUI

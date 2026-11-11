@@ -1,5 +1,5 @@
-"""Idle mode policy — config (default ON, 15 min), pure timing predicates,
-and the idle-animation picker.
+"""Idle mode policy — config (default ON, 15-min sleep, 45 s animations), pure
+timing predicates, and the idle-animation picker.
 
 The persistent file is redirected to ``tmp_path`` so nothing touches the real
 state dir.
@@ -27,6 +27,8 @@ def test_defaults_on_15min():
     assert idle_mode.sleep_after_s() == 900.0
     assert idle_mode.animate_every_s() == 45.0
     assert idle_mode.config() == (True, 900.0, 45.0)
+    # Still-alive animations must fire before idle escalates to sleep.
+    assert idle_mode.DEFAULT_ANIMATE_EVERY_S < idle_mode.DEFAULT_SLEEP_AFTER_S
 
 
 def test_set_config_roundtrip_and_persists():
@@ -103,7 +105,8 @@ def test_next_action_sleep_takes_precedence_over_animate():
 def test_next_action_animate_on_cadence():
     now = 1000.0
     assert idle_mode.next_action(
-        idle_since=now - 100, last_anim_ts=now - 45, now=now
+        # default animate cadence is now 1 h; sleep window (15 min) not reached
+        idle_since=now - 100, last_anim_ts=now - 3601, now=now
     ) == idle_mode.ACTION_ANIMATE
 
 

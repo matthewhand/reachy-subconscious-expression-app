@@ -9,11 +9,13 @@ from __future__ import annotations
 import pytest
 
 from reachy_subconscious_expression_app.behaviours import antenna, autosleep
+from reachy_subconscious_expression_app.behaviours import active_mode
 from reachy_subconscious_expression_app.guard import boot as guard_boot
 from reachy_subconscious_expression_app.guard import settings as guard_settings
 from reachy_subconscious_expression_app.subconscious import (
     micro_expression as micro_expr,
 )
+from reachy_subconscious_expression_app.tts import normalize
 from reachy_subconscious_expression_app.webui import hud
 from reachy_subconscious_expression_app.webui import settings_registry as reg
 from reachy_subconscious_expression_app.conscious import conv_mcp_settings
@@ -22,12 +24,15 @@ from reachy_subconscious_expression_app.conscious import conv_mcp_settings
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(antenna, "ANTENNA_LISTENING_FILE", tmp_path / "antenna")
+    monkeypatch.setattr(antenna, "HARD_DISABLE", False)
     monkeypatch.setattr(hud, "HUD_2D_FILE", tmp_path / "hud-2d")
     monkeypatch.setattr(
         conv_mcp_settings, "MCP_IN_CONV_FILE", tmp_path / "mcp-in-conversation")
     monkeypatch.setattr(
         micro_expr, "MICRO_EXPR_MOOD_FILE", tmp_path / "micro-expr-mood")
     monkeypatch.setattr(autosleep, "AUTOSLEEP_FILE", tmp_path / "autosleep.json")
+    monkeypatch.setattr(normalize, "NORMALIZE_FILE", tmp_path / "tts-normalize.json")
+    monkeypatch.setattr(active_mode, "ACTIVE_MODE_FILE", tmp_path / "active-mode.json")
     monkeypatch.setattr(guard_boot, "GUARD_ON_BOOT_FILE", tmp_path / "guard-on-boot")
     monkeypatch.setattr(
         guard_settings, "GUARD_SETTINGS_FILE", tmp_path / "guard-settings.json")
@@ -62,6 +67,20 @@ def test_snapshot_shape_and_defaults():
     assert aus["value"] == {"enabled": False, "idle_s": autosleep.DEFAULT_IDLE_S}
     assert [f["name"] for f in aus["fields"]] == ["enabled", "idle_s"]
     assert aus["fields"][1]["enabled_by"] == "enabled"   # idle_s gated on enabled
+
+
+def test_slack_unprefixed_setting_default_and_roundtrip():
+    s = reg.by_key("slack_unprefixed")
+    assert s is not None
+    assert s.section == "integrations"
+    assert s.get() == {"mode": "classify"}
+    assert [f.name for f in s.fields] == ["mode"]
+    assert s.fields[0].options == ["classify", "ignore"]
+    assert s.put({"mode": "ignore"})[0] is True
+    assert s.get() == {"mode": "ignore"}
+    assert s.put({"mode": "bogus"})[0] is False
+    assert s.get() == {"mode": "ignore"}
+    assert s.put({"mode": "classify"})[0] is True
 
 
 def test_guard_settings_in_snapshot_with_defaults():
@@ -264,6 +283,26 @@ def test_by_key():
     assert reg.by_key("nope") is None
 
 
+# ---- Field.max — the UI number bounds mirror server-side validation -------
+
+
+def _field(key: str, name: str) -> reg.Field:
+    s = reg.by_key(key)
+    return next(f for f in s.fields if f.name == name)
+
+
+def test_number_fields_carry_max_matching_server_validation():
+    assert _field("audio_normalize", "target").max == 1
+    assert _field("guard_pan_angle", "degrees").max == 90
+    assert _field("guard_stand_up_straight", "neutral_head_up").max == 30
+    assert _field("guard_stand_up_straight", "neutral_antenna_angle").max == 2.0
+
+
+def test_fields_without_upper_bound_have_max_none():
+    assert _field("autosleep", "idle_s").max is None
+    assert _field("guard_pan_interval", "seconds").max is None
+
+
 def test_antenna_put_roundtrip():
     s = reg.by_key("antenna")
     ok, err = s.put({"enabled": True})
@@ -287,7 +326,16 @@ def test_autosleep_put_rejects_bad_values():
     s = reg.by_key("autosleep")
     assert s.put({"enabled": True, "idle_s": 0})[0] is False
     assert s.put({"enabled": True, "idle_s": "abc"})[0] is False
-    assert s.put({"enabled": True})[0] is False           # missing idle_s
+
+
+def test_autosleep_put_partial_toggles_keep_idle_s():
+    """The UI omits enabled_by-gated fields when their master is off, so a
+    bare {enabled: ...} PUT must keep the stored idle_s (absent = unchanged)."""
+    s = reg.by_key("autosleep")
+    assert s.put({"enabled": True, "idle_s": 90})[0] is True
+    assert s.put({"enabled": False})[0] is True
+    assert s.get() == {"enabled": False, "idle_s": 90.0}
+    assert s.put({})[0] is False                     # empty payload rejected
 
 
 def test_view_survives_a_broken_getter():
@@ -460,6 +508,58 @@ def test_micro_expr_mood_put_rejects_missing_key():
     assert not ok and err
 
 
+# ---- active_mode (self-engage; dance toggle must round-trip honestly) -----
+
+def test_active_mode_in_snapshot_default_off():
+    snap = reg.snapshot()
+    s = next(x for x in snap if x["key"] == "active_mode")
+    assert s["value"]["enabled"] is False            # documented DEFAULT OFF
+    assert s["value"]["dance_on_person_detection"] is True
+    names = [f["name"] for f in s["fields"]]
+    assert "dance_on_person_detection" in names      # exposed so PUTs round-trip
+    dance = next(f for f in s["fields"] if f["name"] == "dance_on_person_detection")
+    assert dance["type"] == "bool"
+    assert dance["enabled_by"] == "enabled"
+
+
+def test_active_mode_put_roundtrip_persists_dance():
+    s = reg.by_key("active_mode")
+    ok, err = s.put({"enabled": True, "min_level": "normal",
+                     "presence_grace_s": 900, "cooldown_s": 30,
+                     "dance_on_person_detection": True})
+    assert ok, err
+    assert s.get()["dance_on_person_detection"] is True
+    ok, err = s.put({"enabled": True, "min_level": "normal",
+                     "presence_grace_s": 900, "cooldown_s": 30,
+                     "dance_on_person_detection": False})
+    assert ok, err
+    got = s.get()
+    assert got["dance_on_person_detection"] is False
+    # persisted to file (survives reboot) — not force-reset to the default
+    import json as _json
+    on_disk = _json.loads(active_mode.ACTIVE_MODE_FILE.read_text())
+    assert on_disk["dance_on_person_detection"] is False
+
+
+def test_active_mode_put_absent_dance_keeps_stored_value():
+    """A PUT without dance_on_person_detection must NOT force-reset it to the
+    default True — absent means unchanged."""
+    s = reg.by_key("active_mode")
+    assert s.put({"enabled": True, "min_level": "normal",
+                  "presence_grace_s": 900, "cooldown_s": 30,
+                  "dance_on_person_detection": False})[0] is True
+    ok, err = s.put({"enabled": False})
+    assert ok, err
+    got = s.get()
+    assert got["enabled"] is False
+    assert got["dance_on_person_detection"] is False
+
+
+def test_active_mode_put_empty_payload_rejected():
+    ok, err = reg._active_mode_put({})
+    assert ok is False and err
+
+
 # ---- M106 — collapsible domain sections -----------------------------------
 
 
@@ -509,7 +609,7 @@ def test_section_assignment_is_the_documented_mapping():
         by_section.setdefault(v["section"], set()).add(v["key"])
 
     assert by_section["audio"] == {
-        "antenna", "micro_expr_mood", "audio_normalize", "tts_enabled",
+        "antenna", "audio_normalize", "processing_scope", "tts_enabled",
     }
     assert by_section["vision"] == {
         "guard_on_boot", "guard_pan_interval", "guard_pan_angle",
@@ -520,7 +620,27 @@ def test_section_assignment_is_the_documented_mapping():
     assert by_section["behaviour"] == {
         "autosleep", "notify_batch_summary_llm", "notify_interpret_mode",
         "notify_intro_pool", "boot_announce", "notify_expression", "idle_mode",
-        "active_mode",
+        "active_mode", "wave_to_chat", "micro_expr_mood",
     }
-    assert by_section["integrations"] == {"mcp_in_conversation"}
+    assert by_section["integrations"] == {"mcp_in_conversation", "slack_unprefixed"}
     assert by_section["display"] == {"hud_2d", "topbar_thumb"}
+
+
+# ---- wave_to_chat (issue #48) -----------------------------------------------
+
+def test_wave_to_chat_in_snapshot_default_on():
+    s = next(x for x in reg.snapshot() if x["key"] == "wave_to_chat")
+    assert s["value"] == {"enabled": True, "cooldown_s": 30.0, "min_waves": 1}
+    assert [f["name"] for f in s["fields"]] == ["enabled", "cooldown_s", "min_waves"]
+    assert s["section"] == "behaviour"
+
+
+def test_wave_to_chat_put_roundtrip_and_validation():
+    s = reg.by_key("wave_to_chat")
+    ok, err = s.put({"enabled": False, "cooldown_s": 45, "min_waves": 3})
+    assert ok, err
+    assert s.get() == {"enabled": False, "cooldown_s": 45.0, "min_waves": 3}
+    assert s.put({})[0] is False
+    assert s.put({"cooldown_s": -1})[0] is False
+    assert s.put({"min_waves": "x"})[0] is False
+    assert s.get()["cooldown_s"] == 45.0

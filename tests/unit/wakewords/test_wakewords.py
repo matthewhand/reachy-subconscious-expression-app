@@ -118,6 +118,21 @@ def test_listener_run_handles_unknown_model():
     listener._loop()  # should return cleanly, log the error
 
 
+def test_listener_unload_models_disarms_and_clears_wanted():
+    listener = WakeWordListener("okay_nabu", on_detected=lambda *a: None)
+    assert listener.models_wanted() is True
+    assert listener.is_armed() is True
+    listener.unload_models()
+    assert listener.models_wanted() is False
+    assert listener.is_armed() is False
+    listener.load_models()
+    assert listener.models_wanted() is True
+    # load does not auto-resume — arm is a separate Sleep-policy call
+    assert listener.is_armed() is False
+    listener.resume()
+    assert listener.is_armed() is True
+
+
 # ---- multi-model wake-up (default pair: okay_nabu + okay_computer) -------
 
 def test_listener_single_string_backcompat():
