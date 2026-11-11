@@ -78,6 +78,17 @@ class FoldedApp:
         # gate so the daemon HTTP API is already listening.
         ensure_media_acquired()
 
+        # #212: optional SDK ws no-compression shim (flag default off). Must
+        # run before ReachyMini() opens its websocket; a bad flag raises.
+        from .core import sdk_ws_options
+        sdk_ws_options.install_from_env()
+
+        # #216: optional Opus encoder child process for the Pipecat mic send
+        # (flag default off). Started before the connection opens; a bad flag
+        # or a child that fails to start raises.
+        from .conversation import opus_proc
+        opus_proc.install_from_env()
+
         from reachy_mini import ReachyMini
 
         log.info("folded app: opening the single ReachyMini (sole motor owner)")
@@ -136,6 +147,12 @@ class FoldedApp:
         opened ``reachy`` ourselves) and ``run_injected()`` (M63 daemon-managed
         — the framework opened it). Must not open/close connections itself.
         """
+        # Issue #205: owner-only Health snapshot socket (blocked in accept()).
+        try:
+            from .core import obs_status
+            obs_status.start_server()
+        except Exception:
+            log.debug("obs status socket failed", exc_info=True)
         # Single persistent antenna-write gate (antenna-listening file).
         # Must wrap BEFORE guardian/subconscious take the handle.
         from .behaviours import antenna as antenna_mod

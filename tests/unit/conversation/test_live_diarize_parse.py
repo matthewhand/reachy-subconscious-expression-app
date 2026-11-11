@@ -195,3 +195,44 @@ def test_no_lan_hosts_in_module_sources():
         assert "192.168." not in src
         assert "/home/" not in src
     assert "<diarize-host>" in inspect.getsource(ld)
+
+
+def _reference_resample(pcm, src, dst):
+    import array
+    samples = array.array("h"); samples.frombytes(pcm)
+    n_out = max(1, int(round(len(samples) * dst / src)))
+    if n_out == 1:
+        return samples[:1].tobytes()
+    last = len(samples) - 1
+    out = array.array("h"); scale = last / (n_out - 1)
+    for i in range(n_out):
+        pos = i * scale; lo = int(pos); hi = min(lo + 1, last); frac = pos - lo
+        val = samples[lo] * (1.0 - frac) + samples[hi] * frac
+        out.append(int(round(max(-32768, min(32767, val)))))
+    return out.tobytes()
+
+
+def test_resample_is_vectorised_and_matches_the_reference_interpolation(monkeypatch):
+    # The reply path resamples every 20 ms Pipecat frame on the conv loop; a
+    # per-sample Python loop there starves WebRTC consent handling.
+    import random
+    rng = random.Random(7)
+    for src, dst, n in ((48000, 16000, 960), (16000, 48000, 320),
+                        (48000, 24000, 961), (44100, 16000, 441), (48000, 16000, 2)):
+        pcm = b"".join(int(rng.randint(-32768, 32767)).to_bytes(2, "little", signed=True)
+                       for _ in range(n))
+        assert ld.resample_pcm16_mono(pcm, src, dst) == _reference_resample(pcm, src, dst)
+    import array as _array
+    monkeypatch.setattr(_array, "array", None)  # the hot path must not loop in Python
+    assert len(ld.resample_pcm16_mono(b"\x00\x10" * 960, 48000, 16000)) == 640
+
+
+def test_diarize_websocket_does_not_deflate_pcm(monkeypatch):
+    import asyncio, sys, types
+    seen = {}
+    async def fake_connect(url, **kw):
+        seen.update(kw); return object()
+    mod = types.ModuleType("websockets.asyncio.client"); mod.connect = fake_connect
+    monkeypatch.setitem(sys.modules, "websockets.asyncio.client", mod)
+    asyncio.run(ld._ws_connect("ws://example.invalid/ws"))
+    assert seen.get("compression", "unset") is None

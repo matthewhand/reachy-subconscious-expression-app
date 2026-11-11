@@ -94,3 +94,15 @@ def test_finals_are_bounded():
     finals = client.final_turns()
     assert len(finals) == ld.FINALS_MAX
     assert finals[-1].text == f"t{ld.FINALS_MAX + 19}"
+
+
+def test_module_feed_does_not_read_settings_per_frame(monkeypatch):
+    """Per-frame tee consults diarize_enabled at most every 0.5 s."""
+    from reachy_subconscious_expression_app.conversation import live_diarize as ldm
+
+    seen = []
+    monkeypatch.setattr(ldm, "diarize_enabled", lambda: seen.append(1) or False)
+    ldm._FEED_GATE.reset()
+    for _ in range(25):
+        ldm.feed(b"\x00\x00" * 320)
+    assert len(seen) == 1

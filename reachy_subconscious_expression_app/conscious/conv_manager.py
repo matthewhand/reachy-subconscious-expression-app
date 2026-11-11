@@ -45,6 +45,8 @@ from .conv_audio_tool import install_audio_tool, remove_audio_tool
 from .conv_camera_tool import install_camera_tool, remove_camera_tool
 from .conv_guide_tool import install_guide_tool, remove_guide_tool
 from .conv_mcp_tools import install_mcp_tools, remove_mcp_tools
+from ..conversation import reply_audio_meter
+from .conv_mic_pump import install_nonblocking_mic, remove_nonblocking_mic
 from .conv_inject import (
     HANDLER_MODULE_CLASSES,
     install_inject_reader,
@@ -464,17 +466,60 @@ class _SuppressedClient:
         return getattr(self._client, name)
 
 
+def _time_samples(frame) -> int:
+    """Samples per channel in an audio frame: (N,), (N, C) or (C, N).
+
+    Channels are the short axis, so the time axis is the longer one.
+    """
+    shape = getattr(frame, "shape", None)
+    if shape is None:
+        return len(frame)
+    if len(shape) <= 1:
+        return int(shape[0]) if shape else 0
+    return int(max(shape[0], shape[1]))
+
+
 class _SuppressedMedia:
     """Delegates to the real media but neuters ``close()``."""
 
     def __init__(self, media: object) -> None:
         self._media = media
+        self._out_rate: int | None = None
 
     def close(self) -> None:
         log.info("conv media.close() suppressed — shared-owner mode")
 
+    def push_audio_sample(self, frame) -> None:
+        """conv's play_loop speaker hop; counted per Pipecat reply."""
+        self._media.push_audio_sample(frame)
+        if self._out_rate is None:
+            self._out_rate = int(self._media.get_output_audio_samplerate())
+        reply_audio_meter.METER.written(_time_samples(frame), self._out_rate)
+
+    @property
+    def audio(self):
+        """console ``clear_audio_queue`` flushes ``media.audio``; meter it (#221)."""
+        audio = getattr(self._media, "audio")
+        return None if audio is None else _MeteredAudio(audio)
+
     def __getattr__(self, name: str):
         return getattr(self._media, name)
+
+
+class _MeteredAudio:
+    """Counts ``clear_player`` flushes as reply-audio drops, delegates the rest."""
+
+    def __init__(self, audio: object) -> None:
+        self._audio = audio
+
+    def clear_player(self, *a, **k):
+        try:
+            return self._audio.clear_player(*a, **k)
+        finally:
+            reply_audio_meter.METER.cleared("console_clear")
+
+    def __getattr__(self, name: str):
+        return getattr(self._audio, name)
 
 
 class _SharedRobotProxy:
@@ -543,6 +588,7 @@ class ConvManager:
         self._introspection_tool_token = None
         self._guide_tool_token = None
         self._mcp_tools_token = None
+        self._mic_pump_token = None
 
     def _args(self) -> argparse.Namespace:
         """A motor-free, headless conv args namespace (mirrors parse_args)."""
@@ -565,6 +611,14 @@ class ConvManager:
         from reachy_mini_conversation_app import moves as conv_moves
         from reachy_mini_conversation_app.audio import head_wobbler as conv_hw
         return conv_main.run, conv_moves, conv_hw
+
+    def _load_console(self):
+        """Return conv's ``console`` module (home of ``LocalStream``).
+
+        A seam so tests can supply a fake without importing the vendor stack.
+        """
+        from reachy_mini_conversation_app import console as conv_console
+        return conv_console
 
     def _load_handler_modules(self):
         """Import the vendor realtime handler modules for inject capture (M20).
@@ -766,6 +820,13 @@ class ConvManager:
                 # subconscious ExpressionLLM can choose ambient motion from what's being
                 # said. Installed for this conv session, removed in the finally.
                 self._transcript_tap = install_transcript_tap()
+
+                # The stock record loop pulls the mic (GStreamer try_pull_sample,
+                # up to 20 ms) synchronously ON the conv asyncio loop, which starves
+                # aiortc's UDP socket: the Pipecat server's ICE consent checks go
+                # unanswered and it drops the call ~32 s in. Pull on a reader thread
+                # for this session instead; restored in the finally.
+                self._mic_pump_token = install_nonblocking_mic(self._load_console())
 
                 # M20 — start the conv-inject inbox consumer for this session. The
                 # completion handler (M34 agent inject-back) and the WebUI's
@@ -1026,6 +1087,8 @@ class ConvManager:
                 restore_motion_tools(getattr(self, "_tools_token", None))
                 remove_inject_reader(getattr(self, "_inject_reader_token", None))
                 remove_transcript_tap(getattr(self, "_transcript_tap", None))
+                remove_nonblocking_mic(self._mic_pump_token)
+                self._mic_pump_token = None
                 if sfx_was_on:
                     try:
                         animation_audio.set_sound_enabled(True, mute_volume=False)

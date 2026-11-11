@@ -986,6 +986,8 @@ class Guardian:
                 return
             if not self._statue_camera_due(now):
                 return
+            if self._camera_paused_for_chat():
+                return
             jpeg = self._grab_live_jpeg()
             if jpeg:
                 live_contracts.write_camera_frame(jpeg)
@@ -1579,6 +1581,10 @@ class Guardian:
             if not self.state.transition(State.IDLE,
                                          reason=f"noise:{reason}"):
                 return False
+            # Start the return-to-sleep clock now, not after the peek: the
+            # inactivity loop can tick while the peek eases and would read
+            # the stale pre-sleep stamp (idle=hours) and sleep at once.
+            self._record_wake_origin(f"noise:{reason}")
             # Resting start: the subconscious must not enable/wake_up. Make
             # sure torque really is off first, then the peek briefly
             # enables, eases, and disables again.
@@ -1589,7 +1595,6 @@ class Guardian:
             self._boot_rest_pending = True
             self._spawn_subconscious()
             self._wait_in_statue = True
-            self._record_wake_origin(f"noise:{reason}")
             self._enter_statue(f"noise:{reason}")
             return True
 
@@ -1989,6 +1994,15 @@ class Guardian:
             self._engage_sleep_sensitivity()
             self._amp_remember()
             self._start_volume_fade_to_silence()   # then mutes the amp
+
+        # #201 — import the heavy chat/vision modules now, while nobody is
+        # talking, instead of mid-chat where their GIL stalls overflow the
+        # 48 ms mic buffer and drop the user's words.
+        try:
+            from ..core import warm_imports
+            warm_imports.boot_warmup()
+        except Exception:
+            log.warning("warm imports: could not start at boot", exc_info=True)
 
         # M59.1 — publish once at startup so the WebUI shows the real state
         # before any transition happens (e.g. boot-into-IDLE). MUST come
@@ -5353,9 +5367,17 @@ class Guardian:
         except Exception:
             return None
 
+    def _camera_paused_for_chat(self) -> bool:
+        """#208: REACHY_CHAT_CAMERA_PAUSE=1 and a chat is active."""
+        from ..behaviours import chat_camera_pause
+        return chat_camera_pause.enabled() and self._chat_active()
+
     def _chat_track_tick(self, now: float | None = None) -> str:
         from ..behaviours.chat_tracking import target_from_keypoints
         now = time.monotonic() if now is None else now
+        if self._camera_paused_for_chat():
+            self._tracker.pause(now)   # hold pose; no frame, no pose model
+            return "camera-paused"
         if self._anim_handoff.motors_paused(now):
             kps, w, h = self._chat_track_grab()
             self._tracker.observe(target_from_keypoints(kps, w, h), now)
@@ -6576,6 +6598,7 @@ class Guardian:
         except Exception:
             log.exception("listening suspend for conversation failed (reason=%s)",
                           reason)
+        self._begin_wake_preroll(reason)
         try:
             self.conscious.start()
         except Exception:
@@ -6587,13 +6610,38 @@ class Guardian:
                 log.debug("listening restore after failed start (reason=%s)",
                           reason, exc_info=True)
 
+    def _begin_wake_preroll(self, reason: str) -> None:
+        """#200: buffer the wake-word mic from now until Pipecat is live, so
+        words said while the chat starts up reach the conversation."""
+        try:
+            if self.conscious.is_active():
+                return  # chat already live: its mic is already flowing
+            from ..conversation import wake_preroll
+            wake_preroll.begin(getattr(self, "_listener", None), reason=reason)
+        except Exception:
+            log.warning("wake pre-roll start failed (reason=%s); speech before "
+                        "the conversation is live will be lost", reason,
+                        exc_info=True)
+
     def _stop_conversation(self, *, reason: str = "") -> None:
         """Stop the conv loop and clear the activity heartbeat. Never raises."""
+        try:
+            from ..conversation import wake_preroll
+            wake_preroll.cancel(reason or "conversation stopped")
+        except Exception:
+            log.warning("wake pre-roll cancel failed (reason=%s)", reason,
+                        exc_info=True)
         try:
             from ..conversation import live_diarize
             live_diarize.close_from_guardian()
         except Exception:
             log.debug("live diarize close on stop failed (reason=%s)",
+                      reason, exc_info=True)
+        try:
+            from ..conversation import pipecat_client
+            pipecat_client.close_from_guardian()
+        except Exception:
+            log.debug("pipecat close on stop failed (reason=%s)",
                       reason, exc_info=True)
         try:
             self.conscious.stop()

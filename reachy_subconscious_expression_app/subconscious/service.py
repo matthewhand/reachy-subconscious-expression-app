@@ -763,6 +763,8 @@ class SubconsciousService:
                 self._wait_for_daemon()
                 # M1.7: motor mutex. Refuse to start if another owner is alive.
                 lock_cm = motor_lock(name="subconscious-body")
+                from ..core import sdk_ws_options  # #211, flag default off
+                sdk_ws_options.install_from_env()
                 reachy_cm = ReachyMini()
             with lock_cm, reachy_cm as reachy:
                 self._reachy = reachy

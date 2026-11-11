@@ -552,7 +552,6 @@ def _resolve_primitive_sequence(
 _EMOTIONS_DATASET = "pollen-robotics/reachy-mini-emotions-library"
 # Issue #54 — one RecordedMoves per dataset (it scans the whole snapshot on
 # construction; building one per emotion play was pure overhead).
-_recorded_moves_cache: dict[str, object] = {}
 
 
 def build_move(name: str, kind: PrimitiveKind):
@@ -569,12 +568,8 @@ def build_move(name: str, kind: PrimitiveKind):
         from reachy_mini_conversation_app.dance_emotion_moves import DanceQueueMove
         return DanceQueueMove(name)
     if kind == "emotion":
-        moves = _recorded_moves_cache.get(_EMOTIONS_DATASET)
-        if moves is None:
-            from reachy_mini.motion.recorded_move import RecordedMoves
-            moves = RecordedMoves(_EMOTIONS_DATASET)
-            _recorded_moves_cache[_EMOTIONS_DATASET] = moves
-        return moves.get(name)
+        from ..expression.recorded_moves_cache import get_recorded_moves
+        return get_recorded_moves(_EMOTIONS_DATASET).get(name)
     raise ValueError(f"unknown kind {kind!r}")
 
 

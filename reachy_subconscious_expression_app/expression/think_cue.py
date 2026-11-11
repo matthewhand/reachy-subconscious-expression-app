@@ -464,8 +464,17 @@ def _mark(lat, name: str) -> None:
             log.debug("think-cue latency mark %s failed", name, exc_info=True)
 
 
-def start(lat=None, now: float | None = None) -> bool:
-    """Begin the cue at end-of-speech. False when off or gated."""
+def want_sound() -> bool:
+    with _lock:
+        return _want_sound
+
+
+def start(lat=None, now: float | None = None, *, sound: bool | None = None) -> bool:
+    """Begin the cue at end-of-speech. False when off or gated.
+
+    ``sound=False`` keeps a head-only cue even when the scope default is
+    ``motion+sound`` (Pipecat must not speak the filler over remote audio).
+    """
     global _active, _motion, _want_sound, _filler_played, _reply_started
     global _started_at, _lat, _last_variant, _hold, _drifted, _commands
     global _wrote_enter
@@ -480,7 +489,7 @@ def start(lat=None, now: float | None = None) -> bool:
             return True
         _active = True
         _motion = mode in ("motion", "motion+sound")
-        _want_sound = mode == "motion+sound"
+        _want_sound = (mode == "motion+sound") if sound is None else bool(sound)
         _filler_played = False
         _reply_started = False
         _started_at = t

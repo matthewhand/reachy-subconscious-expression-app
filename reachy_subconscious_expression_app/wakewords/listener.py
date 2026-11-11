@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ..audio import ambient_noise
+from ..audio import mic_inject
 from . import gating as wake_gating
 from . import registry as wakeword_registry
 from .sensitivity import WakeSensitivitySchedule
@@ -112,6 +113,11 @@ class WakeWordListener:
         # Both must be cheap and must never raise (exceptions are swallowed).
         self.noise_tap: Optional[Callable[[float], None]] = None
         self.frame_tap: Optional[Callable[[bytes], None]] = None
+        # #201: reads where the driver reported dropped input (the dsnoop
+        # capture buffer is only ~48-64 ms, so a stalled reader loses audio).
+        self.overflow_count = 0
+        self._overflow_unreported = 0
+        self._overflow_reported_at = float("-inf")
         self.models_dir = models_dir or wakeword_registry.MODELS_DIR
         self.sample_rate = sample_rate
         self.block_size = block_size
@@ -350,6 +356,22 @@ class WakeWordListener:
 
     # ---- internal --------------------------------------------------------
 
+    OVERFLOW_REPORT_S = 5.0
+
+    def _note_overflow(self) -> None:
+        """Count and (rate-limited) log a read whose input was dropped."""
+        self.overflow_count += 1
+        self._overflow_unreported += 1
+        now = time.monotonic()
+        if now - self._overflow_reported_at >= self.OVERFLOW_REPORT_S:
+            log.warning(
+                "wake mic: input overflow, driver dropped audio "
+                "(%d overflowed read(s) since last report, %d total)",
+                self._overflow_unreported, self.overflow_count,
+            )
+            self._overflow_unreported = 0
+            self._overflow_reported_at = now
+
     def _run(self) -> None:
         try:
             self._loop()
@@ -490,7 +512,7 @@ class WakeWordListener:
             ) as stream:
                 while not self._stop.is_set():
                     try:
-                        audio, _ = stream.read(self.block_size)
+                        audio, overflowed = stream.read(self.block_size)
                     except Exception:
                         # A transient mic/driver fault (PortAudioError) must not
                         # kill always-on detection. Back off briefly (no hot spin
@@ -500,6 +522,10 @@ class WakeWordListener:
                         if self._stop.wait(0.5):
                             break
                         continue
+                    if overflowed:
+                        self._note_overflow()
+                    # Test-only injection (off unless REACHY_TEST_MIC_INJECT_DIR).
+                    audio = mic_inject.mix("wake", audio.reshape(-1)).reshape(-1, 1)
                     # Taps (#62/#63): fed from the same block, before anything
                     # else can fail. Best-effort; never break detection.
                     _ntap = self.noise_tap

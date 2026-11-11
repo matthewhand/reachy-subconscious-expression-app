@@ -30,6 +30,7 @@ ENABLE_ENV = "REACHY_PIPECAT_ENABLED"
 URL_ENV = "REACHY_PIPECAT_URL"
 TRANSPORT_ENV = "REACHY_PIPECAT_TRANSPORT"
 DIARIZER_ENV = "REACHY_DIARIZER"
+FALLBACK_ENV = "REACHY_PIPECAT_FALLBACK"
 
 TRANSPORT_SMALLWEBRTC = "smallwebrtc"
 TRANSPORT_WEBSOCKET = "websocket_protobuf"
@@ -38,9 +39,23 @@ DEFAULT_TRANSPORT = TRANSPORT_SMALLWEBRTC
 DIARIZERS = ("moss", "nemo")
 DEFAULT_DIARIZER = "moss"
 
+FALLBACK_NONE = "none"
+FALLBACK_LOCAL = "local"
+FALLBACKS = (FALLBACK_NONE, FALLBACK_LOCAL)
+DEFAULT_FALLBACK = FALLBACK_NONE
+
+PATH_LOCAL = "local"
+PATH_PIPECAT = "pipecat"
+PATH_DIARIZE = "diarize"
+PATH_BLOCKED = "blocked"
+PATH_PIPECAT_UNAVAILABLE = "pipecat_unavailable"
+
 PIPECAT_FALLBACK_LINE = (
     "I can't use the fast voice path right now. "
     "I'll use the usual voice instead."
+)
+PIPECAT_DROP_LINE = (
+    "The fast voice path dropped. I'll go back to sleep."
 )
 DIARIZE_UNAVAILABLE_LINE = (
     "Speaker-aware mode needs the diarization service, and it isn't "
@@ -51,7 +66,7 @@ DIARIZE_UNAVAILABLE_LINE = (
 @dataclass(frozen=True)
 class VoiceSession:
     mode: str
-    path: str  # local | pipecat | diarize | blocked
+    path: str  # local | pipecat | diarize | blocked | pipecat_unavailable
     speak: str | None
     fail_closed: bool
     diarizer: str | None = None
@@ -67,11 +82,48 @@ def _truthy(name: str) -> bool:
 
 
 _session_override: str | None = None
+_last_voice_path: str | None = None
 
 
 def clear_session_override() -> None:
     global _session_override
     _session_override = None
+
+
+def clear_voice_path() -> None:
+    global _last_voice_path
+    _last_voice_path = None
+    try:
+        from ..core import live_contracts
+        live_contracts.clear_voice_path()
+    except Exception:
+        pass
+
+
+def record_voice_path(path: str | None, *, reason: str = "") -> None:
+    global _last_voice_path
+    _last_voice_path = path
+    if not path:
+        return
+    try:
+        from ..core import live_contracts
+        live_contracts.write_voice_path(path, reason=reason)
+    except Exception:
+        pass
+
+
+def voice_path() -> str:
+    """In-process path: last primed session, else the resolved config.
+
+    The WebUI is a separate process and must read
+    ``live_contracts.published_voice_path()`` instead.
+    """
+    if _last_voice_path:
+        return _last_voice_path
+    try:
+        return resolve_session().path
+    except Exception:
+        return PATH_LOCAL
 
 
 def current(*, wake_id: str | None = None) -> str:
@@ -102,6 +154,7 @@ def set_mode(value: Any) -> str:
     global _session_override
     v = user_settings.set_value(SETTING_KEY, value)
     _session_override = str(v)
+    clear_voice_path()
     log.info("voice_mode=%s", v)
     return str(v)
 
@@ -123,6 +176,63 @@ def pipecat_transport_name() -> str:
     if raw == TRANSPORT_WEBSOCKET:
         return TRANSPORT_WEBSOCKET
     return DEFAULT_TRANSPORT
+
+
+def pipecat_fallback() -> str:
+    """How ``pipecat_fast`` behaves when the remote path is not ready.
+
+    ``none`` (default, including unset) fails closed: no local STT/LLM/TTS
+    and no spoken line. ``local`` is the optional spoken fallback.
+    """
+    raw = _env(FALLBACK_ENV).lower()
+    return raw if raw in FALLBACKS else DEFAULT_FALLBACK
+
+
+def unavailable_pipecat_session(reason: str = "pipecat unavailable") -> VoiceSession:
+    """Session when ``pipecat_fast`` cannot run. Default is fail-closed."""
+    if pipecat_fallback() == FALLBACK_LOCAL:
+        log.warning(
+            "voice_mode=pipecat_fast unavailable — falling back to local (%s)",
+            reason,
+        )
+        session = VoiceSession(
+            mode=MODE_PIPECAT, path=PATH_LOCAL, speak=PIPECAT_FALLBACK_LINE,
+            fail_closed=False, log=reason,
+        )
+    else:
+        log.error(
+            "voice_mode=pipecat_fast unavailable — %s "
+            "(REACHY_PIPECAT_FALLBACK=none; not using local STT/LLM/TTS)",
+            reason,
+        )
+        session = VoiceSession(
+            mode=MODE_PIPECAT, path=PATH_PIPECAT_UNAVAILABLE, speak=None,
+            fail_closed=True, log=reason,
+        )
+    record_voice_path(session.path, reason=reason)
+    return session
+
+
+def request_sleep_after_pipecat_drop(*, reason: str) -> bool:
+    """Leave a dead Pipecat chat via ``VERB_SLEEP`` so the wake word re-arms.
+
+    Hang-up / ``terminate_conv`` leaves LISTENING with the wake word
+    disarmed. Sleep is the recovery that arms wake again. Never swap in
+    the local STT/LLM/TTS path.
+    """
+    log.error(
+        "voice_mode=pipecat_fast drop — requesting sleep (%s); "
+        "not falling back to local (REACHY_PIPECAT_FALLBACK=none)",
+        reason,
+    )
+    try:
+        from ..core import live_contracts
+        return bool(live_contracts.write_guardian_request(
+            live_contracts.VERB_SLEEP, arg="plain",
+        ))
+    except Exception:
+        log.exception("voice_mode=pipecat_fast drop — sleep verb failed")
+        return False
 
 
 def pipecat_enabled() -> bool:
@@ -159,34 +269,27 @@ def resolve_session(
         )
     if mode == MODE_PIPECAT:
         if pipecat_enabled():
-            return VoiceSession(
-                mode=mode, path="pipecat", speak=None, fail_closed=False,
+            session = VoiceSession(
+                mode=mode, path=PATH_PIPECAT, speak=None, fail_closed=False,
                 log="smallwebrtc",
             )
+            record_voice_path(session.path)
+            return session
+        reason = "pipecat unavailable"
         try:
             from ..core.processing_scope import current as scope_now
             from ..core.processing_scope import pipecat_lan_only
             if scope_now() in ("lan", "device") and not pipecat_lan_only():
-                log.warning(
-                    "voice_mode=pipecat_fast treated as cloud egress under "
-                    "%s — falling back to local (set "
-                    "REACHY_PIPECAT_ALLOW_CLOUD=1 to opt in to the cloud "
-                    "LLM for testing; REACHY_PIPECAT_LAN_ONLY only after "
-                    "verifying LAN-only models)",
-                    scope_now(),
+                reason = (
+                    f"cloud egress under {scope_now()} "
+                    "(set REACHY_PIPECAT_ALLOW_CLOUD=1 to opt in; "
+                    "REACHY_PIPECAT_LAN_ONLY only after verifying LAN-only models)"
                 )
-            else:
-                log.warning(
-                    "voice_mode=pipecat_fast unavailable — falling back to local"
-                )
+            elif not _truthy(ENABLE_ENV) or not pipecat_url():
+                reason = "adapter not enabled or REACHY_PIPECAT_URL unset"
         except Exception:
-            log.warning(
-                "voice_mode=pipecat_fast unavailable — falling back to local"
-            )
-        return VoiceSession(
-            mode=mode, path="local", speak=PIPECAT_FALLBACK_LINE,
-            fail_closed=False, log="pipecat unavailable",
-        )
+            reason = "pipecat unavailable"
+        return unavailable_pipecat_session(reason)
     if mode != MODE_DIARIZE:
         return VoiceSession(
             mode=mode, path="local", speak=None, fail_closed=False,

@@ -49,13 +49,21 @@ def _track(reachy, yaw=0.1, pitch=-0.05):
                        duration=0.15)
 
 
+class _Clock:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
 def _tick(hold, reachy):
     return ant.tick_chat_antenna(
         hold, reachy, conversation_active=True, motors_at_rest=False)
 
 
 def test_no_release_across_repeated_micro_expressions_during_chat():
-    hold = ant.ChatAntennaHold()
+    hold = ant.ChatAntennaHold(clock=_Clock())  # frozen: no settle-cut
     r = _Reachy()
     actions = []
     for _ in range(6):
@@ -72,7 +80,7 @@ def test_no_release_across_repeated_micro_expressions_during_chat():
 
 
 def test_exactly_one_release_when_conversation_ends():
-    hold = ant.ChatAntennaHold()
+    hold = ant.ChatAntennaHold(clock=_Clock())  # frozen: no settle-cut
     r = _Reachy()
     hold.note_motion_done(conversation_active=True)
     assert ant.tick_chat_antenna(
@@ -88,7 +96,7 @@ def test_exactly_one_release_when_conversation_ends():
 
 
 def test_sleep_releases_once_if_chat_was_holding():
-    hold = ant.ChatAntennaHold()
+    hold = ant.ChatAntennaHold(clock=_Clock())  # frozen: no settle-cut
     r = _Reachy()
     ant.tick_chat_antenna(
         hold, r, conversation_active=True, motors_at_rest=False)
@@ -108,9 +116,7 @@ def test_should_release_at_rest_false_while_chat_is_active(tmp_path, monkeypatch
 
 
 def test_hold_is_once_off_not_a_periodic_adjustment():
-    src = inspect.getsource(ant.ChatAntennaHold.decide)
-    assert "HOLD if not self.held" in src
-    hold = ant.ChatAntennaHold()
+    hold = ant.ChatAntennaHold(clock=_Clock())  # frozen: no settle-cut
     r = _Reachy()
     assert _tick(hold, r) == ant.HOLD
     for _ in range(50):
@@ -119,7 +125,7 @@ def test_hold_is_once_off_not_a_periodic_adjustment():
 
 
 def test_clip_that_moves_antennas_gets_exactly_one_restore():
-    hold = ant.ChatAntennaHold()
+    hold = ant.ChatAntennaHold(clock=_Clock())  # frozen: no settle-cut
     r = _Reachy()
     assert _tick(hold, r) == ant.HOLD
     r.set_target(antennas=[0.2, -0.2])  # emotion clip frames
@@ -133,7 +139,7 @@ def test_clip_that_moves_antennas_gets_exactly_one_restore():
 
 def test_sixty_second_chat_one_antenna_write_plus_at_most_one_per_clip():
     """10 Hz ticks for 60 s + micros + tracking + 2 clips → 1 + 2 hold writes."""
-    hold = ant.ChatAntennaHold()
+    hold = ant.ChatAntennaHold(clock=_Clock())  # frozen: no settle-cut
     r = _Reachy()
     holds = []
     n_clips = 2
@@ -167,7 +173,7 @@ def test_sixty_second_chat_one_antenna_write_plus_at_most_one_per_clip():
 
 
 def test_failed_hold_does_not_retry_every_tick():
-    hold = ant.ChatAntennaHold()
+    hold = ant.ChatAntennaHold(clock=_Clock())  # frozen: no settle-cut
 
     class _NoSetter:
         pass
@@ -181,7 +187,7 @@ def test_failed_hold_does_not_retry_every_tick():
 
 
 def test_second_chat_cycle_can_release_again():
-    hold = ant.ChatAntennaHold()
+    hold = ant.ChatAntennaHold(clock=_Clock())  # frozen: no settle-cut
     r = _Reachy()
     assert _tick(hold, r) == ant.HOLD
     assert ant.tick_chat_antenna(
@@ -207,3 +213,86 @@ def test_chat_track_and_think_head_paths_omit_antennas():
     assert "antennas=" not in think_src
     micro_src = inspect.getsource(me._execute_micro_head)
     assert "antennas=" not in micro_src or "never antennas" in micro_src
+
+
+# --- #199: the hold must not leave the XL330s powered for the whole chat ---
+# Live 2026-10-26: [0, 0] held with torque on made the right antenna hunt
+# 0.003-0.014 rad for ~9.5 min of chat (the wobble release_antennas warns
+# about). One-off write, ~0.5 s to settle, then torque off.
+
+
+def _run_chat(hold, r, clock, seconds, *, hz=10):
+    actions = []
+    for _ in range(int(seconds * hz)):
+        actions.append(_tick(hold, r))
+        clock.t += 1.0 / hz
+    return actions
+
+
+
+def test_antenna_power_is_off_a_few_seconds_into_a_chat():
+    clock = _Clock()
+    hold = ant.ChatAntennaHold(clock=clock)
+    r = _Reachy()
+    actions = _run_chat(hold, r, clock, 3.0)
+    assert actions[0] == ant.HOLD
+    assert actions.count(ant.CUT) == 1
+    assert r.antenna_writes == [("set_target", [0.0, 0.0])], "still one-off"
+    assert r.disabled == [["left_antenna", "right_antenna"]]
+    assert hold.powered is False
+
+
+def test_cut_waits_about_half_a_second_for_the_servo_to_settle():
+    clock = _Clock()
+    hold = ant.ChatAntennaHold(clock=clock)
+    r = _Reachy()
+    actions = _run_chat(hold, r, clock, 1.0)
+    cut_at = actions.index(ant.CUT) / 10.0
+    assert 0.4 <= cut_at <= 0.7
+    assert ant.HOLD_SETTLE_S == 0.5
+
+
+def test_restore_after_a_clip_is_also_cut():
+    clock = _Clock()
+    hold = ant.ChatAntennaHold(clock=clock)
+    r = _Reachy()
+    _run_chat(hold, r, clock, 2.0)
+    r.set_target(antennas=[0.2, -0.2])  # clip frames re-power the servos
+    hold.note_motion_done(conversation_active=True, antennas_moved=True)
+    actions = _run_chat(hold, r, clock, 2.0)
+    assert actions[0] == ant.HOLD
+    assert actions.count(ant.CUT) == 1
+    assert len(r.disabled) == 2
+    assert hold.powered is False
+
+
+def test_cut_is_not_repeated_while_the_chat_continues():
+    clock = _Clock()
+    hold = ant.ChatAntennaHold(clock=clock)
+    r = _Reachy()
+    actions = _run_chat(hold, r, clock, 60.0)
+    assert actions.count(ant.HOLD) == 1 and actions.count(ant.CUT) == 1
+    assert len(r.disabled) == 1
+
+
+def test_no_cut_while_motors_are_paused_or_resting():
+    clock = _Clock()
+    hold = ant.ChatAntennaHold(clock=clock)
+    r = _Reachy()
+    assert _tick(hold, r) == ant.HOLD
+    clock.t += 1.0
+    assert ant.tick_chat_antenna(
+        hold, r, conversation_active=True, motors_at_rest=False,
+        motor_paused=True) == ant.NONE
+    assert r.disabled == []
+
+
+def test_chat_end_after_cut_still_releases_once():
+    clock = _Clock()
+    hold = ant.ChatAntennaHold(clock=clock)
+    r = _Reachy()
+    _run_chat(hold, r, clock, 2.0)
+    assert ant.tick_chat_antenna(
+        hold, r, conversation_active=False, motors_at_rest=False) == ant.RELEASE
+    assert ant.tick_chat_antenna(
+        hold, r, conversation_active=False, motors_at_rest=False) == ant.NONE

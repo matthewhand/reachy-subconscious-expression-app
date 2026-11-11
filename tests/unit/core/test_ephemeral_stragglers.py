@@ -10,6 +10,12 @@ from reachy_subconscious_expression_app.core.ephemeral_paths import (
 )
 
 
+def test_voice_path_registered():
+    assert "voice_path" in known_names()
+    assert str(default_for("voice_path")) == "/tmp/reachy-voice-path.json"
+    assert env_for("voice_path") == "REACHY_VOICE_PATH_FILE"
+
+
 def test_conv_alive_registered():
     assert "conv_alive" in known_names()
     assert str(default_for("conv_alive")) == "/tmp/reachy-conv-alive"

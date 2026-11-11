@@ -157,30 +157,26 @@ def resample_pcm16_mono(pcm: bytes, src_rate: int, dst_rate: int = SAMPLE_RATE) 
         return bytes(pcm)
     if src <= 0 or dst <= 0 or src == dst:
         return bytes(pcm)
-    import array
+    # Vectorised: this runs per 20 ms reply frame on the conv asyncio loop,
+    # which also answers WebRTC consent checks, so no per-sample Python loop.
+    # Same arithmetic as the scalar form (and np.rint == round, half-to-even).
+    import numpy as np
 
-    samples = array.array("h")
-    samples.frombytes(pcm)
-    if not samples:
+    samples = np.frombuffer(pcm[: len(pcm) - (len(pcm) % 2)], dtype="<i2")
+    if not samples.size:
         return b""
-    n_out = max(1, int(round(len(samples) * dst / src)))
+    n_out = max(1, int(round(samples.size * dst / src)))
     if n_out == 1:
         return samples[:1].tobytes()
-    last = len(samples) - 1
-    out = array.array("h")
+    last = samples.size - 1
     scale = last / (n_out - 1)
-    for i in range(n_out):
-        pos = i * scale
-        lo = int(pos)
-        hi = min(lo + 1, last)
-        frac = pos - lo
-        val = samples[lo] * (1.0 - frac) + samples[hi] * frac
-        if val > 32767:
-            val = 32767
-        elif val < -32768:
-            val = -32768
-        out.append(int(round(val)))
-    return out.tobytes()
+    pos = np.arange(n_out, dtype=np.float64) * scale
+    lo = pos.astype(np.int64)
+    hi = np.minimum(lo + 1, last)
+    frac = pos - lo
+    s64 = samples.astype(np.float64)
+    val = s64[lo] * (1.0 - frac) + s64[hi] * frac
+    return np.rint(np.clip(val, -32768, 32767)).astype("<i2").tobytes()
 
 
 def to_pcm16_mono_16k(
@@ -637,7 +633,11 @@ async def _http_discover(url: str) -> str | None:
 async def _ws_connect(ws_url: str) -> Any:
     from websockets.asyncio.client import connect
 
-    return await connect(ws_url, max_size=2 ** 20, open_timeout=3.0)
+    # compression=None: the payload is raw PCM, which deflate cannot shrink, and
+    # deflating it per frame costs conv-loop CPU that WebRTC consent needs.
+    return await connect(
+        ws_url, max_size=2 ** 20, open_timeout=3.0, compression=None,
+    )
 
 
 _CLIENT: LiveDiarizeClient | None = None
@@ -671,10 +671,19 @@ def is_streaming_allowed() -> bool:
     return get_client().allowed
 
 
+# Per-frame tee: consult diarize_enabled at most every 0.5 s (see
+# core.throttled_check). start_for_conversation still checks fresh.
+from ..core import user_settings as _user_settings
+from ..core.throttled_check import ThrottledCheck as _ThrottledCheck
+
+_FEED_GATE = _ThrottledCheck(
+    lambda: diarize_enabled(), interval_s=0.5, epoch=_user_settings.generation)
+
+
 def feed(chunk: bytes) -> None:
     """Pipeline tee. Never raises; no-op when the feature is off or asleep."""
     try:
-        if not diarize_enabled():
+        if not _FEED_GATE():
             return
         get_client().feed(chunk)
     except Exception:

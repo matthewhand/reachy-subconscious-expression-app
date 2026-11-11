@@ -278,3 +278,45 @@ async def test_legacy_switch_restores_immediate_interrupt(lp, monkeypatch):
     await asyncio.sleep(0)
     await asyncio.sleep(0)
     assert old.cancelled() and started
+
+
+def _count_marks(lp, monkeypatch):
+    marks = []
+    monkeypatch.setattr(lp, "mark_conversation_activity", lambda: marks.append(1))
+    return marks
+
+
+async def test_background_hum_does_not_keep_the_chat_alive(lp, monkeypatch):
+    """Room noise the VAD calls speech but the gate rejects (capped-background)
+    must not refresh the conversation heartbeat on every frame -- it kept the
+    guardian's 15 s post-chat grace fresh forever, so the robot never slept."""
+    marks = _count_marks(lp, monkeypatch)
+    h = make(lp)
+    started = []
+    h._start_audio_turn = lambda a, s=None: started.append(s)
+    h._detect_speech = lambda chunk: chunk[0:2] != b"\x00\x00"
+    hum = b"\xe8\x03" * 320                      # level ~0.03, below the strict gate
+    import numpy as np
+    for _ in range(1500):
+        h._vad_byte_buffer.extend(hum)
+    await h.receive((16000, np.zeros(320, dtype=np.int16)))
+    assert started == []                         # gate said capped-background
+    assert len(marks) == 1                       # VAD start only, not 1500 frames
+
+
+async def test_accepted_utterance_marks_activity(lp, monkeypatch):
+    marks = _count_marks(lp, monkeypatch)
+    h = make(lp)
+    started = []
+    h._start_audio_turn = lambda a, s=None: started.append(s)
+    h._detect_speech = lambda chunk: chunk[0:2] != b"\x00\x00"
+    loud = b"\x70\x17" * 320                     # int16 6000 -> level ~0.18
+    silence = b"\x00\x00" * 320
+    import numpy as np
+    for _ in range(40):
+        h._vad_byte_buffer.extend(loud)
+    for _ in range(40):
+        h._vad_byte_buffer.extend(silence)
+    await h.receive((16000, np.zeros(320, dtype=np.int16)))
+    assert len(started) == 1
+    assert len(marks) == 2                       # VAD start + accepted turn

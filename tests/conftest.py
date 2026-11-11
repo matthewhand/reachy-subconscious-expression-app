@@ -179,6 +179,7 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
     monkeypatch.setenv("REACHY_GUARDIAN_STATE_FILE", str(tmp_path / "guardian-state.json"))
     monkeypatch.setenv("REACHY_TRANSCRIPT_FILE", str(tmp_path / "transcript.jsonl"))
     monkeypatch.setenv("REACHY_CONV_BACKEND_FILE", str(tmp_path / "conv-backend.json"))
+    monkeypatch.setenv("REACHY_VOICE_PATH_FILE", str(tmp_path / "voice-path.json"))
     monkeypatch.setenv("REACHY_CONV_PIDFILE", str(tmp_path / "conv.pid"))
     monkeypatch.setenv("REACHY_GUARDIAN_REQUEST_FILE", str(tmp_path / "guardian-request.txt"))
     # M102 — the WebUI guard pan-request contract. Without this, a route or
@@ -404,6 +405,22 @@ def _onboard_stt_unavailable_by_default(monkeypatch):
     monkeypatch.setattr(onboard_stt, "_shared",
                         onboard_stt.OnboardWhisper("test", loader=_no_model))
     monkeypatch.delenv(onboard_stt.MODE_ENV, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _fake_conv_console(monkeypatch):
+    """``ConvManager.run()`` swaps conv's ``LocalStream.record_loop`` for the
+    threaded mic reader. Give run() tests a throwaway console module so they
+    neither need the vendor package nor mutate the real class."""
+    import types
+    from reachy_subconscious_expression_app.conscious.conv_manager import ConvManager
+
+    async def _record_loop(self):  # pragma: no cover - identity only
+        return None
+
+    console = types.SimpleNamespace(
+        LocalStream=type("LocalStream", (), {"record_loop": _record_loop}))
+    monkeypatch.setattr(ConvManager, "_load_console", lambda self: console)
 
 
 @pytest.fixture(autouse=True)
@@ -794,3 +811,14 @@ def pytest_runtest_setup(item):
     ):
         if not _importable("fastrtc"):
             pytest.skip("fastrtc not installed")
+
+
+@pytest.fixture(autouse=True)
+def _no_boot_import_warmup(monkeypatch):
+    """#201: Guardian.run() warms heavy imports (torch, the conv app) on a
+    background thread. Unit tests must not import those for real."""
+    try:
+        from reachy_subconscious_expression_app.core import warm_imports
+    except Exception:
+        return
+    monkeypatch.setattr(warm_imports, "boot_warmup", lambda *a, **k: None)

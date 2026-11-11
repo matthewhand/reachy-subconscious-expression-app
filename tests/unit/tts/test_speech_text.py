@@ -370,6 +370,14 @@ def test_stream_double_newline_no_extra_pause():
     assert streamed.count(",") == 0
 
 
+@pytest.mark.parametrize("marker", ["`", "~~"])
+def test_unclosed_inline_marker_does_not_stall_speech(marker):
+    sanitizer = st.SpeechTextSanitizer()
+    sanitizer.feed("Say " + marker)
+    result = sanitizer.feed("ordinary words " * 100)
+    assert result.text.count("ordinary words") == 100
+
+
 def test_stream_split_emoji_variation_selector():
     chunks = ["Wave", " ❤", "️", " now."]
     streamed = _assert_stream_matches_whole(

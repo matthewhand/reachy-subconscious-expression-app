@@ -65,6 +65,14 @@ EPHEMERAL_PATHS: dict[str, dict[str, Any]] = {
         "purpose": "Active conversation backend identity (model, mode)",
         "ephemeral": True,
     },
+    "voice_path": {
+        "default": "/tmp/reachy-voice-path.json",
+        "env": "REACHY_VOICE_PATH_FILE",
+        "writer": "conversation pipeline (live_contracts.write_voice_path)",
+        "reader": "webui routing/state (live_contracts.read_voice_path)",
+        "purpose": "Live voice path + reason + writer pid (missing/dead → configured label)",
+        "ephemeral": True,
+    },
     "conv_pid": {
         "default": "/tmp/reachy-conv.pid",
         "env": "REACHY_CONV_PIDFILE",

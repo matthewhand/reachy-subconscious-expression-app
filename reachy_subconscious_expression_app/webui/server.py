@@ -874,6 +874,7 @@ class StateResponse(BaseModel):
     processing_scope: str | None
     processing_plan: dict | None
     think_cue: dict | None
+    voice_path: str | None
 
 
 # M59.2 — how many recent transcript rows /state inlines. The full feed
@@ -1244,6 +1245,13 @@ def _state_processing_scope() -> str:
 def _state_processing_plan() -> dict:
     from reachy_subconscious_expression_app.core.processing_scope import plans
     return plans()
+
+
+def _state_voice_path() -> str:
+    from reachy_subconscious_expression_app.core.live_contracts import (
+        published_voice_path,
+    )
+    return published_voice_path()
 
 
 def _state_think_cue() -> dict:

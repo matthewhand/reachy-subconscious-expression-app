@@ -166,6 +166,10 @@ async def _open_mcp_bridge(stack: AsyncExitStack, bridge_name: str) -> list[_MCP
     server = registry.get(bridge_name)
 
     env = {**os.environ, **cfg.env}
+    import shutil
+    if shutil.which(cfg.command, path=env.get("PATH")) is None:
+        raise FileNotFoundError(
+            f"MCP bridge {bridge_name!r}: command {cfg.command!r} not found on PATH")
     log.info("launching MCP bridge %r: %s %s", bridge_name, cfg.command, " ".join(cfg.args))
     params = StdioServerParameters(command=cfg.command, args=cfg.args, env=env)
     read, write = await stack.enter_async_context(stdio_client(params))

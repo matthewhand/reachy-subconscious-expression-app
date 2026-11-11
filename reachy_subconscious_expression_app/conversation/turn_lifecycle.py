@@ -9,9 +9,11 @@ from __future__ import annotations
 from typing import Any
 
 
-def note_end_of_speech(lat: Any = None, now: float | None = None) -> bool:
+def note_end_of_speech(
+    lat: Any = None, now: float | None = None, *, sound: bool | None = None,
+) -> bool:
     from ..expression import think_cue
-    return think_cue.start(lat, now=now)
+    return think_cue.start(lat, now=now, sound=sound)
 
 
 def note_first_audio(lat: Any = None, now: float | None = None) -> None:
