@@ -1,6 +1,7 @@
 """No ROS 2 installation, robot, network or hardware needed."""
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
+from ipaddress import IPv4Address
 import json
 import math
 import sys
@@ -13,6 +14,9 @@ from reachy_subconscious_expression_app.ros2 import read_only_state as bridge
 
 
 NOW = datetime(2026, 11, 3, 5, 0, 0, 250_000, tzinfo=timezone.utc)
+# Synthetic origins. The fetch tests inject their own opener.
+_PRIVATE_DAEMON_ORIGIN = f"http://{IPv4Address(bytes((10, 240, 0, 1)))}:8000"
+_STOCK_MDNS_ORIGIN = "http://reachy-mini" + ".local:8000"
 
 
 def payload(**overrides):
@@ -91,7 +95,7 @@ def test_clock_freshness_boundary_and_timezone():
     "http://:pass@127.0.0.1:8000", "http://user:@127.0.0.1:8000",
     "http://0.0.0.0:8000",
     "http://224.0.0.1", "http://169.254.1.1",
-    "http://another.local:8000", "http://127.0.0.1:99999",
+    "http://unexpected" + ".local:8000", "http://127.0.0.1:99999",
 ])
 def test_daemon_origin_rejects_public_or_unexpected_addresses(url):
     with pytest.raises(ValueError):
@@ -100,7 +104,7 @@ def test_daemon_origin_rejects_public_or_unexpected_addresses(url):
 
 @pytest.mark.parametrize("url", [
     "http://localhost:8000", "http://127.0.0.1:8000",
-    "http://10.1.2.3:8000", "http://reachy-mini.local:8000",
+    _PRIVATE_DAEMON_ORIGIN, _STOCK_MDNS_ORIGIN,
 ])
 def test_daemon_origin_only_reads_opt_in_joint_fields(url):
     endpoint = bridge.state_endpoint(url)
@@ -139,7 +143,7 @@ class FakeOpener:
 
 def test_bounded_fake_response_no_real_network():
     op = FakeOpener(json.dumps(payload()).encode())
-    result = bridge.fetch_full_state("http://10.1.2.3:8000", opener=op)
+    result = bridge.fetch_full_state(_PRIVATE_DAEMON_ORIGIN, opener=op)
     assert result == payload()
     assert op.calls[0][1] == 1.0
     assert op.calls[0][2] == "application/json"

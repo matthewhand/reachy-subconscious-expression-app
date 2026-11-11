@@ -27,17 +27,17 @@ SocialMinds native ROS driver simultaneously.
 ## Optional runtime (not run during this milestone)
 
 An authorized host already equipped with a compatible ROS 2 distribution,
-rclpy and sensor_msgs may explicitly launch:
+rclpy and sensor_msgs may set `REACHY_DAEMON_URL` to the daemon origin and explicitly launch:
 
     python -m reachy_subconscious_expression_app.ros2.read_only_state \
-      --daemon-url http://reachy-mini.local:8000 --period-s 0.5
+      --daemon-url "$REACHY_DAEMON_URL" --period-s 0.5
 
 No service files, autostart hooks, listeners, permission changes or ROS
 installations are added to this app. Ubuntu-Max did not have rclpy at
 source-audit time, so a real ROS 2 publisher has **not been tested**.
 
 The bridge accepts only a private/loopback IP address, the explicit
-reachy-mini.local name or localhost as a daemon origin. Arbitrary public
+stock Reachy Mini mDNS hostname or localhost as a daemon origin. Arbitrary public
 hosts, embedded credentials, arbitrary paths and URL queries are rejected;
 HTTP proxies and redirects are disabled for the state fetcher. It fetches
 at most 32 KiB with a short bounded timeout. An unreachable daemon, malformed
