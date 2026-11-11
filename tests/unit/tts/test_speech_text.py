@@ -311,11 +311,14 @@ def test_chunk_emoji_accumulate_in_order():
     san = st.SpeechTextSanitizer()
     a = san.feed("Hi 👍 ")
     b = san.feed("there 🎉")
+    tail = san.flush()
     assert a.emoji == ("👍",)
-    assert b.emoji == ("🎉",)
+    # Trailing emoji is held so a following VS16 can attach.
+    assert b.emoji == ()
+    assert tail.emoji == ("🎉",)
     assert san.emoji == ("👍", "🎉")
     assert st.last_stripped_emoji() == ("👍", "🎉")
-    joined = (a.text + b.text)
+    joined = a.text + b.text + tail.text
     assert "👍" not in joined and "🎉" not in joined
     assert "Hi" in joined and "there" in joined
 
@@ -330,11 +333,69 @@ def test_stream_preserves_token_edge_whitespace_byte_identical():
     assert "Hellothere" not in streamed
 
 
+def test_stream_split_https_url_matches_whole():
+    """SSE often splits ' https' + '://' + host; do not read the URL aloud."""
+    _assert_stream_matches_whole(
+        ["Go to", " https", "://", "example", ".com", "/x", " today."],
+        "Go to link today.",
+    )
+
+
+def test_stream_split_www_url_matches_whole():
+    _assert_stream_matches_whole(
+        ["Go to", " www", ".example", ".com", " today."],
+        "Go to link today.",
+    )
+
+
+def test_stream_split_code_fence_partial_ticks_does_not_leak():
+    chunks = [" ``", "`python", "\n", "print", "(1)", "\n", "```"]
+    streamed = _assert_stream_matches_whole(
+        chunks, st.sanitize_speech_text("".join(chunks)).text,
+    )
+    assert "print" not in streamed
+    assert "`" not in streamed
+
+
+def test_stream_split_strike_does_not_leave_tilde():
+    streamed = _assert_stream_matches_whole(["~~", "struck", "~~"], "struck")
+    assert "~" not in streamed
+
+
+def test_stream_double_newline_no_extra_pause():
+    streamed = _assert_stream_matches_whole(
+        ["Hello", "\n", "\n", "friend"],
+        "Hello friend",
+    )
+    assert streamed.count(",") == 0
+
+
+@pytest.mark.parametrize("marker", ["`", "~~"])
+def test_unclosed_inline_marker_does_not_stall_speech(marker):
+    sanitizer = st.SpeechTextSanitizer()
+    sanitizer.feed("Say " + marker)
+    result = sanitizer.feed("ordinary words " * 100)
+    assert result.text.count("ordinary words") == 100
+
+
+def test_stream_split_emoji_variation_selector():
+    chunks = ["Wave", " ❤", "️", " now."]
+    streamed = _assert_stream_matches_whole(
+        chunks, st.sanitize_speech_text("".join(chunks)).text,
+    )
+    assert "\ufe0f" not in streamed
+    assert "❤" not in streamed
+    assert "Wave" in streamed and "now" in streamed
+
+
 def test_stream_single_character_tokens_byte_identical():
-    text = "Hello there."
-    streamed = _streamed(*list(text))
-    assert streamed == st.sanitize_speech_text(text).text
-    assert streamed == "Hello there."
+    """Per-character and every 2-way split must match whole-text sanitize."""
+    for raw in _STREAM_SAMPLES:
+        whole = st.sanitize_speech_text(raw).text
+        assert _streamed(*list(raw)) == whole, raw
+        for i in range(1, len(raw)):
+            streamed = _streamed(raw[:i], raw[i:])
+            assert streamed == whole, (raw, i, streamed, whole)
 
 
 def test_stream_star_bold_splits_byte_identical():
@@ -518,6 +579,14 @@ _STREAM_SAMPLES = (
     "***both***.",
     "This is **bold** and *italic* text.",
     "See [the docs](https://example.com) now.",
+    "Go to https://example.com/x today.",
+    "Visit www.example.com later.",
+    "Here is a snippet.\n```python\nprint(1)\n```\nDone.",
+    "Use ~~struck~~ text.",
+    "Hello\n\nfriend",
+    "Wave ❤️ please",
+    "hello_world and foo_bar",
+    "Email me at user@example.com please.",
     "# Hello\nNext",
     "> quoted thought",
     "Don't worry: it's fine, isn't it?",
