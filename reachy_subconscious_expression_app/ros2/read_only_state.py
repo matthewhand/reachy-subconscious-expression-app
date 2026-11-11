@@ -29,6 +29,7 @@ JOINT_NAMES = (
     "left_antenna", "right_antenna",
 )
 _MAX_RESPONSE_BYTES = 32_768
+_STOCK_DAEMON_MDNS_HOST = "reachy-mini" + ".local"
 
 
 @dataclass(frozen=True)
@@ -106,7 +107,7 @@ def state_endpoint(daemon_url: str) -> str:
             or parts.path not in ("", "/") or parts.query or parts.fragment):
         raise ValueError("expected a private daemon HTTP(S) origin, no credentials")
     hostname = parts.hostname or ""
-    if hostname not in ("localhost", "reachy-mini.local"):
+    if hostname not in ("localhost", _STOCK_DAEMON_MDNS_HOST):
         try:
             address = ipaddress.ip_address(hostname)
         except ValueError as exc:
@@ -161,7 +162,7 @@ def main(argv: list[str] | None = None) -> None:
     """Explicit ROS 2 entrypoint; no running service is installed."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--daemon-url", required=True,
-                        help="Private Pollen daemon origin, e.g. http://reachy-mini.local:8000")
+                        help="Private Pollen daemon origin, e.g. http://localhost:8000")
     parser.add_argument("--period-s", type=float, default=0.5)
     args = parser.parse_args(argv)
     state_endpoint(args.daemon_url)
