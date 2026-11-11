@@ -79,7 +79,7 @@ def _boot(env, monkeypatch, mode, daemon_mode):
     spawns: list[bool] = []
     monkeypatch.setattr(g, "_spawn_subconscious",
                         lambda: spawns.append(g._take_boot_rest()))
-    for name in ("_prebuild_wake_cache_worker", "_inactivity_loop",
+    for name in ("_inactivity_loop",
                  "_request_poll_loop", "_wave_loop", "_active_mode_loop",
                  "_subconscious_supervisor_loop", "_agent_run_watcher_loop",
                  "_boot_into_sleep", "_boot_into_guard"):
@@ -107,7 +107,8 @@ def test_unlocked_statue_boot_with_daemon_disabled_starts_resting(env, monkeypat
     assert spawns == [True]                      # subconscious starts resting
     assert g._take_boot_rest() is False          # one-shot: respawns energise
     assert g.queue.depth() == 0                  # no boot flick (motor desire)
-    assert r.calls == []                         # no enable / wake_up / goto_sleep
+    # _boot stops Guardian.run() after startup. Shutdown reasserts torque-off.
+    assert r.calls == ["disable_motors", "disable_antennas"]
     assert r.mode == "disabled"
     assert "start" not in hook.events            # Statue: no boot chat
     assert not sleep_lock.is_locked()
@@ -152,9 +153,10 @@ def test_wake_word_in_rested_statue_energises_and_starts_chat(env, monkeypatch):
     g, hook, r, _spawns = _boot(env, monkeypatch, "statue", "disabled")
     svc = _RestingSvc(r)
     g._subconscious = svc
+    before_wake = len(r.calls)
     g._on_wake_event("hey_luna", 0.93)
     assert svc.energize >= 1
-    assert r.calls[:2] == ["enable_motors", "wake_up"]
+    assert r.calls[before_wake:before_wake + 2] == ["enable_motors", "wake_up"]
     assert "start" in hook.events
 
 
@@ -162,10 +164,11 @@ def test_wave_in_rested_statue_energises_before_orienting(env, monkeypatch):
     g, _hook, r, _spawns = _boot(env, monkeypatch, "statue", "disabled")
     svc = _RestingSvc(r)
     g._subconscious = svc
+    before_wake = len(r.calls)
     g._enqueue_wave_back_desire()
     assert svc.energize == 1
     assert svc.motors_resting is False
-    assert r.calls[:2] == ["enable_motors", "wake_up"]
+    assert r.calls[before_wake:before_wake + 2] == ["enable_motors", "wake_up"]
 
 
 def test_wake_word_wakes_an_unlocked_boot_sleep(env, monkeypatch):
@@ -198,6 +201,7 @@ def test_persisted_estop_wins_over_a_rested_statue_boot(env, monkeypatch):
 
 
 def test_user_lock_still_survives_a_restart(env, monkeypatch):
+    monkeypatch.setenv("REACHY_SLEEP_LOCK_SCOPE", "explicit")
     g1 = Guardian(state=StateMachine(initial=State.IDLE),
                   queue=DesiresQueue(path=env / "d1.jsonl"),
                   conscious=_Hook(), volume=_FakeVolume(),
