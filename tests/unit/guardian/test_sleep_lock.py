@@ -13,8 +13,8 @@ import logging
 
 import pytest
 
-from reachy_subconscious_expression_app.audio import night_volume, sleep_amp
-from reachy_subconscious_expression_app.behaviours import sleep_lock
+from reachy_subconscious_expression_app.audio import night_volume, sleep_amp, volume
+from reachy_subconscious_expression_app.behaviours import boot_chime, sleep_lock
 from reachy_subconscious_expression_app.core import feature_budget, live_contracts
 from reachy_subconscious_expression_app.core.queue import DesiresQueue
 from reachy_subconscious_expression_app.guard import boot
@@ -99,6 +99,12 @@ class _FakeMixer:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
+    # The boot and wake paths can synthesize chimes and rebuild wake greetings.
+    # Exercise their state transitions with an inert cache and a fake mixer.
+    monkeypatch.setattr(boot_chime, "enabled", lambda: False)
+    monkeypatch.setattr(Guardian, "_prebuild_wake_cache_worker", lambda self: None)
+    monkeypatch.setattr(Guardian, "maybe_resynth_wake_cache", lambda self: False)
+    monkeypatch.setattr(volume, "_subprocess_runner", _FakeMixer())
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     monkeypatch.setenv("REACHY_GUARDIAN_STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.setenv("REACHY_GUARDIAN_REQUEST_FILE", str(tmp_path / "request.txt"))
@@ -388,7 +394,7 @@ def _run_boot(env, monkeypatch, amp=None, reachy=None):
         monkeypatch.setattr(g, "_daemon_motor_mode", lambda: reachy.mode)
     spawned: list[int] = []
     monkeypatch.setattr(g, "_spawn_subconscious", lambda: spawned.append(1))
-    for name in ("_prebuild_wake_cache_worker", "_inactivity_loop",
+    for name in ("_inactivity_loop",
                  "_request_poll_loop", "_wave_loop", "_active_mode_loop",
                  "_subconscious_supervisor_loop", "_agent_run_watcher_loop",
                  "_boot_into_sleep", "_boot_into_guard"):
