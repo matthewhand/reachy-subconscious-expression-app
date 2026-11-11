@@ -45,6 +45,7 @@ EXT_TOOLS = REPO_ROOT / "external_tools"
 DEFAULT_PROFILE_DIR = REPO_ROOT / "external_profiles" / "subconscious_expression"
 DEFAULT_HA_SPEC = Path.home() / "refs" / "openapi-specs" / "home-assistant.yaml"
 from ..core.credentials import DEFAULT_ENV_FILE  # honours REACHY_ENV_FILE + fallback chain
+from ..core.redaction import redact_tokens, safe_repr
 
 
 # ---- tool-spec helpers ---------------------------------------------------
@@ -290,11 +291,9 @@ async def run_one(
                           invoke, [t.name for t in tools])
                 return 4
             print()
-            print(f"{'=' * 60}\nMANUAL INVOKE: {invoke}({json.dumps(invoke_args or {})})\n{'=' * 60}")
+            print(f"{'=' * 60}\nMANUAL INVOKE: {invoke}({safe_repr(invoke_args or {}, max_length=200)})\n{'=' * 60}")
             result = await dispatch_tool_call(target, invoke, invoke_args or {})
-            preview = json.dumps(result)
-            if len(preview) > 800:
-                preview = preview[:800] + "…"
+            preview = safe_repr(result, max_length=800)
             print(f"  → result: {preview}")
             return 0
 
@@ -340,8 +339,8 @@ async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int
     if dry_run:
         log.info("--dry-run: skipping LLM call. Would send:")
         print(json.dumps({
-            "system_prompt_first_300": sys_prompt[:300] + "…",
-            "user_message": prompt,
+            "system_prompt_first_300": redact_tokens(sys_prompt)[:300] + "…",
+            "user_message": redact_tokens(prompt),
             "tool_count": len(openai_tool_specs),
             "tool_names": [t["function"]["name"] for t in openai_tool_specs],
         }, indent=2))
@@ -386,7 +385,8 @@ async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int
     msg = resp.choices[0].message
     print()
     print("=" * 60)
-    print(f"LLM reply: {msg.content or '(no text — only tool calls)'}")
+    reply = redact_tokens(msg.content) if msg.content else "(no text — only tool calls)"
+    print(f"LLM reply: {reply}")
     print("=" * 60)
 
     for tc in (msg.tool_calls or []):
@@ -395,7 +395,7 @@ async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int
             args = json.loads(fn.arguments or "{}")
         except Exception:
             args = {}
-        print(f"\nTOOL CALL: {fn.name}({json.dumps(args)})")
+        print(f"\nTOOL CALL: {fn.name}({safe_repr(args)})")
         target = next((t for t in tools if t.name == fn.name), None)
         if target is None:
             print(f"  → no handler for {fn.name}")
@@ -411,7 +411,7 @@ async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int
                 os.environ.pop("REACHY_DESIRES_PATH", None)
             else:
                 os.environ["REACHY_DESIRES_PATH"] = prev_q
-        print(f"  → result: {json.dumps(result)[:300]}")
+        print(f"  → result: {safe_repr(result, max_length=300)}")
         try:
             with open(test_queue) as f:
                 for line in f:
