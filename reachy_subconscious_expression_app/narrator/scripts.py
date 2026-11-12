@@ -29,10 +29,10 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "After May sixteenth this layer is load bearing.",
     ],
     "M1.8": [
-        "Milestone one point eight is the motor position watchdog.",
-        "A read only thread inside the subconscious polls joint positions every half second.",
-        "If a play move is commanded but the joints do not move, it logs a silent fail.",
-        "It is defense in depth for the day a motor or cable goes quiet.",
+        "Milestone one point eight is the read only motor position watchdog.",
+        "A thread inside the subconscious polls joint positions twice a second.",
+        "If a play move was just commanded but the joints did not change, it raises a silent fail warning.",
+        "Defense in depth for the day a cable goes quiet or the daemon mis behaves.",
     ],
     "M2": [
         "Milestone two was the web user interface.",
@@ -65,10 +65,10 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "Every transition is logged, every motor command tagged.",
     ],
     "M6.5": [
-        "Milestone six point five is auto sleep on idle.",
+        "Milestone six point five made the robot auto sleep when idle.",
         "After fifteen seconds with an empty queue the motors disengage.",
-        "Saves power, saves wear, and stops the robot from staring at you blankly.",
-        "On the next desire it re energizes and processes the work.",
+        "Saves power, saves wear, and stops the body from staring at you blankly.",
+        "On the next desire it re energizes and processes the work, like nothing happened.",
         "You hear a small piper voice say going to rest when it fires.",
     ],
     "M7": [
@@ -112,21 +112,15 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "Espeak survives as the ultimate error fallback.",
     ],
     "M22.5": [
-        "Milestone twenty two point five gave every notification a paired aphorism.",
+        "Milestone twenty two point five chained an aphorism after every notification.",
         "The main message plays in one voice; a short philosophical line follows in a different voice.",
-        "There are ten aphorisms in the curated library so far.",
-        "A new philosophical companion every time a notification arrives.",
+        "Ten curated aphorisms in the library so far, picked randomly per notification.",
+        "Small philosophical company, every time the robot delivers news.",
     ],
     "M22.6": [
         "Milestone twenty two point six set the speaker volume to one hundred percent.",
         "The alsa pcm channel was at sixty two percent before, which was just too quiet.",
         "A future revision will let you control volume from the web user interface.",
-    ],
-    "M22.5": [
-        "Milestone twenty two point five chained an aphorism after every notification.",
-        "The main message plays in one voice; a short philosophical line follows in a different voice.",
-        "Ten curated aphorisms in the library so far, picked randomly per notification.",
-        "Small philosophical company, every time the robot delivers news.",
     ],
     "M22.7": [
         "Milestone twenty two point seven gave text to speech a head start.",
@@ -162,19 +156,6 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "Test driven development: eighteen tests written before any tool code existed, all green.",
         "Live verified: twenty eight light entities detected, template render returns ten lights on, eight off.",
         "Auth uses the existing HA token from dot env. Tools never touch the motor lock.",
-    ],
-    "M1.8": [
-        "Milestone one point eight is the read only motor position watchdog.",
-        "A thread inside the subconscious polls joint positions twice a second.",
-        "If a play move was just commanded but the joints did not change, it raises a silent fail warning.",
-        "Defense in depth for the day a cable goes quiet or the daemon mis behaves.",
-    ],
-    "M6.5": [
-        "Milestone six point five made the robot auto sleep when idle.",
-        "After fifteen seconds with an empty queue the motors disengage.",
-        "Saves power, saves wear, and stops the body from staring at you blankly.",
-        "On the next desire it re energizes and processes the work, like nothing happened.",
-        "You hear a small piper voice say going to rest when it fires.",
     ],
     "M36": [
         "Milestone thirty six surfaces the motor controller state in the web U I.",

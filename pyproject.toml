@@ -41,7 +41,7 @@ tts = [
     "huggingface-hub",
     "soundfile",
 ]
-dev = ["pytest", "pytest-asyncio", "httpx"]
+dev = ["pytest", "pytest-asyncio", "httpx", "ruff==0.15.8"]
 # SmallWebRTC client + mock runner (Pipecat -t webrtc). Optional: the
 # default robot extras stay unchanged and the adapter is off unless
 # REACHY_PIPECAT_ENABLED is set. Do NOT add pipecat-ai: too heavy for
@@ -85,3 +85,10 @@ markers = [
 # Without this, import-mode=prepend only puts the test file's directory on
 # path; absolute imports of the tests package then fail with ModuleNotFoundError.
 pythonpath = ["."]
+
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["F821", "F601", "F811"]
