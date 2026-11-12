@@ -86,6 +86,17 @@ from the latest final. Do not install `pipecat-ai` on the Pi 5 (see
 open this socket.
 
 ## Tests
+
+From the repository root, run the same static check as the off-robot workflow.
+
+```bash
+python -m ruff check reachy_subconscious_expression_app
+```
+
+A clean source tree passes. The check rejects undefined names, repeated
+literal keys and unused redefinitions in production code. The broader
+pytest baseline and its optional dependencies are tracked in issue #44.
+
 ```bash
 # from repo root
 /venvs/apps_venv/bin/python -m pytest tests/unit/core/ tests/webui/test_ux_audio_express.py -q
