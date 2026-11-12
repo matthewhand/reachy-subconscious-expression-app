@@ -1,5 +1,6 @@
 """No ROS 2 installation, robot, network or hardware needed."""
 from datetime import datetime, timedelta, timezone
+from http.client import IncompleteRead
 from io import BytesIO
 from ipaddress import IPv4Address
 import json
@@ -47,6 +48,7 @@ def test_joint_names_positions_and_source_timestamp():
     ("head_joints", "wrong"),
     ("head_joints", [0] * 6 + [math.nan]),
     ("head_joints", [0] * 6 + [math.inf]),
+    ("head_joints", [0] * 6 + [10 ** 400]),
     ("head_joints", [0] * 6 + [True]),
     ("head_joints", [0] * 6 + ["0"]),
     ("antennas_position", None),
@@ -149,7 +151,7 @@ def test_bounded_fake_response_no_real_network():
     assert op.calls[0][2] == "application/json"
 
 
-@pytest.mark.parametrize("content", [b"x" * 32_769, b"[]", b"{", b"null"])
+@pytest.mark.parametrize("content", [b"x" * 32_769, b"[]", b"{", b"null", b"[" * 2000 + b"]" * 2000])
 def test_bounded_responses_fail_closed(content):
     with pytest.raises(ValueError):
         bridge.fetch_full_state("http://127.0.0.1:8000",
@@ -173,9 +175,13 @@ def fake_ros(monkeypatch):
             self.position = []
 
     class Node:
-        def __init__(self, name):
+        def __init__(self, name, *, use_global_arguments, start_parameter_services):
+            assert not use_global_arguments
+            assert not start_parameter_services
             self.name = name
             self.timer = None
+            self.warnings = []
+            self.destroyed = False
             nodes.append(self)
 
         def create_publisher(self, msgtype, topic, size):
@@ -189,10 +195,10 @@ def fake_ros(monkeypatch):
             self.timer = callback
 
         def get_logger(self):
-            return types.SimpleNamespace(warning=lambda msg: None)
+            return types.SimpleNamespace(warning=self.warnings.append)
 
         def destroy_node(self):
-            pass
+            self.destroyed = True
 
         def create_subscription(self, *args, **kwargs):
             raise AssertionError("Read-only node must never subscribe to controls")
@@ -201,9 +207,10 @@ def fake_ros(monkeypatch):
             raise AssertionError("Read-only node must never expose motor services")
 
     mod = types.ModuleType("rclpy")
-    mod.init = lambda **kwargs: None
+    mod.ok = lambda: False
+    mod.init = lambda args=None: None
     mod.spin = lambda node: node.timer()
-    mod.shutdown = lambda: None
+    mod.try_shutdown = lambda: None
     node_mod = types.ModuleType("rclpy.node")
     node_mod.Node = Node
     sensor = types.ModuleType("sensor_msgs")
@@ -243,3 +250,96 @@ def test_empty_credential_authority_is_rejected_even_if_username_empty():
     assert urlsplit(url).username == ""  # Empty string is still not None.
     with pytest.raises(ValueError):
         bridge.state_endpoint(url)
+
+
+def test_duplicate_and_out_of_order_samples_are_not_republished(monkeypatch):
+    published, nodes = fake_ros(monkeypatch)
+    stamp = datetime.now(timezone.utc) - timedelta(seconds=0.5)
+    stamps = iter((stamp, stamp, stamp - timedelta(milliseconds=100),
+                   stamp + timedelta(milliseconds=100)))
+    monkeypatch.setattr(bridge, "fetch_full_state", lambda url: payload(
+        timestamp=next(stamps).isoformat(),
+    ))
+
+    def spin(node):
+        for _ in range(4):
+            node.timer()
+
+    monkeypatch.setattr(sys.modules["rclpy"], "spin", spin)
+    bridge.main(["--daemon-url", "http://127.0.0.1:8000"])
+
+    assert len(published) == 2
+    assert len(nodes[0].warnings) == 1
+    assert "stale" in nodes[0].warnings[0].lower()
+
+
+def test_truncated_http_response_recovers_without_replaying_last_sample(monkeypatch):
+    published, nodes = fake_ros(monkeypatch)
+    stamp = datetime.now(timezone.utc) - timedelta(seconds=0.5)
+    frames = iter((payload(timestamp=stamp.isoformat()), IncompleteRead(b"{"),
+                   URLError("offline"), payload(timestamp=stamp.isoformat()),
+                   payload(timestamp=(stamp + timedelta(milliseconds=100)).isoformat())))
+
+    def fetch(url):
+        frame = next(frames)
+        if isinstance(frame, Exception):
+            raise frame
+        return frame
+
+    def spin(node):
+        for _ in range(5):
+            node.timer()
+
+    monkeypatch.setattr(bridge, "fetch_full_state", fetch)
+    monkeypatch.setattr(sys.modules["rclpy"], "spin", spin)
+    bridge.main(["--daemon-url", "http://127.0.0.1:8000"])
+
+    assert len(published) == 2
+    assert ["unavailable" in warning for warning in nodes[0].warnings] == [True, False]
+
+
+def test_publisher_startup_failure_releases_ros_context(monkeypatch):
+    _, nodes = fake_ros(monkeypatch)
+    releases = []
+
+    def fail_to_advertise(*args, **kwargs):
+        raise RuntimeError("publisher startup failed")
+
+    monkeypatch.setattr(sys.modules["rclpy.node"].Node, "create_publisher", fail_to_advertise)
+    monkeypatch.setattr(sys.modules["rclpy"], "try_shutdown", lambda: releases.append(True))
+
+    with pytest.raises(RuntimeError, match="publisher startup failed"):
+        bridge.main(["--daemon-url", "http://127.0.0.1:8000"])
+
+    assert nodes[0].destroyed
+    assert releases == [True]
+
+
+def test_partial_ros_initialization_failure_releases_context(monkeypatch):
+    _, nodes = fake_ros(monkeypatch)
+    releases = []
+
+    def fail_to_init(args=None):
+        raise RuntimeError("initialization failed after allocating a context")
+
+    monkeypatch.setattr(sys.modules["rclpy"], "init", fail_to_init)
+    monkeypatch.setattr(sys.modules["rclpy"], "try_shutdown", lambda: releases.append(True))
+
+    with pytest.raises(RuntimeError, match="initialization failed"):
+        bridge.main(["--daemon-url", "http://127.0.0.1:8000"])
+
+    assert nodes == []
+    assert releases == [True]
+
+
+def test_already_initialized_ros_context_is_never_shutdown(monkeypatch):
+    _, nodes = fake_ros(monkeypatch)
+    releases = []
+    monkeypatch.setattr(sys.modules["rclpy"], "ok", lambda: True)
+    monkeypatch.setattr(sys.modules["rclpy"], "try_shutdown", lambda: releases.append(True))
+
+    with pytest.raises(RuntimeError, match="separate ROS process"):
+        bridge.main(["--daemon-url", "http://127.0.0.1:8000"])
+
+    assert nodes == []
+    assert releases == []

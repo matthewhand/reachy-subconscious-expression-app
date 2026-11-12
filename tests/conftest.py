@@ -129,6 +129,14 @@ def _isolate_persistent_state_paths(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_persona_listeners(monkeypatch):
+    """Guardians created by other tests must not resynthesize wake audio."""
+    from reachy_subconscious_expression_app.identity import personas
+
+    monkeypatch.setattr(personas, "_persona_change_listeners", [])
+
+
+@pytest.fixture(autouse=True)
 def _isolate_tts_voice_file(monkeypatch, tmp_path):
     """Redirect announcement voice + engine files so tests never write
     the operator's real ``~/.local/state/reachy/tts-voice.txt`` /

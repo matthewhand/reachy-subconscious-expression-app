@@ -1,6 +1,6 @@
 # Read-only Reachy Mini ROS 2 JointState adapter
 
-Status: source-only prototype for private issue #228. **Not installed, launched, deployed or hardware-validated.**
+This decision covers the read-only ROS 2 source and its offline checks. Installation and hardware acceptance require a separate rollout.
 
 ## Architecture and ownership
 
@@ -16,8 +16,12 @@ left_antenna and right_antenna. Head positions include the body rotation
 first. The source reports joint positions, not commanded target poses or motor
 torque. Its HTTP timestamp is generated when the daemon serves a request;
 **it does not establish when the motors were last physically sampled**. It does not provide a TF tree: publishing
-kinematic transforms requires verified robot description/URDF, joint
-calibration and frame convention review.
+kinematic transforms requires matching the physical calibration and frame
+conventions to the versioned URDF. The bridge names are telemetry channel
+names. They are not an asserted mapping to URDF joints. See the pinned
+[Pollen state router](https://github.com/pollen-robotics/reachy_mini/blob/v1.8.4/src/reachy_mini/daemon/app/routers/state.py),
+[Pollen URDF route](https://github.com/pollen-robotics/reachy_mini/blob/v1.8.4/src/reachy_mini/daemon/app/routers/kinematics.py)
+and [ROS 2 Humble JointState definition](https://github.com/ros2/common_interfaces/blob/humble/sensor_msgs/msg/JointState.msg).
 
 **There are no control subscribers, actions, services, SDK handles, motor
 operations or audio dependencies.** The existing Pollen daemon and subconscious
@@ -42,7 +46,11 @@ hosts, embedded credentials, arbitrary paths and URL queries are rejected;
 HTTP proxies and redirects are disabled for the state fetcher. It fetches
 at most 32 KiB with a short bounded timeout. An unreachable daemon, malformed
 JSON, invalid joint array, stale timestamp or future-dated sample produces
-**no new ROS message**, never a zero-valued synthetic reading.
+**no new ROS message**. The bridge logs an unavailable or stale status
+when that condition begins. Duplicate and out-of-order source stamps are
+suppressed, including after reconnect. A large backward source-clock
+adjustment suspends publishing until source stamps catch up. Confirm the
+clock correction before restarting the optional publisher.
 
 ROS consumers must check the original header.stamp for freshness; the DDS
 graph and the daemon LAN endpoint require separate network/security review.
@@ -60,20 +68,46 @@ Offline tests use synthetic daemon telemetry and mock rclpy; no robot,
 microphone, camera, actuator, network fetch, ROS runtime, hosted CI or paid
 inference is involved.
 
-## Follow-on milestones before any motor command
+## Waveshare ownership boundary
 
-1. Verify full Pollen daemon joint-state semantics and sleep behavior on a
-   separately approved read-only acceptance session, with guardian motor
-   ownership contract and safe local e-stop state.
-2. Use an authenticated command broker routed through a guardian allowlist,
-   never direct head/Stewart actuator commands or an arbitrary ROS executor.
-3. Require operator lease, accurate status/ack, bounded pose constraints,
-   velocity/rate limits, duplicate/replay rejection, loss-of-link watchdog,
-   e-stop and sleep/quiet/guard conflict checks.
-4. Only then consider Waveshare UGV base /cmd_vel forwarding through its
-   independently verified shared wheel-motor gateway. Do not mix that base
-   controller with Reachy's head motor owner.
+The private rover source at revision 2fc44ded430274d382e5a1bcb25fb8d8679c2ea3
+routes wheel commands through the app's motion dispatcher. Its
+[control-mode handoff](https://github.com/matthewhand/ugv_rpi_private/blob/2fc44ded430274d382e5a1bcb25fb8d8679c2ea3/app.py#L582)
+selects either Flask-owned direct UART or the ROS-owned UART. Its
+[ROS motion path](https://github.com/matthewhand/ugv_rpi_private/blob/2fc44ded430274d382e5a1bcb25fb8d8679c2ea3/ros_motion.py#L381)
+publishes Twist on /cmd_vel by default. The
+[ESP32 bridge](https://github.com/matthewhand/ugv_rpi_private/blob/2fc44ded430274d382e5a1bcb25fb8d8679c2ea3/ros2/ugv_driver_min.py#L47)
+consumes that topic for wheels and separately consumes /joint_states and
+/ugv/joint_states for the camera pan/tilt joints. Keep the Reachy publisher
+on /reachy_mini/joint_states and exclude remaps into rover command topics.
 
-ROS 2 is not a requirement for the Pollen app marketplace; this bridge is
-an independent interoperability layer and does not turn our app into a
-ROS 2-native replacement for the official daemon.
+## Future motion action contract
+
+Any future Reachy action server must send a bounded named pose request to
+the guardian for arbitration through its existing motor owner. Admit only
+authenticated operator principals over a restricted DDS enclave and bind
+requests to an expiring, single-owner lease. A goal needs a unique request
+ID, a deadline and an allowlisted pose ID. Reject replayed IDs, invalid or
+out-of-range targets, conflicting owners, rate-limit violations and
+expired leases. Resolve limits from the verified Reachy calibration and
+clamp speed and duration inside the owner. The guardian must deny requests
+during sleep, quiet, Guard, e-stop, stale state or loss of the watchdog.
+Report queued, rejected, running and completed independently. Cancel on
+lease loss, shutdown or e-stop. Wheels keep their separate rover gateway
+and ownership policy.
+
+The read-only publisher does not depend on the pending guardian shutdown
+and sleep-schedule changes. Those gates apply before adding motion or
+running acceptance on hardware.
+
+## Rollout and rollback
+
+On an authorized host with a compatible ROS runtime, verify the topic and
+joint naming against the installed SDK in an isolated DDS domain. Compare
+timestamps and observed joints to independent, read-only daemon telemetry.
+Check loss of the daemon and stale timestamps before exposing the topic
+to any consumers. Keep the Pollen daemon as the owner during this test.
+Rollback stops the optional publisher and removes the consumer's topic
+configuration. The Pollen daemon and rover controller require no restart.
+
+ROS 2 remains an optional interoperability layer for the Pollen app.
