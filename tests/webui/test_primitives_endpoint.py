@@ -50,12 +50,22 @@ def test_primitives_catalog_returns_200(client):
 def test_primitives_catalog_has_top_level_shape(client):
     r = client.get("/primitives")
     body = r.json()
-    assert set(body.keys()) >= {"counts", "mood_categories", "dances", "emotions"}
+    assert set(body.keys()) >= {"counts", "mood_categories", "dances", "emotions", "audio_filter"}
     assert set(body["counts"].keys()) >= {"dances", "emotions", "mood_categories"}
 
 
+def test_primitives_catalog_documents_audio_fields(client):
+    spec = client.get("/openapi.json").json()
+    schemas = spec["components"]["schemas"]
+    response = schemas["PrimitiveCatalogResponse"]["properties"]
+    entry = schemas["PrimitiveCatalogEntry"]["properties"]
+    assert set(response["audio_filter"]["enum"]) == {"all", "silent", "sound"}
+    for field in ("has_sound", "sound_allowed", "plays_sound"):
+        assert entry[field]["type"] == "boolean"
+
+
 def test_primitives_catalog_counts_match_registry(client):
-    """Counts must match the registry exactly — 20 dances / 81 emotions / 12 moods."""
+    """Counts must match the registry exactly — 20 dances / 85 emotions / 12 moods."""
     if not _registry_loaded():
         pytest.skip("dance + emotion libraries not loadable on this host")
     r = client.get("/primitives")

@@ -2,7 +2,7 @@
 
 ## Now
 
-1. **WebUI makeover** (`feat/webui-makeover`, **not pushed**) — Simple kiosk default, Wake-up toggle, look-at one-shot, live camera poster. Stay on this branch.
+1. **WebUI verification** — exercise the current Glance and Settings layouts using the viewport matrix in [docs/VIEWPORTS.md](docs/VIEWPORTS.md).
 2. **Conversation actually live** — HF realtime `session.update` has been aborting; hook now retries a dead session. LiteLLM classify is 401. Confirm `/transcript` after a real session, not just `POST /simulate/text` `{ok:true}`.
 3. **Guide-aligned capture matrix** — Playwright beyond one PNG per tab.
 4. **D3 consolidate** — after live `agent-tool-usage.json` counts.
@@ -54,4 +54,4 @@
 - **Screenshot-iterate honesty pass** — lifecycle/Signals/Settings honesty + TDD (2026-07-29; `docs/UI_SCREENSHOT_ITERATE_LATEST.md`)
 - **Look-at one-shot** — `POST /look_at` free-text / allow-list; YOLO-World if weights on disk (2026-08-14)
 - **Simple kiosk live camera** — `/camera/latest.jpg` over stale gallery (2026-08-14)
-- **Sleep Wake-up Off/On** + antenna deadband in git (`bf33875`; live after guardian restart)
+- **Sleep Wake-up Off/On** and antenna deadband (`bf33875`).

@@ -1,22 +1,16 @@
 # STATUS
 
-Last updated: 2026-08-27
+Source documentation rechecked on 2026-11-13. See the dated audit for scope.
 
-## Live deploy
+## Deployment reference
 
 | Service | Role |
 |---------|------|
 | `reachy-subconscious-guardian` | Folded app: motors, conv, wake, lifecycle |
 | `reachy-subconscious-webui` | Sidecar dashboard `:8082` |
 
-| Git | State |
-|-----|--------|
-| Branch | **`fix/token-burn-27aug`** (cut from master). Token-burn tip `f2c9f88` plus local ports (hf_token refuse-sk-, catalog honesty). |
-| Remote | `github` → private `matthewhand/reachy-subconscious-expression-app` |
-| Auth | Working (`gh` HTTPS credential helper) |
-| Tip (committed) | `37c127b` LiteLLM base_url required; `f2c9f88` HF realtime uses HF_TOKEN only. Suite ~3,798 collected — green is **on-device only**, not hermetic off-robot. |
-| Working tree | Honesty + reject-sk- ports on this branch (do not merge GitHub PR #2/#3; they were review/port sources). |
-| GitHub | `github/fix/token-burn-27aug` was `f2c9f88`. `github/master` is a different line. Do not merge PRs unless asked. |
+See [the deployment guide](docs/DEPLOY.md) for locating the checkout and
+confirming the running revision before deployment.
 
 ## Operator WebUI (truthful IA)
 
@@ -26,12 +20,12 @@ Last updated: 2026-08-27
 | Spectrum | One header chip flips Simple ↔ Full in place (`reachy-ui-density`; Full is the old Operate HUD). Settings is the gear. Diary, the notification bell and e-stop are visible at either density. |
 | Hero | Camera poster on Simple kiosk (fresh `/camera/latest.jpg` when there is one) **plus** a 3D pose HUD (right rail; drag off-rail to enlarge). Spectra + Volume strip under the stream (RMS/class bands — not FFT). Full 3D in Operate / Puppet-as-stage / faceplate |
 | Sleep | Sleep↔Active on the mode strip. No navbar wake toggle. Wake = physical wake words (if listening) or operator Active. Leaving Sleep stands Mini upright, looking ahead |
-| Simple Guard/Puppet | Mode strip is still Sleep / Active / Guard **plus a fourth Puppet tile** (`mode-puppet`). Puppet is also a left slideout + navbar marionette. Navbar wake toggle is gone; **`dock-wake-toggle` remains** in the kiosk sensor dock. Simple kiosk hides catalog / second stream / inject-sim. |
+| Glance mode pad | Sleep, Statue, Animated, Chat and Guard. Open Puppet tools from the overlay controls. |
 | Hang up | Only while `conscious.alive` / session / speaking — not mere LISTENING |
 | E-STOP | Always. Red only for kill. `killMotors` unchanged |
 | Overview tab | **Retired** — strip in chrome only |
 | Settings hub | `/settings` titled **Settings — Core** |
-| Topbar thumb | Gallery latest — **can be hours stale**. Not “now”. Use `/camera/latest.jpg` after capture/look-at |
+| Topbar thumb | Optional latest saved Guard capture. Live WebUI frames require active Guard. |
 | Vision LLM | **OFF** (ships dark; no URL/model). Look-at uses YOLO-World weights on disk if present |
 
 ## Recent milestones
@@ -98,7 +92,7 @@ Last updated: 2026-08-27
 - `GET /look_at`, `GET /camera/latest.jpg`, `POST /camera/capture` (frame only, no motors).
 - Simple kiosk poster prefers a **fresh** camera frame over `/guard/latest_capture` (hours-stale gallery).
 - `InProcessConsciousHook.start()` restarts a thread that is alive but has no conv-alive heartbeat (the previous `/wake conversation=true` no-op). Vendor `run()` returning after a failed session.update now retries.
-- Antenna deadband (`bf33875`) is **in git** and is live on this host (guardian was restarted after leave-Sleep look-ahead).
+- The antenna deadband and hold settings are in the source. The noise-follow animation is opt-in.
 
 ### 2026-08-13 — WebUI makeover on `feat/webui-makeover`
 - `6c85526` Simple / Operate / Setup density
@@ -120,19 +114,11 @@ Last updated: 2026-08-27
 | Vision LLM deep-pass | **OFF** — look-at does not require it |
 | `wake_word_armed` while LISTENING | **By design** — wake-word is Sleep-only. Not a leftover deaf-toggle bug |
 | `/guard/latest_capture` | Gallery; can be hours stale. Not “now” |
-| WebUI makeover publish | **Not pushed.** Don’t wow-publish yet |
 | USER_GUIDE full prose rewrite | Banner + glance-first sweep done 2026-08-13 |
 
-## Blocked
+## Operator references
 
-GitHub still behind. **Not pushed** (Matthew did not ask).
-
-## Docs operators should trust first
-
-1. This file (`STATUS.md`)
-2. `docs/WEBUI_MAKEOVER.md` — spike log (now includes look-at + live camera)
-3. `docs/UAT_PLAN.md` — acceptance matrix
-4. `docs/OPERATIONAL_MODES.md` / `docs/STATE_MACHINE.md`
-5. External `reachy-boot/USER_GUIDE.md` — glance-first banner; remaining workflow prose may still mix old Live-tab IA
-6. App `README.md` — publish-facing; glance-first + look-at; still reads as if conversation is live (it is **not** reliably speaking). Branch line may lag this working tree
-7. `docs/WEBUI_MAKEOVER.md` — spike **log**. Early spikes are historical (3D was Puppet-only; pip was top-left). Current kiosk is the later sections + this STATUS file
+- [Operator acceptance](docs/UAT_PLAN.md)
+- [Operational modes](docs/OPERATIONAL_MODES.md) and [lifecycle](docs/STATE_MACHINE.md)
+- [Current viewport behaviour](docs/VIEWPORTS.md)
+- [Historical WebUI design notes](docs/WEBUI_MAKEOVER.md)

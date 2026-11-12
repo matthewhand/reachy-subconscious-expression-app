@@ -1,6 +1,8 @@
-"""Mood-category tags for the 20 dances + 81 emotions.
+"""Mood categories for 101 tagged primitives (20 dances and 81 emotions).
 
-Each primitive gets one or more categories from CATEGORIES. The mood model
+The reference catalog includes 20 dances and 85 emotions. Four deliberately
+untagged utility moves remain available for explicit requests: waiting, mini-deep-sleep, toc-toc-toc, and wake-mini-up.
+The mood selector uses the tagged pool. Each tagged primitive gets categories from CATEGORIES. The mood model
 (M27) computes a category-score vector from (valence, arousal, engagement),
 then picks the top-N categories and unions their primitive pools.
 

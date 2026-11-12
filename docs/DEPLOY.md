@@ -4,12 +4,10 @@ How code in this repo reaches the live robot.
 
 ## Where the live robot reads from
 
-- **Live code:** `/home/pollen/reachy-subconscious-expression-app` — an *editable*
-  install (`pip install -e`) mapped to branch **`master`**. The running services
-  import directly from this working tree, so whatever is checked out on `master`
-  is what the robot runs after the next restart.
-- **Development:** git worktrees under `.claude/worktrees/*` on feature branches.
-  Changes there are NOT seen by the robot until they land on `master`.
+The services import the installed package. For an editable install, the
+active source comes from the installation checkout. Confirm the service
+configuration, checkout path, branch and commit on the target before a
+deployment. The commands below use the standard checkout path.
 
 ## 1. Land code on `master`
 
@@ -46,8 +44,10 @@ Production restarts require sign-off (live robot).
 Persistent toggles are re-read live every tick — flip them via their HTTP
 endpoints, no restart needed:
 
-- `/autosleep`, `/audio/normalize`, `/notify/expression`, `/antenna`,
+- `/autosleep`, `/audio/normalize`, `/notify/expression`,
   `/notify/quiet`, idle-mode config.
+- `/antenna` controls the opt-in noise-follow animation. Expression writes
+  use the separate antenna motion policy.
 
 ## Gotchas
 

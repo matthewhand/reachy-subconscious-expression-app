@@ -12,3 +12,11 @@
 - [**WebUI Makeover**](WEBUI_MAKEOVER.md): Glance-first WebUI design, kiosk overlays, and 3D kinematics.
 - [**Deployment Guide**](DEPLOY.md): Standalone systemd vs. daemon-managed M63 app.
 - [**Technical Debt**](DEBT.md): Tracked architectural debt and mitigation status.
+
+## Operator and integration references
+
+- [Operator acceptance](UAT_PLAN.md), [viewports](VIEWPORTS.md) and [demo](DEMO.md)
+- [Lab](LAB.md) and [UI behaviour](UI_UX_BEHAVIOUR_REPORT.md)
+- [Sleep lock](SLEEP_LOCK.md), [noise wake](NOISE_WAKE.md) and [voice settings](VOICE_SETTINGS.md)
+- [Wake pipelines](WAKE_PIPELINES.md), [barge-in](BARGE_IN.md) and [ROS 2 adapter](ROS2_READONLY_ADAPTER.md)
+- [Ephemeral paths](EPHEMERAL_PATHS.md) and [documentation audit](REVIEW_2026-09-29.md)
