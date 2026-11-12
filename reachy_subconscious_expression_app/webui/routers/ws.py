@@ -88,6 +88,7 @@ def register(app) -> None:
                     },
                     # Motor rest / e-stop proxy for top-bar latch chip (also on GET /state).
                     "subconscious": S._safe(S._state_subconscious),
+                    "conscious": S._safe(S._state_conscious),
                     # M75 — global top-bar noise ticker reads this off the same
                     # 1 Hz socket (no second polling loop). `_safe` so a missing
                     # ambient file never breaks the feed.

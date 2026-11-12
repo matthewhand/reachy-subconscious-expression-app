@@ -268,7 +268,7 @@
     },
     chatEnabled: true,
     chatBusy: false,
-    wakeListening: true,
+    wakeListening: null,
     wakeArmed: [],
     wakeBusy: false,
     _wakeWasLocked: false,
@@ -506,6 +506,7 @@
       }
     },
     async toggleWakeListening() {
+      if (this.wakeListening === null) return;
       await this.setWakeListening(!this.wakeListening);
     },
     openSchedule() {
@@ -515,6 +516,9 @@
       });
     },
     closeSchedule() { this.scheduleOpen = false; },
+    canHangUp() {
+      return this.wsConnected && this.wsState?.conscious?.alive === true;
+    },
     chatLive() {
       const st = this.wsState;
       const c = st && st.conscious;
@@ -553,7 +557,7 @@
       }
     },
     async hangUpChat() {
-      if (this.hangBusy) return false;
+      if (this.hangBusy || !this.canHangUp()) return false;
       this.hangBusy = true;
       try {
         const r = await this._fetch('/control/terminate_conversation', { method: 'POST' });
@@ -627,7 +631,7 @@
       if (k === 'e' || k === 'E') { e.preventDefault(); this.killMotors(); return; }
       if (k === 'n' || k === 'N') { e.preventDefault(); this.toggleAnnounce(); return; }
       if (k === 'x' || k === 'X') { e.preventDefault(); this.cycleSfx(); return; }
-      if (k === 'h' || k === 'H') { e.preventDefault(); this.hangUpChat(); return; }
+      if ((k === 'h' || k === 'H') && this.canHangUp()) { e.preventDefault(); this.hangUpChat(); return; }
       if (k === 'q' || k === 'Q') { e.preventDefault(); this.toggleQuiet(); return; }
       if (k === 'b' || k === 'B' || k === '/') {
         e.preventDefault();
@@ -1221,8 +1225,8 @@
       </button>
       <button type="button" class="btn topbar-icon-btn topbar-hangup-btn"
               data-testid="topbar-hangup"
-              x-show="chatLive()" x-cloak
-              :disabled="hangBusy"
+              x-show="canHangUp()" x-cloak
+              :disabled="hangBusy || !canHangUp()"
               :aria-busy="hangBusy ? 'true' : 'false'"
               @click="hangUpChat()"
               aria-label="Hang up conversation"
@@ -1242,22 +1246,24 @@
               data-testid="topbar-wake-listen"
               :class="wakeListeningShown() ? '' : 'topbar-icon-btn--off'"
               :aria-pressed="wakeListeningShown() ? 'true' : 'false'"
-              :disabled="wakeBusy || wakeLockedByChat()"
+              :disabled="wakeBusy || wakeLockedByChat() || wakeListening === null"
               :aria-busy="wakeBusy ? 'true' : 'false'"
               @click="toggleWakeListening()"
               :title="wakeLockedByChat()
                 ? 'Wake-word off while in chat'
+                : (wakeListening === null ? 'Wake-word status unavailable'
                 : (wakeListeningShown()
                 ? (wakeListeningTitle() + ' — click to stop')
-                : 'Wake-word off — click to listen')"
+                : 'Wake-word off — click to listen'))"
               :aria-label="wakeLockedByChat()
                 ? 'Wake-word off while in chat'
+                : (wakeListening === null ? 'Wake-word status unavailable'
                 : (wakeListeningShown()
                 ? (wakeListeningTitle() + ' — click to stop')
-                : 'Wake-word off — click to listen')">
+                : 'Wake-word off — click to listen'))">
         <svg class="hud-icon" x-show="wakeListeningShown()" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M3.2 20v-.4a4.8 4.8 0 0 1 9.6 0V20"/><path d="M16 8.2a4.8 4.8 0 0 1 0 7.6"/><path d="M19.2 5.5a8.5 8.5 0 0 1 0 13"/></svg>
         <svg class="hud-icon" x-show="!wakeListeningShown()" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M3.2 20v-.4a4.8 4.8 0 0 1 9.6 0V20"/><path d="M16 9v6"/><path d="M2 2l20 20"/></svg>
-        <span class="topbar-icon-label" x-text="wakeListeningShown() ? 'Listening' : 'Wake off'"></span>
+        <span class="topbar-icon-label" x-text="wakeListening === null ? 'Wake status' : (wakeListeningShown() ? 'Listening' : 'Wake off')"></span>
       </button>
       <button type="button" class="btn topbar-icon-btn"
               data-testid="topbar-schedule"

@@ -768,7 +768,7 @@ function expressLive(cat) {
       try {
         if (window.Alpine && Alpine.$data(document.body).killPending) return true;
         const st = window.__lastWsState;
-        return !!(st && st.subconscious && st.subconscious.estop_pending);
+        return st?.guardian?.motor_estop === true;
       } catch (e) { return false; }
     },
     speakersMutedNow() {
@@ -899,7 +899,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     wakeStopWord: 'stop',
     wakeRoutes: {},       // name -> {kind, label, short}
     wakeActionWords: {},  // {help, guard} model ids
-    wakeListening: true,
+    wakeListening: null,
     wakeBusy: false,
     _wakeLockedPrev: null,
     wakeMsg: null,
@@ -1176,7 +1176,11 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         if (this.msg && this.msg.indexOf('Hang-up') === 0) this.msg = null;
       }, 4000);
     },
+    canHangUp() {
+      return this.hud().canHangUp?.() === true;
+    },
     async hangUpChat() {
+      if (!this.canHangUp()) return;
       try {
         const root = Alpine.$data(document.body);
         if (root && typeof root.hangUpChat === 'function') {
@@ -1541,10 +1545,12 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     // neighbours; the full armed phrase list lives in wakeListeningButtonTitle()
     // (title tooltip + aria-label).
     wakeListeningButtonLabel() {
+      if (this.wakeListening === null) return 'Wake status';
       return this.wakeListeningShown() ? 'Listening' : 'Wake words off';
     },
     wakeListeningButtonTitle() {
       if (this.wakeLockedByChat()) return 'Wake words off while in chat';
+      if (this.wakeListening === null) return 'Wake-word status unavailable';
       if (!this.wakeListeningShown()) return 'Wake words off — click to listen';
       if (this.sleepLocked) return 'Wake words are on but ignored while sleep is locked — say a wake word, then \'unlock sleep\', or tap Active';
       const w = this.wakeArmedSpoken();
@@ -1692,7 +1698,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       }
     },
     async setWakeListening(on) {
-      if (this.wakeLockedByChat()) return;
+      if (this.wakeLockedByChat() || this.wakeListening === null) return;
       if (this.wakeBusy) return;
       const prev = this.wakeListening;
       this.wakeListening = !!on;

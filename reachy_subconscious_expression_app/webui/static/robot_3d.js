@@ -366,8 +366,7 @@ function fireBlockedReason() {
   // E-stop only. Sleep wakes body-only; Guard queues the move.
   try {
     const st = window.__lastWsState;
-    const sub = st && st.subconscious;
-    if (sub && sub.estop_pending) return 'E-stop — clear before motion';
+    if (st?.guardian?.motor_estop === true) return 'E-stop — clear before motion';
     if (window.Alpine && Alpine.$data(document.body).killPending) {
       return 'E-stop — clear before motion';
     }

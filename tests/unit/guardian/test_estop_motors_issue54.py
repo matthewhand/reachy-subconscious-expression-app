@@ -309,3 +309,22 @@ def test_reenable_in_same_batch_as_kill_is_dropped(g):
     gd2 = g(State.IDLE)
     b2 = [(live_contracts.VERB_ENABLE_MOTORS, None)]
     assert gd2._drop_reenable_after_kill(b2, killed_in_batch=False) == b2
+
+
+@pytest.mark.parametrize(("queued", "status"), [(True, "pending"), (False, "failed")])
+def test_guard_look_at_distinguishes_queued_from_failed(g, monkeypatch, queued, status):
+    from reachy_subconscious_expression_app.core import live_contracts
+
+    gd = g()
+    gd._guard_mode_active = True
+    gd._reachy = object()
+    replies = []
+    monkeypatch.setattr(live_contracts, "write_look_at_request", lambda query: queued)
+    monkeypatch.setattr(live_contracts, "write_look_at_result", replies.append)
+
+    gd._handle_look_at_verb("chair")
+
+    assert len(replies) == 1
+    assert replies[0]["ok"] is False
+    assert replies[0]["accepted"] is queued
+    assert replies[0]["status"] == status

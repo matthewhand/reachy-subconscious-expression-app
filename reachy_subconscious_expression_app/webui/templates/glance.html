@@ -149,7 +149,7 @@
         <button type="button" class="btn" data-testid="toggle-wakeword"
                 :class="wakeListeningShown() ? 'btn--primary' : ''"
                 :aria-pressed="wakeListeningShown() ? 'true' : 'false'"
-                :disabled="wakeBusy || wakeLockedByChat()"
+                :disabled="wakeBusy || wakeLockedByChat() || wakeListening === null"
                 @click="setWakeListening(!wakeListening)"
                 :title="wakeListeningButtonTitle()"
                 :aria-label="wakeListeningButtonTitle()">
@@ -363,9 +363,9 @@
            {% if _im != 'active' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">Conversation lives here.</p>
         <div class="simple-primary" data-testid="simple-primary-active"
-             x-show="chatLive()" x-cloak>
+             x-show="canHangUp()" x-cloak>
           <button type="button" class="btn btn--primary" data-testid="active-hangup"
-                  :disabled="hangBusyOuter()" @click="hangUpChat()"
+                  :disabled="hangBusyOuter() || !canHangUp()" @click="hangUpChat()"
                   title="End conversation, keep awake (H)">Hang up</button>
         </div>
 
@@ -906,7 +906,7 @@
                           :disabled="fireBusy || motorsRestBlocked()"
                           :aria-busy="fireBusy ? 'true' : 'false'"
                           @click="play('fire')"
-                          title="Play on robot — queues if Guard/Active hold motors. Random if nothing selected. Blocked in Sleep / e-stop">Fire</button>
+                          title="Play on robot — queues if Guard/Active hold motors. Sleep wakes the body only. Random if nothing selected. Blocked by e-stop">Fire</button>
                   <button type="button" class="btn" data-testid="express-preview-btn"
                           :disabled="!name || previewBusy"
                           :aria-busy="previewBusy ? 'true' : 'false'"

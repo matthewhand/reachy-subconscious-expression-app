@@ -7220,10 +7220,12 @@ class Guardian:
             # next sweep step (on_look_at runs on the patrol thread).
             ok = live_contracts.write_look_at_request(q)
             live_contracts.write_look_at_result({
-                "ok": False, "reason": "queued_for_patrol" if ok else "queue_failed",
-                "query": q, "status": "pending",
+                "ok": False, "accepted": ok,
+                "reason": "queued_for_patrol" if ok else "queue_failed",
+                "query": q, "status": "pending" if ok else "failed",
             })
-            log.info("look_at: guard engaged — queued %r for patrol", q)
+            if ok:
+                log.info("look_at: guard engaged — queued %r for patrol", q)
             return
         # Off the request-poll thread so a slow detector cannot wedge e-stop.
         if self._look_at_thread is not None and self._look_at_thread.is_alive():

@@ -33,6 +33,7 @@ function overviewStrip() {
   return {
     robotState: null,
     guardEngaged: false,
+    conversationAlive: false,
     // Issue #69: the template reads these; they were never defined (Alpine threw
     // "runningAgents is not defined" on every /glance load).
     runningAgents: [],
@@ -49,6 +50,7 @@ function overviewStrip() {
       this.guardEngaged = !!(sig.guard_mode_engaged
         || (st.guard && st.guard.engaged)
         || (st.guardian && st.guardian.guard_mode_engaged));
+      this.conversationAlive = st.conscious?.alive === true;
       const ag = (st.agents && st.agents.active_runs) || [];
       this.runningAgents = Array.isArray(ag) ? ag : [];
     },
@@ -64,6 +66,7 @@ function overviewStrip() {
     async loadOnce() {
       try {
         const j = await (await reachyFetch('/state')).json();
+        this.conversationAlive = j?.conscious?.alive === true;
         if (j && j.guardian && j.guardian.state) {
           this.robotState = String(j.guardian.state).toLowerCase();
         }
@@ -97,7 +100,9 @@ function overviewStrip() {
         return onHome ? 'Sleeping — wake word or Active tab' : 'Sleeping — wake word or Home → Active';
       }
       if (s === 'listening') return 'Listening — speak now';
-      if (s === 'conversing' || s === 'thinking') return 'In conversation — Hang up (H) to end chat';
+      if (s === 'conversing' || s === 'thinking') {
+        return this.conversationAlive ? 'In conversation — Hang up (H) to end chat' : 'Starting chat…';
+      }
       if (s === 'animating') return 'Moving — wait or STOP motors';
       if (s === 'idle') {
         return onHome ? 'Awake — mode tabs: chat, guard, or tools' : 'Awake — Home mode tabs for chat/guard/tools';
