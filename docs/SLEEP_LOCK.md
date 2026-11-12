@@ -146,8 +146,8 @@ clock at reboot can affect how much time remains. An unreadable lease
 stays locked until deliberate intervention.
 
 Expiry drops the timed lease while leaving the lifecycle asleep. It
-preserves any ordinary lock and establishes the current quiet-hours lock
-first if the window is active. It does not start a conversation or
+preserves any ordinary lock. In scheduled scope it establishes the
+quiet-hours lock first if the window is active. It does not start a conversation or
 energize motors. If the deadline passed while the guardian was down, the
 first restart with that lease goes through the sleep-lock boot path.
 

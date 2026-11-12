@@ -171,7 +171,7 @@ def _jpeg_size(jpeg):
 
 def _camera_detections_payload():
     """JSON body for GET /camera/detections. Never raises into the route."""
-    from ...behaviours import camera_stream, sleep_lock, timed_sleep
+    from ...behaviours import camera_stream
     from ...guard import settings as gs
     enabled = bool(gs.express_on_detection())
     stream_on = bool(camera_stream.enabled())

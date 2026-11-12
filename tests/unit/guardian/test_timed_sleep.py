@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from reachy_subconscious_expression_app.audio import night_volume
+from reachy_subconscious_expression_app.audio import mic_inject, night_volume
 from reachy_subconscious_expression_app.behaviours import sleep_lock, timed_sleep
 from reachy_subconscious_expression_app.core import live_contracts
 from reachy_subconscious_expression_app.subconscious.state_machine import State
@@ -157,13 +157,15 @@ def test_sleep_for_reuses_guardian_teardown_and_retains_estop(clock, env, monkey
     monkeypatch.setattr(g, "_exit_guard_mode", stop_guard)
     monkeypatch.setattr(g, "_ensure_torque_off", disable_torque)
     monkeypatch.setattr(pipecat_client, "close_from_guardian", lambda: calls.append("pipecat"))
-    monkeypatch.setenv("REACHY_MIC_INJECT", "0")
+    monkeypatch.delenv(mic_inject.ENV_DIR, raising=False)
+    monkeypatch.setattr(mic_inject, "_singleton", None)
     assert g._sleep_for(60)
     _join_fade(g)
     clock[1] += 60
     g._reconcile_timed_sleep()
 
     assert calls == ["guard", "pipecat", "torque-off"]
+    assert not mic_inject.active()
     assert hook.events == ["start", "stop"]
     assert g._motor_estop.is_set()
     assert not g._listener.is_armed()
@@ -191,13 +193,30 @@ def test_corrupt_timer_remains_locked_until_deliberate_clear(clock):
     assert timed_sleep.clear()
 
 
-def test_expired_lease_does_not_quiet_lock_awake_guardian(clock, env, monkeypatch):
+def test_refused_timed_sleep_clears_lease_if_guardian_is_still_awake(clock, env, monkeypatch):
     g, _ = _guardian(env)
     monkeypatch.setattr(g, "sleep", lambda **kwargs: False)
-    monkeypatch.setattr(night_volume, "should_sleep_locked_now", lambda: True)
     assert not g._sleep_for(60)
-    assert timed_sleep.is_armed()
+    assert g.state.current == State.IDLE
+    assert not sleep_lock.is_locked()
+
+
+def test_expired_lease_does_not_quiet_lock_awake_guardian(clock, env, monkeypatch):
+    g, _ = _guardian(env)
+    assert timed_sleep.arm(60)
+    monkeypatch.setattr(night_volume, "should_sleep_locked_now", lambda: True)
     clock[1] += 60
     g._reconcile_timed_sleep()
     assert g.state.current == State.IDLE
     assert not sleep_lock.is_locked()
+
+
+def test_expiry_in_explicit_scope_does_not_create_a_permanent_lock(clock, env, monkeypatch):
+    g, _ = _guardian(env, state=State.SLEEPING)
+    assert timed_sleep.arm(60)
+    monkeypatch.setenv("REACHY_SLEEP_LOCK_SCOPE", "explicit")
+    monkeypatch.setattr(night_volume, "should_sleep_locked_now", lambda: True)
+    clock[1] += 60
+    g._reconcile_timed_sleep()
+    assert not sleep_lock.is_locked()
+    assert g.state.current == State.SLEEPING

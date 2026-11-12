@@ -1260,6 +1260,7 @@ class Guardian:
         from ..audio import night_volume
         return (self.state.current != State.SLEEPING
                 or sleep_lock.is_regular_locked()
+                or sleep_lock.scope() != sleep_lock.SCOPE_SCHEDULED
                 or not night_volume.should_sleep_locked_now()
                 or sleep_lock.lock("schedule:timed-sleep-expired"))
 
@@ -1277,12 +1278,16 @@ class Guardian:
             if not sleep_lock.enabled() or not timed_sleep.arm(seconds):
                 return False
             # Persist before teardown so a crash during sleep still boots safe.
-            # A separate ordinary lock is retained and follows its own policy.
-            if not self.sleep(reason="request:timed", lock=False):
-                return False
-            self._arm_wake_word()
-            self._publish_state()
-            return True
+            # Drop the timer on a handled failure that leaves the guardian awake.
+            try:
+                if not self.sleep(reason="request:timed", lock=False):
+                    return False
+                self._arm_wake_word()
+                self._publish_state()
+                return True
+            finally:
+                if self.state.current != State.SLEEPING:
+                    timed_sleep.clear()
 
     def _idle_sleep_s(self) -> float:
         """Idle seconds before auto-Sleep: the voice-settable user setting
