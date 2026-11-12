@@ -2105,6 +2105,13 @@ def test_idle_step_enters_then_animates(queue, monkeypatch):
     """First idle step ENTERs idle mode (no animation yet); a later step past
     the cadence enqueues one calm idle animation for the subconscious."""
     from reachy_subconscious_expression_app.behaviours import idle_mode
+    from reachy_subconscious_expression_app.expression import primitives
+
+    name = idle_mode.IDLE_ANIMATION_POOL[0]
+    registry = primitives.PrimitiveRegistry(
+        emotions={name: primitives.Primitive("emotion", name, "", 1.0)},
+    )
+    monkeypatch.setattr(primitives, "default_registry", lambda: registry)
     monkeypatch.setattr(idle_mode, "enabled", lambda: True)
     monkeypatch.setattr(idle_mode, "sleep_after_s", lambda: 900.0)
     monkeypatch.setattr(idle_mode, "animate_every_s", lambda: 45.0)

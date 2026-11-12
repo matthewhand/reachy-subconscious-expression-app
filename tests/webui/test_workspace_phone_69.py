@@ -113,7 +113,10 @@ def test_swipe_changes_tab_with_real_touch_events(browser, base_url):
     assert pg.evaluate("WS.state().tab") == "state"
     swipe(300, 60)
     assert pg.evaluate("WS.state().tab") == "score"
-    swipe(60, 300)                                   # finger moves right -> previous tab
+    # The Score chart keeps its own horizontal scroll. Swipe the pane header.
+    head = pg.locator(".phone-pane .ph").bounding_box()
+    assert head
+    swipe(60, 300, y=int(head["y"] + head["height"] / 2))
     assert pg.evaluate("WS.state().tab") == "state"
     swipe(200, 190)                                  # a tiny drag is not a swipe
     assert pg.evaluate("WS.state().tab") == "state"

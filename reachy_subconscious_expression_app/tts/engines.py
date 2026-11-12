@@ -563,9 +563,9 @@ class NetworkTTSEngine:
 
     Reads URL + key + model via the M93 speak-time resolver (fresh
     ~/reachy-boot/.env beats the stale process-env snapshot — see
-    resolve_network_env above). Available only when both URL + key are
-    set; otherwise reports is_available()=False so the failover chain
-    picks the next engine (piper → espeak).
+    resolve_network_env above). A permitted endpoint is enough to make
+    the engine available. Authentication is optional for endpoints that
+    accept anonymous requests.
 
     The optional `instructions` parameter (a stage-direction like
     "speak with calm warmth, slightly amused") is sent to the upstream

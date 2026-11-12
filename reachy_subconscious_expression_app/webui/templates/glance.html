@@ -117,7 +117,7 @@
         </button>
       </div>
       
-      <div style="margin-top: 12px; font-size: 12px; color: var(--muted); min-height: 32px;">
+      <div data-testid="modes-drag-handle" style="margin-top: 12px; font-size: 12px; color: var(--muted); min-height: 32px;">
         <span x-show="mode === 'sleep'" x-cloak><b>Sleep:</b> De-energized motors, wake-word only.</span>
         <span x-show="mode === 'active' && padView === 'statue'" x-cloak><b>Statue:</b> Motors engaged, standing still. No animations.</span>
         <span x-show="mode === 'active' && padView === 'animated'" x-cloak><b>Animated:</b> Normal ambient animations.</span>

@@ -47,4 +47,4 @@ def test_active_hangup_has_hang_busy_outer(client):
     html = client.get("/glance?mode=active").text
     assert 'data-testid="active-hangup"' in html
     assert "hangBusyOuter" in html
-    assert ":disabled=\"hangBusyOuter()\"" in html or ":disabled='hangBusyOuter()'" in html
+    assert ':disabled="hangBusyOuter() || !canHangUp()"' in html

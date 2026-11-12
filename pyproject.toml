@@ -42,6 +42,8 @@ tts = [
     "soundfile",
 ]
 dev = ["pytest", "pytest-asyncio", "httpx", "ruff==0.15.8"]
+# The optional stdio server uses the v1 FastMCP API.
+mcp = ["mcp>=1.27.2,<2"]
 # SmallWebRTC client + mock runner (Pipecat -t webrtc). Optional: the
 # default robot extras stay unchanged and the adapter is off unless
 # REACHY_PIPECAT_ENABLED is set. Do NOT add pipecat-ai: too heavy for
@@ -79,6 +81,7 @@ markers = [
     "hardware: needs the robot SDK (reachy_mini / conversation / dances)",
     "needs_models: needs on-disk model files (wake-word tflite, YOLO weights)",
     "needs_clips: needs recorded motion clips or robot mesh assets",
+    "real_volume: exercises the real volume controller with hardware calls mocked",
 ]
 # Ensure repo root is on sys.path so `from tests.webui...` / `from tests.unit...`
 # work under every pytest import mode and when cwd is not the project root.

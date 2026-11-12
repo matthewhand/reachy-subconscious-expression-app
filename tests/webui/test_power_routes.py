@@ -143,8 +143,11 @@ def lan_client():
     return TestClient(server.app, client=LAN_CLIENT)
 
 
-def test_get_power_is_public(enforce, lan_client):
-    assert lan_client.get("/power").status_code == 200
+def test_get_power_requires_family_token(enforce, lan_client):
+    assert lan_client.get("/power").status_code == 401
+    response = lan_client.get("/power", headers={"Authorization": f"Bearer {FAMILY_TOKEN}"})
+    assert response.status_code == 200
+    assert "override" in response.json()
 
 
 def test_post_power_401_without_token(enforce, lan_client):

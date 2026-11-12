@@ -48,8 +48,15 @@ def test_tool_lock_param_is_opt_in():
 
 # ---- guardian verb handling --------------------------------------------------
 
-def test_plain_voice_sleep_does_not_lock_and_wake_word_wakes(env, monkeypatch):
-    g, hook, r, spawns = _guardian(env, monkeypatch)
+@pytest.fixture
+def explicit_sleep_lock(env, monkeypatch):
+    """Exercise the opt-in voice lock outside the scheduled-lock policy."""
+    monkeypatch.setenv("REACHY_SLEEP_LOCK_SCOPE", "explicit")
+    return env
+
+
+def test_plain_voice_sleep_does_not_lock_and_wake_word_wakes(explicit_sleep_lock, monkeypatch):
+    g, hook, r, spawns = _guardian(explicit_sleep_lock, monkeypatch)
     g._handle_request_verb("sleep", "request", arg="plain")
     assert g.state.current == State.SLEEPING
     assert not sleep_lock.is_locked()
@@ -57,8 +64,8 @@ def test_plain_voice_sleep_does_not_lock_and_wake_word_wakes(env, monkeypatch):
     assert g.state.current != State.SLEEPING and "start" in hook.events
 
 
-def test_lock_verb_locks_and_wake_word_is_ignored(env, monkeypatch):
-    g, hook, r, spawns = _guardian(env, monkeypatch)
+def test_lock_verb_locks_and_wake_word_is_ignored(explicit_sleep_lock, monkeypatch):
+    g, hook, r, spawns = _guardian(explicit_sleep_lock, monkeypatch)
     monkeypatch.setattr(g, "_begin_voice_release", lambda m: None)
     g._handle_request_verb("sleep", "request", arg="lock")
     assert sleep_lock.is_locked()
@@ -66,14 +73,14 @@ def test_lock_verb_locks_and_wake_word_is_ignored(env, monkeypatch):
     assert g.state.current == State.SLEEPING and "start" not in hook.events
 
 
-def test_webui_sleep_button_still_locks(env, monkeypatch):
-    g, *_ = _guardian(env, monkeypatch)
+def test_webui_sleep_button_still_locks(explicit_sleep_lock, monkeypatch):
+    g, *_ = _guardian(explicit_sleep_lock, monkeypatch)
     g._handle_request_verb("sleep", "request", arg=None)
     assert sleep_lock.is_locked()
 
 
-def test_lock_verb_while_already_asleep_locks(env, monkeypatch):
-    g, *_ = _guardian(env, monkeypatch)
+def test_lock_verb_while_already_asleep_locks(explicit_sleep_lock, monkeypatch):
+    g, *_ = _guardian(explicit_sleep_lock, monkeypatch)
     g._handle_request_verb("sleep", "request", arg="plain")
     assert not sleep_lock.is_locked()
     g._handle_request_verb("sleep", "request", arg="lock")

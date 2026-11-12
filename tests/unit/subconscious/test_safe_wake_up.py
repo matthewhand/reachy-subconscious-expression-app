@@ -33,7 +33,8 @@ class _Reachy:
         self.disabled.append(list(ids) if ids else ["all"])
 
 
-def test_swallows_timeout():
+def test_swallows_timeout(monkeypatch):
+    monkeypatch.setattr(service.antenna_mod, "allow_writes", lambda: False)
     r = _Reachy(TimeoutError("Task did not complete in time."))
     service._safe_wake_up(r)  # must NOT raise
     assert r.calls == 1

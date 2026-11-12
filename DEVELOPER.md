@@ -86,23 +86,29 @@ open this socket.
 
 ## Tests
 
-From the repository root, run the same static check as the off-robot workflow.
+Prepare a clean Python 3.12 environment on the development machine.
 
 ```bash
-python -m ruff check reachy_subconscious_expression_app
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[dev,mcp]' -r requirements-dev.txt huggingface_hub
+python -m playwright install chromium
 ```
 
-A clean source tree passes. The check rejects undefined names, repeated
-literal keys and unused redefinitions in production code. The broader
-pytest baseline and its optional dependencies are tracked in issue #44.
+The MCP extra installs the v1 SDK used by the stdio server. The test
+environment can use the same extra without changing a shared installation.
+
+Run the off-robot gate from the repository root with isolated state and
+loopback available for headless browser tests.
 
 ```bash
-# from repo root
-/venvs/apps_venv/bin/python -m pytest tests/unit/core/ tests/webui/test_ux_audio_express.py -q
-# live slug gates (fast fake registry)
-/venvs/apps_venv/bin/python -m pytest tests/webui/test_live_slug_gates.py -q
+python -m ruff check reachy_subconscious_expression_app &&
+  python -m pytest tests -q --continue-on-collection-errors
 ```
-`pythonpath = ["."]` in `pyproject.toml`; empty `tests/__init__.py` packages for imports.
+
+The gate expects no lint errors, pytest failures or collection errors.
+Pytest reports dependency-gated skips for tests that need optional SDK
+assets, models or motion clips.
 
 ## Commits
 Split by theme; no mega-commits. Test gate before considering a change done. No force-push to master without explicit approval.

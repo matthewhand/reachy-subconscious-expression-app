@@ -43,15 +43,17 @@ def test_toggle_shows_explicit_on_off_text():
 
 
 def test_phone_header_stacks_with_matching_specificity():
-    blk = CSS[CSS.rindex("@media (max-width: 600px)"):]
-    assert "html[data-ui-density] header.hud-bar" in blk
-    assert "grid-template-columns: minmax(0, 1fr)" in blk
+    rules = re.findall(r"@media \(max-width: 900px\)\s*\{([\s\S]+?\})", CSS)
+    assert any("html[data-ui-density] header.hud-bar" in rule
+               and "grid-template-columns: minmax(0, 1fr)" in rule
+               for rule in rules)
 
 
-def test_phone_kiosk_is_single_column_not_a_148px_rail():
-    blk = CSS[CSS.rindex("@media (max-width: 700px)"):]
-    assert 'grid-template-areas:\n      "camera"\n      "modes"\n      "sensors"' in blk
-    assert "grid-template-columns: minmax(0, 1fr)" in blk
+def test_phone_kiosk_uses_full_width_swipe_panes():
+    phone = CSS.split("/* Phone kiosk: scroll one full-width pane at a time. */", 1)[1]
+    assert 'grid-template-areas: "camera modes sensors"' in phone
+    assert "grid-template-columns: repeat(3, 100%)" in phone
+    assert "scroll-snap-type: x mandatory" in phone
 
 
 def test_compact_default_pane_is_not_puppet():

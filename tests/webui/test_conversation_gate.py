@@ -101,8 +101,8 @@ def test_wake_toggle_locked_while_chat_live():
     )
     assert "wakeLockedByChat()" in base
     assert "wakeListeningShown()" in base
-    assert ":disabled=\"wakeBusy || wakeLockedByChat()\"" in base
+    assert ":disabled=\"wakeBusy || wakeLockedByChat() || wakeListening === null\"" in base
     assert "wakeLockedByChat()" in glance
-    assert ":disabled=\"wakeBusy || wakeLockedByChat()\"" in glance
-    assert "if (this.wakeLockedByChat()) return;" in js
+    assert ":disabled=\"wakeBusy || wakeLockedByChat() || wakeListening === null\"" in glance
+    assert "if (this.wakeLockedByChat() || this.wakeListening === null) return;" in js
     assert "suspend_for_conversation" not in base  # HUD never POSTs /wake

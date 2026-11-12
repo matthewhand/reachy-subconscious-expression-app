@@ -17,6 +17,7 @@ as a browser would see them.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -54,7 +55,14 @@ def test_health_returns_healthy_marker(live_server, page):
 # ---- GET /primitives ----------------------------------------------------
 
 
-def test_primitives_catalog_shape(live_server, page):
+def test_primitives_catalog_shape(live_server, page, monkeypatch):
+    from reachy_subconscious_expression_app.expression import primitives
+
+    dance = SimpleNamespace(name="simple_nod", description="A small nod")
+    emotion = SimpleNamespace(name="welcoming1", description="A greeting")
+    registry = SimpleNamespace(dances=lambda: {dance.name: dance},
+                               emotions=lambda: {emotion.name: emotion})
+    monkeypatch.setattr(primitives, "default_registry", lambda: registry)
     resp = page.request.get(f"{live_server}/primitives")
     assert resp.status == 200, resp.text()
     body = resp.json()

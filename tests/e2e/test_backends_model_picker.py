@@ -61,7 +61,7 @@ def test_custom_freeform_overrides_catalog(live_server, page):
 
     custom_input = page.locator("input[placeholder*='overrides catalog']")
     custom_input.fill("my-org/private-Model-7B")
-    page.locator("button:has-text('Apply')").click()
+    page.get_by_role("button", name="Apply", exact=True).click()
 
     with page.expect_response(lambda r: r.url.endswith("/backends/model")):
         page.locator("button:has-text('Save')").click()

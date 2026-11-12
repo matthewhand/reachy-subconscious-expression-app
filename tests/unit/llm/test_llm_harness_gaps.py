@@ -123,8 +123,8 @@ async def test_llm_flow_dispatches_tool_call_and_restores_queue_env(
     assert rc == 0
     out = capsys.readouterr().out
     assert "LLM reply: Sure!" in out
-    assert 'TOOL CALL: echo_move({"speed": 2})' in out
-    assert '"ok": true' in out.lower() or '"ok": True' in out
+    assert "TOOL CALL: echo_move({'speed': 2})" in out
+    assert "→ result: {'ok': True, 'echo': {'speed': 2}}" in out
     # The tool ran against a TEMP queue and printed the would-enqueue line…
     assert "would enqueue: intent=amused primitives=['wiggle1']" in out
     # …and the operator's real queue env is restored afterwards.
@@ -238,7 +238,7 @@ async def test_run_one_invoke_truncates_long_preview(monkeypatch, tmp_path, caps
                           profile_dir=profile)
     assert rc == 0
     out = capsys.readouterr().out
-    # json.dumps of the 5000-char blob is cut at 800 + ellipsis.
-    assert "X" * 700 in out
-    assert "…" in out
+    preview = next(line for line in out.splitlines() if "→ result:" in line)
+    assert "X" * 700 in preview
+    assert preview.endswith("...")
     assert "X" * 4999 not in out

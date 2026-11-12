@@ -83,13 +83,20 @@ def test_prefer_opus_restricts_codecs_and_fails_closed():
 
 
 @pytest.mark.asyncio
-async def test_aiortc_loopback_delivers_the_tone():
+async def test_aiortc_loopback_delivers_the_tone(monkeypatch):
     """Real aiortc sender: pre-encoded packets arrive and decode to audio."""
-    from aiortc import RTCPeerConnection
+    import aioice.ice
+    from aiortc import RTCConfiguration, RTCPeerConnection
+
+    # The two peers share this process's loopback. No STUN service or other
+    # interface is needed, including when pytest runs in a network namespace.
+    monkeypatch.setattr(aioice.ice, "get_host_addresses",
+                        lambda use_ipv4, use_ipv6: ["127.0.0.1"] if use_ipv4 else [])
+    rtc_config = RTCConfiguration(iceServers=[])
 
     q: asyncio.Queue[bytes] = asyncio.Queue()
     track = pc._new_mic_track(q)
-    a, b = RTCPeerConnection(), RTCPeerConnection()
+    a, b = RTCPeerConnection(rtc_config), RTCPeerConnection(rtc_config)
     got = asyncio.get_running_loop().create_future()
 
     @b.on("track")

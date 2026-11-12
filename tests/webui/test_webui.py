@@ -93,11 +93,8 @@ def test_overview_strip_on_every_page(client):
             assert 'data-testid="routing-row-wakeword_stt"' not in html, path
             assert 'data-testid="routing-row-mcp_bridges"' not in html, path
             assert 'data-testid="routing-row-expression_llm"' not in html, path
-        # Announce / SFX are topbar toggles (not overview sound strip)
-        assert 'data-testid="topbar-announce-toggle"' in html, path
-        assert 'data-testid="topbar-sfx-toggle"' in html, path
-        assert 'data-testid="topbar-volume"' in html, path
-        assert 'data-testid="topbar-volume-slider"' in html, path
+        for control in ("dock-announce-toggle", "dock-sfx-toggle", "dock-volume", "dock-volume-slider"):
+            assert (f'data-testid="{control}"' in html) is (path == "/glance"), path
         assert 'data-testid="overview-audio-status"' not in html, path
         # Settings still via gear
         assert 'data-testid="topbar-settings"' in html
@@ -1194,8 +1191,8 @@ def test_glance_has_mode_switcher_buttons(client):
     assert 'data-testid="active-panel-wake"' not in t
     assert 'data-testid="guard-enter-btn"' not in t
     assert 'data-testid="guard-exit-btn"' not in t
-    assert '/static/mode-poses/sleep.jpg' in t
-    assert '/static/mode-poses/puppet.jpg' in t
+    assert 'data-testid="glance-stage-poster"' in t
+    assert 'data-testid="glance-camera-status"' in t
 
 
 def test_sleep_panel_hosts_wake_word_pad(client):
@@ -1483,7 +1480,7 @@ def test_fire_queues_when_motors_engaged():
     assert "Exit Guard first" not in play
     assert "ensureAwakeForMotion" in play
     assert "syncFireFromWs" in js
-    assert "playing:" in play or "firing:" in play
+    assert "firing:" in play
     assert "Guard holds motors" in play
     html = Path(
         "reachy_subconscious_expression_app/webui/templates/glance.html"
@@ -1518,7 +1515,8 @@ def test_fire_queues_when_motors_engaged():
     assert 'data-testid="dock-wake-toggle"' not in html
     assert 'data-testid="dock-announce-toggle"' in html
     assert 'data-testid="dock-volume-slider"' in html
-    assert "setWakeListening" in Path("reachy_subconscious_expression_app/webui/static/glance_mode.js").read_text(encoding="utf-8") or "setWakeListening" in html
+    assert "async setWakeListening(on)" in js
+    assert '@click="setWakeListening(!wakeListening)"' in html
     assert "hud().toggleAnnounce()" in html
     assert "hud().setVolume" in html
     modes_block = html[html.find('data-testid="mode-card"'): html.find('data-testid="mode-tabs"') + 80]
@@ -1603,7 +1601,7 @@ def test_ui_density_spectrum_control(client):
     assert 'data-testid="topbar-terminate-motors"' in t
     assert 'data-testid="topbar-hangup"' in t
     hang = t.split('data-testid="topbar-hangup"', 1)[1][:240]
-    assert 'x-show="chatLive()"' in hang
+    assert 'x-show="canHangUp()"' in hang
     assert "killMotors" in t
     puppet = client.get("/glance?mode=puppet").text
     assert 'id="reachy-3d"' in puppet
@@ -1733,7 +1731,7 @@ def test_simple_kiosk_refined(client):
     assert "s === 'listening'" not in chat
     assert 'data-testid="simple-primary-active"' in glance
     prim = glance.split("simple-primary-active", 1)[1][:500]
-    assert 'x-show="chatLive()"' in prim
+    assert 'x-show="canHangUp()"' in prim
 
     assert 'data-testid="ui-density"' in base
     assert 'html[data-ui-density="simple"] .ui-density' in css
@@ -1790,7 +1788,7 @@ def test_simple_kiosk_refined(client):
     assert "isCompact" in base
     assert "EXCLUSIVE" in base
     assert 'content: "pose"' not in css
-    assert "lookAt(0, 0.14, 0)" in r3d
+    assert "camera.lookAt(" in r3d
     assert 'html[data-r3d-hud="off"]' in css
     assert 'html[data-overlay-modes="off"]' in css
     assert 'html[data-overlay-wakeup="off"]' not in css
@@ -1981,7 +1979,7 @@ def test_kiosk_main_padding_gated_to_glance(client):
 
 
 def test_hud_kiosk_chrome(client):
-    """Agreed HUD: three islands, Sleep/Active primary, four tiles, no wake leftover."""
+    """Header identity and safety controls, plus the Glance audio dock."""
     from pathlib import Path
     html = client.get("/glance").text
     base = Path("reachy_subconscious_expression_app/webui/templates/base.html").read_text(encoding="utf-8")
@@ -1989,7 +1987,6 @@ def test_hud_kiosk_chrome(client):
     js = Path("reachy_subconscious_expression_app/webui/static/glance_mode.js").read_text(encoding="utf-8")
     assert 'class="hud-bar"' in base
     assert "hud-island--id" in base
-    assert "hud-island--sound" in base
     assert "hud-island--safety" in base
     assert 'data-testid="brand-listening"' in base
     assert "wakeListeningText()" in base
@@ -1997,10 +1994,10 @@ def test_hud_kiosk_chrome(client):
     assert "/wake_words/armed" in base
     assert "wakeArmedPhrase()" in js
     assert "wakeListeningButtonLabel()" in js
-    assert 'data-testid="sound-tick-ann"' in base
-    assert 'data-testid="sound-tick-voice"' in base
-    assert 'data-testid="sound-tick-sfx"' in base
-    assert 'data-testid="sound-tick-vol"' in base
+    assert 'data-testid="dock-announce-toggle"' in html
+    assert 'data-testid="dock-announce-voice"' in html
+    assert 'data-testid="dock-sfx-toggle"' in html
+    assert 'data-testid="dock-volume-slider"' in html
     assert 'data-testid="lifecycle-pad"' in html
     assert 'data-testid="mode-glance"' in html
     assert 'data-testid="mode-guard"' in html
@@ -2008,14 +2005,15 @@ def test_hud_kiosk_chrome(client):
     assert 'data-testid="mode-watch"' in html
     assert 'data-testid="dock-wake-toggle"' not in html
     assert 'data-testid="sleep-wakeup-toggle"' not in html
-    assert 'x-show="chatLive()"' in base
+    assert 'x-show="canHangUp()"' in base
     assert ">tools</span>" not in html
     assert " · now" not in js
     assert 'data-slideout-edge="left"' in html
-    assert "connecting" not in html.lower() or "reconnect" in html.lower()
+    assert 'data-testid="topbar-ws-status"' in html
+    assert "Offline, reconnecting" in html
     assert 'data-testid="site-footer"' in base
     assert "html[data-ui-density=\"simple\"] [data-testid=\"topbar-home\"]" in css
     settings = client.get("/settings").text
-    assert ">CORE<" in settings or "CORE" in settings
-    assert "IDENTITY" in settings
-    assert "EXTEND" in settings
+    nav = settings.split('data-testid="settings-subnav"', 1)[1].split("</nav>", 1)[0]
+    for group in ("CORE", "IDENTITY", "EXTEND"):
+        assert f'<span class="nav-group-label">{group}</span>' in nav

@@ -336,7 +336,7 @@ async def test_run_one_invoke_dispatches_known_tool(_patched_loader, capsys):
     out = capsys.readouterr().out
     assert "MANUAL INVOKE" in out
     assert "fake_profile_tool" in out
-    assert '"echoed"' in out  # result printed
+    assert "'echoed': {'x': 1}" in out  # redacted diagnostic repr
 
 
 @pytest.mark.asyncio
