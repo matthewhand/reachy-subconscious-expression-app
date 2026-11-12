@@ -104,21 +104,29 @@ class _FileLock:
 
 def _check_daemon_free(expected_app: str | None = None) -> tuple[bool, str]:
     """Check for a free slot or the expected managed holder."""
+    from http.client import HTTPException
+    from urllib.error import HTTPError
+    from urllib.request import urlopen
+
     try:
-        from urllib.request import urlopen
-        with urlopen(DAEMON_LOCK_URL, timeout=DAEMON_PROBE_TIMEOUT_S) as r:
-            payload = r.read(4097)
-        if len(payload) > 4096:
-            raise ValueError("daemon lock response exceeds size limit")
-        data = json.loads(payload)
-        if not isinstance(data, dict):
-            raise ValueError("daemon lock response must be an object")
-    except Exception as e:
-        msg = f"daemon-probe unreachable ({e!r})"
+        with urlopen(DAEMON_LOCK_URL, timeout=DAEMON_PROBE_TIMEOUT_S) as response:
+            payload = response.read(4097)
+    except HTTPError as exc:
+        if exc.code == 404 and expected_app is None and not REQUIRE_DAEMON_FREE:
+            return True, "daemon does not expose the app lock API"
+        return False, "daemon rejected the app lock status request"
+    except (OSError, HTTPException):
         if REQUIRE_DAEMON_FREE or expected_app is not None:
-            return False, msg
-        log.debug("%s — proceeding (REQUIRE_DAEMON_FREE=0)", msg)
-        return True, msg
+            return False, "daemon app lock status is unreachable"
+        return True, "daemon app lock status is unreachable"
+    if len(payload) > 4096:
+        return False, "daemon app lock response exceeds size limit"
+    try:
+        data = json.loads(payload)
+    except (ValueError, RecursionError):
+        return False, "daemon app lock response is invalid"
+    if not isinstance(data, dict):
+        return False, "daemon app lock response must be an object"
     state = data.get("state")
     holder = data.get("holder_name")
     if expected_app is not None:

@@ -121,7 +121,7 @@ def _quiet_app(monkeypatch, shell_factory):
         app_mod, "_stop_webui", lambda h: calls.append("webui-stop"))
     monkeypatch.setattr(folded_mod, "FoldedApp", shell_factory)
     app = app_mod.ReachySubconsciousExpressionApp()
-    app._holds_motor_lock = True
+    app._motor_lock_thread = threading.get_ident()
     return app, calls
 
 
@@ -155,6 +155,7 @@ def test_run_stop_event_triggers_clean_shutdown(monkeypatch):
     done = threading.Event()
 
     def _target():
+        app._motor_lock_thread = threading.get_ident()
         app.run(object(), stop_event)
         done.set()
 
@@ -432,7 +433,7 @@ def test_framework_is_never_entered_when_motor_lock_is_held(monkeypatch):
     from reachy_subconscious_expression_app.core.motor_lock import MotorLockHeld
 
     app, calls = _quiet_app(monkeypatch, _FakeShell)
-    app._holds_motor_lock = False
+    app._motor_lock_thread = None
 
     def held(name, *, expected_app):
         assert expected_app == "reachy_subconscious_expression_app"
@@ -449,7 +450,7 @@ def test_sdk_handle_lifetime_is_inside_shared_motor_lock(monkeypatch):
     from contextlib import contextmanager
 
     app, calls = _quiet_app(monkeypatch, _FakeShell)
-    app._holds_motor_lock = False
+    app._motor_lock_thread = None
     injected = object()
 
     @contextmanager
@@ -470,4 +471,16 @@ def test_sdk_handle_lifetime_is_inside_shared_motor_lock(monkeypatch):
     assert _FakeShell.last.served_reachy is injected
     assert calls == ["env", "lock", "sdk-enter", "unmute", "webui-start",
                      "webui-stop", "sdk-exit", "release"]
-    assert not app._holds_motor_lock
+    assert app._motor_lock_thread is None
+
+
+def test_direct_run_from_a_different_thread_refuses_before_audio_or_webui(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from reachy_subconscious_expression_app.core.motor_lock import MotorLockHeld
+
+    app, calls = _quiet_app(monkeypatch, _FakeShell)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        request = pool.submit(app.run, object(), threading.Event())
+        with pytest.raises(MotorLockHeld, match="wrapped motor lock"):
+            request.result()
+    assert calls == []

@@ -194,18 +194,18 @@ class ReachySubconsciousExpressionApp(ReachyMiniApp):
     custom_app_url: str | None = "http://0.0.0.0:8082/"
     dont_start_webserver: bool = True
 
-    _holds_motor_lock = False
+    _motor_lock_thread: int | None = None
 
     def wrapped_run(self, *args, **kwargs) -> None:
         """Take the shared lock before the SDK opens or resets the robot."""
         _overlay_unit_env()
         try:
             with motor_lock("daemon-app", expected_app=_DAEMON_APP_NAME):
-                self._holds_motor_lock = True
+                self._motor_lock_thread = threading.get_ident()
                 try:
                     super().wrapped_run(*args, **kwargs)
                 finally:
-                    self._holds_motor_lock = False
+                    self._motor_lock_thread = None
         except MotorLockHeld:
             self.error = "Motor ownership is unavailable. Check the daemon app slot and standalone guardian."
             raise
@@ -219,7 +219,7 @@ class ReachySubconsciousExpressionApp(ReachyMiniApp):
         whose guardian teardown puts the robot at rest before we return and
         the framework closes the connection + restores the default pose.
         """
-        if not self._holds_motor_lock:
+        if self._motor_lock_thread != threading.get_ident():
             raise MotorLockHeld("daemon-managed run requires the wrapped motor lock")
         _best_effort_unmute()
 

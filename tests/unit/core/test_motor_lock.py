@@ -189,3 +189,13 @@ def test_daemon_managed_probe_requires_its_own_exclusive_slot(monkeypatch, state
 def test_daemon_managed_probe_fails_closed_when_status_is_unreachable(monkeypatch):
     monkeypatch.setattr(motor_lock, "DAEMON_LOCK_URL", "http://localhost:1/no-such")
     assert not motor_lock._check_daemon_free("reachy_subconscious_expression_app")[0]
+
+
+@pytest.mark.parametrize("payload", [b"{}", b"[]", b"not-json", b"x" * 4097])
+def test_bad_daemon_response_cannot_authorize_either_owner(monkeypatch, payload):
+    from io import BytesIO
+    import urllib.request
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: BytesIO(payload))
+    assert not motor_lock._check_daemon_free()[0]
+    assert not motor_lock._check_daemon_free("reachy_subconscious_expression_app")[0]
