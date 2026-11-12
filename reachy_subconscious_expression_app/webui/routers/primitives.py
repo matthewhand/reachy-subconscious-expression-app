@@ -19,12 +19,9 @@ from pydantic import BaseModel
 
 # ---------- M49.5 — primitive + mood catalog ----------------------------
 #
-# Closes critic 5 of the wave-9 fan-out: "20 dances + 81 emotion
-# primitives + V/A/E mood model — the project's actual content
-# vocabulary — are not addressable over HTTP." Before this, the only
-# way to discover valid primitive names was to read source or scrape
-# the WebUI HTML. Now HA automation authors, agents, and the future
-# /express family can introspect the live catalog with one GET.
+# Report the installed catalog, including utility moves without mood tags.
+# The reference catalog has 20 dances and 85 emotions. Mood tag coverage is
+# defined independently in expression/primitive_tags.py.
 
 class PrimitiveCatalogEntry(BaseModel):
     """One entry in the GET /primitives `dances` or `emotions` list."""

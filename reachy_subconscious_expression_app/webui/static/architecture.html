@@ -485,7 +485,7 @@
         <rect x="750" y="290" width="300" height="85" rx="6" fill="#0f172a"/>
         <rect x="750" y="290" width="300" height="85" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
         <text x="900" y="309" fill="white" font-size="11" font-weight="600" text-anchor="middle">Motion Primitives Executor</text>
-        <text x="900" y="325" fill="#34d399" font-size="9" font-weight="600" text-anchor="middle">101 Primitives (20 dances + 81 emotions)</text>
+        <text x="900" y="325" fill="#34d399" font-size="9" font-weight="600" text-anchor="middle">105 primitives · 101 mood-tagged</text>
         <text x="900" y="342" fill="#94a3b8" font-size="8" text-anchor="middle">• MicroExpressionEmitter (silence gaps)</text>
         <text x="900" y="356" fill="#94a3b8" font-size="8" text-anchor="middle">• Antenna noise-follow loop &amp; head neutral pose</text>
 
@@ -663,7 +663,7 @@
         <ul>
           <li>• <strong>Guardian Supervisor:</strong> Manages lifecycle (sleep/idle/chat/guard), wake-words, volume fading/wake restoration, and the single-owner motor mutex (<code>motor_lock</code>).</li>
           <li>• <strong>Conscious Thread:</strong> Owns live microphone input, VAD speech streaming, conversational LLM sessions, tool execution, and emits motion desires as JSON-lines.</li>
-          <li>• <strong>Subconscious Thread:</strong> Drains motion desires, coordinates 101 primitives (20 dances + 81 emotions), plays movement SFX, and executes announcement TTS.</li>
+          <li>• <strong>Subconscious Thread:</strong> Drains motion desires, coordinates a reference catalog of 105 primitives (20 dances and 85 emotions), with 101 mood-tagged, plays movement SFX, and executes announcement TTS.</li>
           <li>• <strong>Guard Patrol Thread:</strong> Autonomous sentry that takes sole motor ownership during GUARD mode, pans BASE, locks on targets via HEAD, and sets <code>_guard_motor_paused</code>.</li>
         </ul>
       </div>

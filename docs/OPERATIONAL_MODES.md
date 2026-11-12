@@ -56,14 +56,16 @@ At any instant **one thread** is the sole motor writer, enforced by
 | Mode | Owner | BASE | HEAD | ANTENNA | Mic |
 |------|-------|------|------|---------|-----|
 | **SLEEP** | — | DISABLED | DISABLED | DISABLED | armed (wake) |
-| **IDLE** | subconscious | DRIVES | DRIVES | DRIVES | armed |
-| **CHAT** | subconscious | DRIVES | DRIVES | DRIVES | disarmed (VAD) |
+| **IDLE** | subconscious | DRIVES | DRIVES | MOTION POLICY‡ | armed |
+| **CHAT** | subconscious | DRIVES | DRIVES | MOTION POLICY‡ | disarmed (VAD) |
 | **GUARD** | patrol | DRIVES | DRIVES | SUPPRESSED | armed* |
 | **NOTIFICATION** | subconscious | DRIVES† | DRIVES† | DRIVES† | n/a (overlay) |
 
 \* guard wake-word is ignored mid-conversation.
 † NOTIFICATION rides the subconscious queue; **under guard it is TTS-only**
 (motors SUPPRESSED) because the subconscious is motor-paused.
+‡ Antenna expression writes follow the antenna motion policy. Idle
+noise-follow animation is off by default and uses the `/antenna` switch.
 
 ---
 

@@ -23,7 +23,7 @@ Actions: **fix** (implement), **delete** (remove residue), **leave** (intentiona
 | D1 | `agents/pending_runs.py` | medium | `append`/`remove` lack `flock` around RMW; concurrent conv submit + guardian remove can drop an entry | **fixed** 2026-07-09: exclusive flock on sibling `.lock` for all RMW |
 | D2 | `agents/pending_runs.py` | medium | No max-age prune of stuck Hermes run IDs | **fixed** 2026-07-09: prune on read/append/remove; `REACHY_PENDING_AGENT_RUNS_MAX_AGE_S` (default 2h, `0` disables) |
 | D3 | `conscious/conv_agent_tool.py` | medium | Two overlapping delegation tools: `delegate_to_agent` (blocking) vs `submit_agent_task` (async notify). No hard split; descriptions only | **collecting** — counters now record `blocking` / `async` / `sync_core` / `sync_secondary` (issue #45); consolidate after real sessions |
-| D4 | `guardian/orchestrator.py:3519` | low | Agent-run watcher polls Hermes every 15s; TODO for webhook/SSE if Hermes gains push | **leave** — do not build Hermes webhooks in this sweep |
+| D4 | `guardian/orchestrator.py` (Hermes poller) | low | Agent-run watcher polls Hermes every 15s; TODO for webhook/SSE if Hermes gains push | **leave** — do not build Hermes webhooks in this sweep |
 
 ---
 

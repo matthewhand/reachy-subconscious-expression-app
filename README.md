@@ -31,8 +31,7 @@ Host a **mocked demo** (no robot) with
 density is the kiosk default. Tap **Simple** in the header to show the
 Full interface. Diary, notifications, Settings and e-stop are available
 in either view. `POST /look_at {"query":"…"}` is a one-shot “look at that” (not
-Guard lock-on). Live branch is **`fix/token-burn-27aug`**. Conversation is
-**not reliably speaking** yet (HF realtime session still flaky; see STATUS).
+Guard lock-on). Conversation availability depends on the configured backend.
 Experimental operator surfaces live under `/lab` (Deck, Rhythm, Mood Pad,
 Copilot — flask icon in the topbar; simulated except Rhythm's night-volume
 apply).
@@ -132,11 +131,9 @@ from the WebUI on port 8082:
      via (a) `POST /notify` (HTTP, HA-shaped), (b) MQTT — either as
      **queue backend** (set `MQTT_HOST` and the queue itself swaps to
      MQTT-backed storage) or as a **generic event-bus subscriber**
-     (M20.14, planned) where a background thread maps MQTT topics →
-     `NotificationRequest` via pluggable adapters. Home Assistant is
-     the canonical example adapter; the same pipeline serves
-     Zigbee2MQTT, openHAB, Tasmota, energy monitors, octoprint, or any
-     custom shop-floor sensor that speaks MQTT.
+     that maps configured topics to `NotificationRequest` through adapters.
+     Configure the broker and `REACHY_MQTT_SUB_TOPICS` to enable it. See
+     `GET /mqtt/subscriber/status` for the subscriber's state.
 
 ## Quick start
 
@@ -188,8 +185,9 @@ flowchart TB
 
 The contract between the two threads is **motion desires** — Pydantic
 dicts on a JSON-line queue. The conscious thread enqueues; the
-subconscious drains, picks a primitive (one of 101 tagged: 20 dances +
-81 emotions), plays it, and TTS-speaks any attached text. A separate
+subconscious drains, picks a primitive, plays it and speaks any attached
+text. The mood selector has tags for 20 dances and 81 emotions.
+`GET /primitives` lists the catalog available on the current installation. A separate
 **expression LLM** fires when conversation is *engaged and producing new
 transcript words* (word threshold + throttle). Silence gaps are filled by
 the separate `MicroExpressionEmitter`, not the expression LLM.
@@ -201,12 +199,11 @@ at [`/static/architecture.html`](/static/architecture.html)).
 
 ## What's tested
 
-~3,798 tests collected at `f2c9f88` (unit + contract + 36 E2E browser tests).
-Green is an **on-device** claim; a fresh off-robot venv is not hermetic
-(vendor conv tree, wakeword ONNX, cv2, meshes). The WebUI is real
-(open in Chrome and click around). The MCP / Home Assistant / Hermes
-paths have been live-verified end-to-end against a real Home Assistant.
-HF router / LiteLLM classify need the on-device tokens.
+The repository includes unit, WebUI and browser checks. See
+[DEVELOPER.md](DEVELOPER.md) for test setup and
+[docs/UAT_PLAN.md](docs/UAT_PLAN.md) for live acceptance. Optional SDK
+assets, wake-word models and configured integrations affect which checks
+can run in a given environment.
 
 For the **system architecture** (complete SVG topology of guardian, conscious,
 subconscious, and guard patrol threads, dual audio stacks, tools, and hardware

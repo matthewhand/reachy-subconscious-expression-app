@@ -15,7 +15,7 @@ every claimed operator capability is either (a) proven by automation, or
 
 | Layer | Status |
 |-------|--------|
-| Operator HTML pages load | **PASS** (13 pages) |
+| Operator HTML pages load | Smoke coverage for 13 selected entry points in `OPERATOR_PAGES` |
 | Control verbs POST | **PASS** |
 | Guard APIs (pan/patrol/pitch/gallery/sessions) | **PASS** |
 | Dual-audio config routes | **PASS** |
@@ -52,12 +52,15 @@ every claimed operator capability is either (a) proven by automation, or
 | — | Signals ambient suppressed / motor idle | Yes after 2026-07-29 | `test_signals_ambient_motor_honesty` | Conv-active mute chip; never `Motor: None` |
 | — | Ambient chart window pills | Yes (≤5 h) | `test_ambient_chart_window_pills` | No 6 h pill (422) |
 
+The optional MQTT event subscriber ships with the app. Configure its broker
+and topic adapters to exercise live ingress. Read `/mqtt/subscriber/status`
+for the current subscriber state.
+
 ### Explicit non-working / WIP (do not fail UAT for these)
 
 | Item | Doc status |
 |------|------------|
 | Chat/announce voice parity | Phase 3 not claimed |
-| MQTT generic event bus | Planned not shipping |
 | External USER_GUIDE Overview/Guard/Motors Live tabs | **Stale IA** — Home is `/glance`; mode pad holds Guard/Puppet |
 | Secondary active persona | Scope-reverted |
 | Signals 2D HUD schematic | **Not on page** — Settings → Display toggle is dead/reserved (do not expect callouts) |
