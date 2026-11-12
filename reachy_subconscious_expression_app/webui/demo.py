@@ -142,6 +142,10 @@ def create_app() -> FastAPI:
             "key_last4": None, "url": "", "model": "",
         }, env_path="Demo settings are in memory")
 
+    @app.get("/diary", response_class=HTMLResponse)
+    async def diary(request: Request) -> HTMLResponse:
+        return render(request, "diary")
+
     @app.get("/lab", response_class=HTMLResponse)
     @app.get("/lab/{page}", response_class=HTMLResponse)
     async def lab(request: Request, page: str = "index") -> HTMLResponse:
@@ -299,6 +303,8 @@ def create_app() -> FastAPI:
         "/config": {"settings": []},
         "/config/processing_scope": {"value": {"scope": "device"}},
         "/control/pose": {"ok": False},
+        "/diary/data": {"count": 0, "entries": []},
+        "/diary/summary": {"rows": []},
         "/guard/latest_capture": {"present": False},
         "/guard/gallery": {"count": 0, "total_on_disk": 0, "entries": []},
         "/guard/panorama/sessions": {"count": 0, "sessions": []},

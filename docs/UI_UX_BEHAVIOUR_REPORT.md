@@ -26,12 +26,12 @@ The WebUI binds **`0.0.0.0:8082`** (sidecar service or in-process thread). Auth
 is tiered (`webui/auth.py`): **public** / **family** / **admin**, modes
 `enforce` | `warn` | `off`, with localhost bypass for on-box curl and tests.
 
-**Top-level nav** is two groups only (`webui/server.py` → `NAV_GROUPS`):
+**Top-level navigation** uses the header and the Settings sub-navigation.
 
 | Surface | How to open | Intent |
 |--------|-------------|--------|
 | **Home** | `/` → `/glance` (Operating Mode) | Mode tabs + specifics (default page) |
-| **Chrome** | always on | Overview strip, noise ticker, notif 🔔, diary 📓, settings ⚙, e-stop |
+| **Header** | every page | Simple / Full, notifications, Diary, Settings and e-stop |
 | **Settings** | header ⚙ | Core hub + Signals + identity + integrations |
 
 **Settings sub-nav** (`SETTINGS_NAV`) appears only when `page ∈ SETTINGS_SLUGS`:
@@ -46,22 +46,27 @@ Live pages are constrained by `live_template_policy` (import-time gate): they
 must stay “simple” (no heavy settings-only chrome). Settings pages share
 `base.html` chrome + the settings sub-nav.
 
-### 1.2 Global chrome (`base.html`) — always-on UX
+### 1.2 Header and density
 
-Present on **every** page:
+The header density button switches between Simple and Full in place. Diary,
+notifications, Settings and e-stop stay available in either view.
 
 | Control | Behaviour |
 |---------|-----------|
-| **Top-bar capture thumbnail** (M94) | Optional; Settings toggle. Polls `/guard/latest_capture` ~15 s; links to Guard gallery. Hidden when empty / privacy refusal. |
-| **Noise ticker** | From `/ws/state` → `ambient_noise.classification` + RMS; colour-coded silent→loud. |
+| **Top-bar capture thumbnail** (M94) | Full view; optional Settings toggle. Polls `/guard/latest_capture` ~15 s; links to Guard gallery. Hidden when empty / privacy refusal. |
+| **Noise ticker** | Full view; room level from `/ws/state`. |
 | **Notification bell** | Badge = `wsState.queue.pending`; click loads `/notify/pending` + ACK. |
 | **Settings shortcut** | ⚙ → `/settings`. |
 | **Terminate motors (e-stop)** | `POST /control/terminate_motors` — disables motors **immediately**, no sleep animation (`kill_motors` verb). Always one click away. |
-| **Live state chips** | Guardian lifecycle state, persona, voice engine, quiet-mode chip, last announce text, optional milestone. Driven by **WebSocket** `/ws/state` (reconnect ~3 s). |
-| **Overview strip** | Persistent band **above the tab bar** on every page: lifecycle/persona, armed wakes, routing chips, sound layers (chat / announce / SFX). `/overview` redirects to Operating Mode. |
+| **Live state chips** | Full view where present. Guardian lifecycle, persona, voice engine, quiet mode and last announcement. |
+| **Overview strip** | Available on supporting pages in Full. Shows lifecycle, armed wakes, routing and sound layers. Glance uses its own mode status. |
 
-**Quiet mode** and **pending notifications** are therefore ambient/global, not
-buried in a single tab.
+Simple also keeps Home, keyboard shortcut help, the capture thumbnail,
+mode descriptions and routes, the detailed Active and Guard cards, Guard
+notification settings, Puppet simulation details, expression audio metadata,
+and the Settings starter card out of the way. Switch to Full for those
+details. Glance's Simple kiosk keeps the camera and mode controls prominent
+and omits the detailed status line.
 
 ### 1.3 Live pages (purpose + major controls)
 
