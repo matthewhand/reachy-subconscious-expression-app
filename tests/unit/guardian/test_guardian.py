@@ -2223,7 +2223,7 @@ def test_active_breach_self_initiates_via_synthetic_wake(queue, monkeypatch):
     g = Guardian(state=StateMachine(initial=State.IDLE),
                  queue=queue, conscious=RecordingHook())
     waked, chimed = [], []
-    g._on_wake_event = lambda model, score: waked.append((model, score))
+    g._on_wake_event = lambda model, score, **kwargs: waked.append((model, score))
     monkeypatch.setattr(g, "_active_play_chime", lambda: chimed.append(True))
     actions = g._active_actions()
     g._active.on_noise_sample("quiet", 0.0, idle=True, actions=actions)   # baseline

@@ -59,6 +59,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ..core import mode_history
 from ..core.state_paths import persistent_path
 from . import timed_sleep
 
@@ -202,6 +203,8 @@ def lock(reason: str = "sleep") -> bool:
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, p)
+        if scope() == SCOPE_SCHEDULED and scheduler_locks():
+            mode_history.policy("quiet", True)
         log.info("sleep lock SET (reason=%s) — only a deliberate wake will "
                  "leave Sleep", reason)
         return True
@@ -218,6 +221,8 @@ def unlock(reason: str = "wake") -> bool:
         if not p.exists():
             return False
         p.unlink()
+        if scope() == SCOPE_SCHEDULED:
+            mode_history.policy("quiet", False)
         log.info("sleep lock CLEARED (reason=%s)", reason)
         return True
     except FileNotFoundError:

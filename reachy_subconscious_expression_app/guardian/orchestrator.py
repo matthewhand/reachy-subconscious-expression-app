@@ -33,7 +33,7 @@ from .wake_router import (
     ROUTE_IDLE,
     WakeRouter,
 )
-from ..core import live_contracts
+from ..core import live_contracts, mode_history
 from ..core.capabilities import (
     GUARD_WAKE_MODEL,
     HELP_WAKE_MODEL,
@@ -1632,7 +1632,10 @@ class Guardian:
             self._boot_rest_pending = True
             self._spawn_subconscious()
             self._wait_in_statue = True
-            self._enter_statue(f"noise:{reason}")
+            trigger = "noise" if reason == "noise" else "request"
+            self._enter_statue(trigger, resting=True)
+            if trigger == "noise":
+                mode_history.wake("noise")
             return True
 
     def request_statue_rest(self, reason: str = "request") -> tuple[bool, str]:
@@ -1879,6 +1882,31 @@ class Guardian:
             )
             self._disarm_wake_word()
             self._publish_state()
+
+    def _record_mode(self, reason: str, *, resting: bool | None = None) -> None:
+        """Observe completed mode changes without polling the motor or SDK."""
+        if self.state.current == State.SLEEPING:
+            mode = "sleep"
+        elif self._motor_estop.is_set():
+            mode = "unknown"
+        elif self._guard_mode_active:
+            mode = "guard"
+        elif self._statue:
+            if resting is None:
+                owner = getattr(self, "_subconscious", None)
+                resting = getattr(owner, "motors_resting", None)
+            mode = "statue_rest" if resting is True else "statue"
+        elif self._chat_active():
+            mode = "chat"
+        else:
+            mode = "active"
+        mode_history.mode(mode, reason)
+
+    def _record_statue_torque(self, resting: bool) -> None:
+        # Runs on the motor owner. Do not take the guardian lifecycle lock:
+        # the guardian can be joining this motor thread during Sleep.
+        if self._statue and not self._stop.is_set():
+            self._record_mode("motor_rest" if resting else "motor_wake", resting=resting)
 
     def _publish_state(self, state_value: str | None = None) -> None:
         """Best-effort publish of the current lifecycle state (M59.1).
@@ -2257,6 +2285,7 @@ class Guardian:
                 except Exception:
                     log.exception("boot announce enqueue failed (non-fatal)")
 
+        self._record_mode("boot")
         # Main loop waits 1 s per tick; the work happens in event handlers.
         # M67 — each tick also runs the cheap armed-set change check (one
         # stat()); on a file change the listener is swapped in-place, so a
@@ -2313,6 +2342,7 @@ class Guardian:
                 live_contracts.mark_guardian_stopped()
             except Exception:
                 log.debug("mark guardian stopped failed", exc_info=True)
+            mode_history.mode("unknown", "other")
             _unregister_live(self)
         return 0
 
@@ -2412,6 +2442,7 @@ class Guardian:
             # on re-arm this stops a stray "okay nabu" from the tail of the
             # user's "goodnight" bouncing the robot straight back awake.
             self._engage_sleep_sensitivity()
+            self._record_mode(mode_history.trigger(reason))
             # 4c. fade the ALSA volume down to silence in the background. Covers
             # both the manual/WebUI sleep and the idle/auto-sleep path (the
             # inactivity timer commits its sleep through this method). Non-
@@ -2555,6 +2586,7 @@ class Guardian:
                 # the listener armed in IDLE until a later reconcile tick.
                 self._disarm_wake_word()
                 self._publish_state()
+            self._record_mode(mode_history.trigger(reason))
             # 7. M27 — a genuine wake is arousing/engaging: nudge the live
             # mood. Best-effort bookkeeping (same contract as the activity
             # diary): mood must never break the wake path.
@@ -3039,6 +3071,7 @@ class Guardian:
         # word / wake can cleanly re-enter.
         try:
             self._start_guard_patrol()
+            self._record_mode(mode_history.guard_trigger(model_name))
         except Exception:
             log.exception("ENTER guard mode: patrol spawn failed — rolling back "
                           "guard flags (guard NOT engaged)")
@@ -3087,6 +3120,8 @@ class Guardian:
             # _wake_motors fires because motor_paused_fn now reads False).
             self._guard_motor_paused = False
             self._publish_guard_state(False)
+            if model_name != "sleep":
+                self._record_mode(mode_history.guard_trigger(model_name))
             # Visible ack so leaving guard via mode tab click plays animation.
             try:
                 self._enqueue_wake_ack_flick()
@@ -3134,6 +3169,7 @@ class Guardian:
             # manual-yaw mode — hand the base back to automatic derivation.
             self._set_automatic_body_yaw(self._reachy, True)
             self._publish_guard_state(False)
+            self._record_mode("guard")
 
     def _publish_guard_state(self, engaged: bool) -> None:
         """Publish the guardian state carrying ``guard_mode_engaged`` (M86).
@@ -4541,6 +4577,7 @@ class Guardian:
                 statue_idle_fn=self._statue_rest_eligible,
                 estop_latched=self._motor_estop.is_set(),
                 start_resting=self._take_boot_rest(),
+                statue_torque_changed=self._record_statue_torque,
             )
             self._subconscious_thread = threading.Thread(
                 target=self._subconscious.run, name="subconscious", daemon=True,
@@ -4827,9 +4864,10 @@ class Guardian:
             except Exception:
                 log.debug("enable_motors: statue re-enter failed", exc_info=True)
         self._publish_state()
+        self._record_mode("motor_wake")
         return True
 
-    def _on_wake_event(self, model_name: str, score: float) -> None:
+    def _on_wake_event(self, model_name: str, score: float, *, simulated: bool = False) -> None:
         """Called by the wake-word listener thread on detection."""
         # Issue #85 — per-word gate (hey_mycroft needs the realtime arm).
         # Drop before the ledger / idle reset / motors so a false trigger
@@ -4849,6 +4887,8 @@ class Guardian:
             )
         except Exception:
             log.debug("wake-event history append failed (non-fatal)", exc_info=True)
+        if not simulated:
+            mode_history.wake("wake_word", model=model_name, score=score)
         # Sleep lock (docs/SLEEP_LOCK.md): logged + ledgered above, but a
         # wake-word never leaves a locked Sleep (no persona switch, no ack
         # flick, no sensitivity reset).
@@ -5954,6 +5994,7 @@ class Guardian:
         # the short return-to-sleep clock. A later real chat turn does.
         if not self._chat_active():
             return
+        mode_history.wake("wave")
         if self.WAVE_HELLO_TIMEOUT_S <= 0:
             self._wave_spoken_hello(started_at, timeout_s=0.0)
         else:
@@ -6186,7 +6227,7 @@ class Guardian:
                       exc_info=True)
         self._load_wake_models()
 
-    def _enter_statue(self, reason: str) -> None:
+    def _enter_statue(self, reason: str, *, resting: bool | None = None) -> None:
         """Enter (or re-enter) Statue: stand still, run the wave detector and
         arm the wake-word. Caller checks :meth:`_statue_wait_allowed`."""
         if self.state.current != State.IDLE:
@@ -6205,6 +6246,7 @@ class Guardian:
         self._wave_on_view_change(settle=True)
         self._publish_state()
         self._notify_wave_loop()
+        self._record_mode(mode_history.trigger(reason), resting=resting)
         log.info("statue: waiting for a wave or wake word (reason=%s)", reason)
 
     def _leave_statue(self, reason: str) -> None:
@@ -6647,7 +6689,9 @@ class Guardian:
         self._begin_wake_preroll(reason)
         try:
             self.conscious.start()
+            self._record_mode(mode_history.trigger(reason, default="chat_start"))
         except Exception:
+            self._record_mode("chat_start")
             log.exception("conscious.start failed (reason=%s)", reason)
             try:
                 from ..behaviours import listening
@@ -7318,6 +7362,7 @@ class Guardian:
             # Exclusive RAM: unload wake models before the ~3 GB World load.
             # Look-at suspends Statue; the poll loop resumes it afterwards.
             self._drop_statue("look-at")
+            self._record_mode("look_at")
             try:
                 self._prepare_vision_budget()
             except Exception:
@@ -7624,6 +7669,7 @@ class Guardian:
                 if body_only:
                     # Ensure chat is down even if it was already running.
                     self._stop_conversation(reason=f"wake_body_only:{arg}")
+                    self._record_mode("webui")
                 if statue:
                     self._wait_in_statue = True
                     if self._statue_wait_allowed():
@@ -7679,7 +7725,7 @@ class Guardian:
                     # e-stop disarm as the real listener.
                     log.info("simulate_wake suppressed: e-stop latched")
                     return
-                self._on_wake_event(model, score=1.0)
+                self._on_wake_event(model, score=1.0, simulated=True)
             elif action == live_contracts.VERB_ENTER_GUARD:
                 # Idempotent for state, but for explicit UI clicks on the Guard
                 # tab we still want to re-trigger the entry animation/gesture
@@ -7837,6 +7883,7 @@ class Guardian:
             self._publish_state()
         except Exception:
             log.debug("kill_motors: publish failed", exc_info=True)
+        self._record_mode("estop")
         return ok
 
     def terminate_conv(self, reason: str = "manual") -> bool:
@@ -7885,6 +7932,7 @@ class Guardian:
         if self._wait_in_statue and self._statue_wait_allowed():
             self._enter_statue(f"hang-up:{reason}")
         self._publish_state()
+        self._record_mode("chat_end")
         return True
 
     # ---- M55.2 wake-greeting cache --------------------------------------

@@ -12,6 +12,9 @@ from __future__ import annotations
 from fastapi import Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from ...audio import night_volume
+from ...core import mode_history
+
 
 def register(app) -> None:
     from .. import server as S
@@ -39,3 +42,15 @@ def register(app) -> None:
         (announcements, notifications). ``lanes_live.tools`` is false: no
         tool-call feed exists yet. Failure-isolated; family tier."""
         return JSONResponse(build_events(since_s, limit))
+
+
+    @app.get("/events/modes", tags=["state"], dependencies=_FAMILY)
+    def mode_events(
+        since_s: int = Query(mode_history.WINDOW_S, ge=1, le=mode_history.WINDOW_S),
+        limit: int = Query(mode_history.MAX_EVENTS, ge=1, le=mode_history.MAX_EVENTS),
+    ) -> JSONResponse:
+        """Recorded operating modes, quiet lock, volume cap and wake detections."""
+        status = night_volume.status()
+        payload = mode_history.read(since_s=since_s, limit=limit)
+        payload["schedule"] = {key: status[key] for key in ("enabled", "start", "end", "volume_pct")}
+        return JSONResponse(payload, headers={"Cache-Control": "no-store"})

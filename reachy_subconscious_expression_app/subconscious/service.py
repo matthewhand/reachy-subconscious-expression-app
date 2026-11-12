@@ -493,6 +493,7 @@ class SubconsciousService:
         statue_idle_fn=None,
         estop_latched: bool = False,
         start_resting: bool = False,
+        statue_torque_changed=None,
     ) -> None:
         self.queue = queue or DesiresQueue()
         self.state = state_machine or StateMachine(initial=State.IDLE)
@@ -562,6 +563,7 @@ class SubconsciousService:
         # guard / look-at). Default => never, so behaviour is unchanged
         # outside the folded guardian.
         self._statue_idle_fn = statue_idle_fn or (lambda: False)
+        self._statue_torque_changed = statue_torque_changed
         # Issue #59 — unlocked Statue/Sleep boot with the daemon's motors
         # already disabled (``--no-wake-up-on-start``): start RESTING — no
         # enable_motors / wake_up. The first wake / wave / desire energises
@@ -584,7 +586,13 @@ class SubconsciousService:
 
     @motors_resting.setter
     def motors_resting(self, value: bool | None) -> None:
+        previous = self._motors_resting
         self._motors_resting = value
+        if self._statue_torque_changed is not None and value is not None and previous is not value:
+            try:
+                self._statue_torque_changed(value)
+            except Exception:
+                log.debug("statue torque history unavailable", exc_info=True)
         w = getattr(self, "_watchdog", None)
         if w is not None and value is not None:
             try:

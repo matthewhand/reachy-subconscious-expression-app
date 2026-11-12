@@ -131,7 +131,7 @@
         <strong>Schedule</strong>
         <button type="button" class="btn btn--small" data-testid="modes-schedule-open"
                 @click="openSchedule()"
-                title="Edit the daily sleep / quiet / guard timeline">Edit</button>
+                title="Edit quiet hours and the night-volume cap">Edit</button>
       </div>
       <div class="mode-schedule__bar" data-testid="modes-schedule-bar" aria-hidden="true">
         <template x-for="b in scheduleBands" :key="b.id">
@@ -933,7 +933,19 @@
         </div>
       </div>
   </div>
+  {% if not demo_mode %}
+  <details class="mode-history" data-testid="mode-history">
+    <summary>Last 24 hours</summary>
+    <p class="text-meta" data-history-schedule></p>
+    <p class="text-meta" data-history-status role="status">Open to load operating mode history.</p>
+    <div data-history-chart></div>
+    <ol data-history-recent aria-label="Most recent mode and wake events"></ol>
+  </details>
+  {% endif %}
 </section>
+{% if not demo_mode %}
+<script defer src="/static/mode_history.js"></script>
+{% endif %}
 <script src="/static/overlay_drag.js"></script>
 <script src="/static/sensor_strip.js"></script>
 <script type="module" src="/static/robot_3d.js"></script>
