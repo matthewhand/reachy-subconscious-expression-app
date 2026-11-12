@@ -167,3 +167,35 @@ def test_daemon_probe_strict_blocks_when_unreachable(monkeypatch):
     monkeypatch.setattr(motor_lock, "DAEMON_LOCK_URL", "http://localhost:1/no-such")
     ok, _ = motor_lock._check_daemon_free()
     assert ok is False
+
+
+@pytest.mark.parametrize("state,holder,allowed", [
+    ("local_app", "reachy_subconscious_expression_app", True),
+    ("local_app", "other_app", False),
+    ("remote_session", "reachy_subconscious_expression_app", False),
+    ("free", None, False),
+    ("local_app_and_remote", "reachy_subconscious_expression_app", False),
+])
+def test_daemon_managed_probe_requires_its_own_exclusive_slot(monkeypatch, state, holder, allowed):
+    from io import BytesIO
+    import urllib.request
+
+    payload = json.dumps({"state": state, "holder_name": holder}).encode()
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: BytesIO(payload))
+    assert motor_lock._check_daemon_free("reachy_subconscious_expression_app")[0] is allowed
+    assert motor_lock._check_daemon_free()[0] is (state == "free")
+
+
+def test_daemon_managed_probe_fails_closed_when_status_is_unreachable(monkeypatch):
+    monkeypatch.setattr(motor_lock, "DAEMON_LOCK_URL", "http://localhost:1/no-such")
+    assert not motor_lock._check_daemon_free("reachy_subconscious_expression_app")[0]
+
+
+@pytest.mark.parametrize("payload", [b"{}", b"[]", b"not-json", b"x" * 4097])
+def test_bad_daemon_response_cannot_authorize_either_owner(monkeypatch, payload):
+    from io import BytesIO
+    import urllib.request
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: BytesIO(payload))
+    assert not motor_lock._check_daemon_free()[0]
+    assert not motor_lock._check_daemon_free("reachy_subconscious_expression_app")[0]

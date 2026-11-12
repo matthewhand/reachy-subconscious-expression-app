@@ -102,23 +102,40 @@ class _FileLock:
 
 # ---------- L3: daemon RobotAppLock probe ---------------------------------
 
-def _check_daemon_free() -> tuple[bool, str]:
-    """Probe the daemon's lock state. Returns (ok_to_proceed, reason)."""
+def _check_daemon_free(expected_app: str | None = None) -> tuple[bool, str]:
+    """Check for a free slot or the expected managed holder."""
+    from http.client import HTTPException
+    from urllib.error import HTTPError
+    from urllib.request import urlopen
+
     try:
-        from urllib.request import urlopen
-        with urlopen(DAEMON_LOCK_URL, timeout=DAEMON_PROBE_TIMEOUT_S) as r:
-            data = json.loads(r.read())
-    except Exception as e:
-        msg = f"daemon-probe unreachable ({e!r})"
-        if REQUIRE_DAEMON_FREE:
-            return False, msg
-        log.debug("%s — proceeding (REQUIRE_DAEMON_FREE=0)", msg)
-        return True, msg
-    state = (data.get("state") or "").lower()
-    holder = data.get("holder_name") or ""
+        with urlopen(DAEMON_LOCK_URL, timeout=DAEMON_PROBE_TIMEOUT_S) as response:
+            payload = response.read(4097)
+    except HTTPError as exc:
+        if exc.code == 404 and expected_app is None and not REQUIRE_DAEMON_FREE:
+            return True, "daemon does not expose the app lock API"
+        return False, "daemon rejected the app lock status request"
+    except (OSError, HTTPException):
+        if REQUIRE_DAEMON_FREE or expected_app is not None:
+            return False, "daemon app lock status is unreachable"
+        return True, "daemon app lock status is unreachable"
+    if len(payload) > 4096:
+        return False, "daemon app lock response exceeds size limit"
+    try:
+        data = json.loads(payload)
+    except (ValueError, RecursionError):
+        return False, "daemon app lock response is invalid"
+    if not isinstance(data, dict):
+        return False, "daemon app lock response must be an object"
+    state = data.get("state")
+    holder = data.get("holder_name")
+    if expected_app is not None:
+        if state == "local_app" and holder == expected_app:
+            return True, "daemon reserved this app's slot"
+        return False, "daemon slot is not reserved for this app"
     if state == "free":
         return True, "daemon lock FREE"
-    return False, f"daemon lock {state.upper()} held by {holder!r}"
+    return False, "daemon lock is not free"
 
 
 # ---------- L5: heartbeat -------------------------------------------------
@@ -222,10 +239,11 @@ class _HeartbeatThread(threading.Thread):
 # ---------- public API ----------------------------------------------------
 
 @contextlib.contextmanager
-def motor_lock(name: str) -> Iterator[None]:
+def motor_lock(name: str, *, expected_app: str | None = None) -> Iterator[None]:
     """Acquire the motor mutex for the duration of the with-block.
 
     name: human-readable owner name for logs + heartbeat (e.g. "subconscious-body").
+    expected_app: if set, require that app to hold the local daemon slot.
     Raises MotorLockHeld if any layer says no.
     """
     # L5: peer heartbeat check first (cheapest).
@@ -236,7 +254,7 @@ def motor_lock(name: str) -> Iterator[None]:
         )
 
     # L3: daemon probe.
-    ok, reason = _check_daemon_free()
+    ok, reason = _check_daemon_free(expected_app)
     if not ok:
         raise MotorLockHeld(f"daemon-side lock not free: {reason}")
 

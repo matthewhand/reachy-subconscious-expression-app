@@ -22,10 +22,8 @@ What :meth:`run` reproduces from the systemd deployment, in-process:
     our webui unit), advertised to the daemon dashboard via
     ``custom_app_url`` — with the same M49.10 insecure-startup guard, except
     here a refusal degrades to "no WebUI" instead of killing the robot app;
-  * the M62 folded shell itself, via :meth:`FoldedApp.run_injected` — which
-    still takes our file motor_lock as the cross-deploy-mode mutex, so a
-    still-enabled standalone deployment makes this app refuse cleanly instead
-    of fighting for the motors.
+  * the folded shell on the daemon's injected connection. The shared file
+    motor lock covers SDK startup, app execution and SDK teardown.
 
 The standalone path stays byte-for-byte what it was: nothing here is imported
 by ``folded_app.main`` and the systemd units don't change. Cutover (disable
@@ -44,8 +42,11 @@ from reachy_mini.apps.app import ReachyMiniApp
 from reachy_mini.reachy_mini import ReachyMini
 
 from .core.ephemeral_paths import default_for
+from .core.motor_lock import MotorLockHeld, motor_lock
 
 log = logging.getLogger("daemon-app")
+
+_DAEMON_APP_NAME = "reachy_subconscious_expression_app"
 
 # Mirror of the systemd unit env (reachy-subconscious-guardian.service +
 # the webui unit's WEBUI_PORT). Applied with setdefault semantics: a value
@@ -193,6 +194,22 @@ class ReachySubconsciousExpressionApp(ReachyMiniApp):
     custom_app_url: str | None = "http://0.0.0.0:8082/"
     dont_start_webserver: bool = True
 
+    _motor_lock_thread: int | None = None
+
+    def wrapped_run(self, *args, **kwargs) -> None:
+        """Take the shared lock before the SDK opens or resets the robot."""
+        _overlay_unit_env()
+        try:
+            with motor_lock("daemon-app", expected_app=_DAEMON_APP_NAME):
+                self._motor_lock_thread = threading.get_ident()
+                try:
+                    super().wrapped_run(*args, **kwargs)
+                finally:
+                    self._motor_lock_thread = None
+        except MotorLockHeld:
+            self.error = "Motor ownership is unavailable. Check the daemon app slot and standalone guardian."
+            raise
+
     def run(self, reachy_mini: ReachyMini, stop_event: threading.Event) -> None:
         """Serve the folded app on the daemon-injected connection.
 
@@ -202,7 +219,8 @@ class ReachySubconsciousExpressionApp(ReachyMiniApp):
         whose guardian teardown puts the robot at rest before we return and
         the framework closes the connection + restores the default pose.
         """
-        _overlay_unit_env()
+        if self._motor_lock_thread != threading.get_ident():
+            raise MotorLockHeld("daemon-managed run requires the wrapped motor lock")
         _best_effort_unmute()
 
         # Lazy import: entry-point discovery (`ep.load()`) imports this module
@@ -224,7 +242,7 @@ class ReachySubconsciousExpressionApp(ReachyMiniApp):
 
         webui = _start_webui()
         try:
-            rc = shell.run_injected(reachy_mini)
+            rc = shell.run_injected(reachy_mini, lock_already_held=True)
         finally:
             _stop_webui(webui)
         if rc != 0:

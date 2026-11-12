@@ -164,9 +164,10 @@ not rendered). The
   the single robot connection into `run(reachy_mini, stop_event)`. The app
   never opens its own connection in this mode; the WebUI runs as an in-process
   thread and is advertised to the daemon dashboard via `custom_app_url`
-  (port 8082). The file motor-lock is still taken as the cross-mode mutex, so
-  a still-enabled standalone deployment makes the daemon-managed app refuse
-  cleanly instead of fighting for the motors. Run one mode at a time.
+  (port 8082). The app confirms that the daemon reserved its local slot and
+  takes the shared file motor lock before the framework opens its SDK
+  connection. Run one mode at a time. See the
+  [daemon app and HA diagnostics](docs/DAEMON_APP_STATUS.md).
 
 ## Role diagram (guardian / conscious / subconscious)
 

@@ -102,7 +102,7 @@ class FoldedApp:
             log.exception("folded app crashed: %s", e)
             return 2
 
-    def run_injected(self, reachy: object) -> int:
+    def run_injected(self, reachy: object, *, lock_already_held: bool = False) -> int:
         """M63 — daemon-managed entry: serve on an ALREADY-OPEN connection.
 
         The Reachy Mini daemon's app framework (``ReachyMiniApp.wrapped_run``)
@@ -116,10 +116,11 @@ class FoldedApp:
           * skips ``wait_for_daemon`` (we were *launched by* the daemon) and the
             M77.1 media self-heal (the framework picked the media backend before
             connecting),
-          * STILL takes our file ``motor_lock`` — that is the cross-deploy-mode
+          * requires our file ``motor_lock`` — that is the cross-deploy-mode
             mutex: if the standalone systemd folded app is somehow live, we
             refuse (rc 3) instead of fighting it for the motors, and while we
             hold it no stray standalone process can start underneath us.
+            The daemon entrypoint acquires it before opening the SDK handle.
 
         Lifetime of ``reachy`` is owned by the caller (the framework's ``with``
         block); we only borrow it for the duration of the guardian run.
@@ -128,9 +129,9 @@ class FoldedApp:
             log.info("stop requested before serve; exiting")
             return 0
         try:
+            if lock_already_held:
+                return self._serve(reachy)
             with motor_lock(name="daemon-app"):
-                log.info("folded app (daemon-managed): serving on the "
-                         "injected connection")
                 return self._serve(reachy)
         except MotorLockHeld as e:
             log.error("daemon-managed app refusing to start — motor lock "
