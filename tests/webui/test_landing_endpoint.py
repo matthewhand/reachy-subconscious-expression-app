@@ -65,8 +65,8 @@ def test_api_started_at_is_iso_string_and_uptime_nonneg(client):
     assert isinstance(body["uptime_s"], int) and body["uptime_s"] >= 0
 
 
-def test_api_auth_block_announces_no_scheme(client):
-    """Phase-1 contract: no auth, bind to LAN. M49 phase-2 will tier this."""
+def test_api_auth_block_announces_when_auth_is_off(client, monkeypatch):
+    monkeypatch.setenv("REACHY_AUTH_MODE", "off")
     auth = client.get("/api").json()["auth"]
     assert auth["scheme"] == "none"
     assert "LAN" in auth["note"]

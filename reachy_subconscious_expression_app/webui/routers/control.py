@@ -352,7 +352,7 @@ def register(app) -> None:
             log.exception("terminate_conversation request failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
-    @app.get("/control/conversation", tags=["control"])
+    @app.get("/control/conversation", tags=["control"], dependencies=_FAMILY)
     async def get_conversation() -> dict:
         """Host-only chat gate. Default ON. Does not wake."""
         from ..chat_gate import enabled as chat_enabled

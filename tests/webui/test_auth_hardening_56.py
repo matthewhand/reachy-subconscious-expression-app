@@ -15,6 +15,9 @@ import logging
 
 import pytest
 from fastapi.testclient import TestClient
+from fastapi.routing import APIRoute, APIWebSocketRoute
+from fastapi.staticfiles import StaticFiles
+from starlette.routing import Mount
 from starlette.websockets import WebSocketDisconnect
 
 from reachy_subconscious_expression_app.webui import auth as auth_mod
@@ -46,7 +49,74 @@ def test_sensitive_routes_are_family_tier(enforce, lan, path):
     assert r.status_code == 200, (path, r.status_code)
 
 
-@pytest.mark.parametrize("path", ["/ws/state", "/ws/joints"])
+# Public reads are limited to the home redirect, health probe and discovery
+# catalogs. The static mount contains the WebUI's bundled assets.
+_PUBLIC_HTTP = {
+    ("GET", "/"),
+    ("GET", "/health"),
+    ("GET", "/notify/vocabulary"),
+    ("GET", "/notify/queue_backend"),
+    ("GET", "/primitives"),
+    ("GET", "/primitives/by_mood/{category}"),
+    ("GET", "/robot-3d/mesh-index"),
+}
+_AUTHENTICATED_WS = ("/ws/state", "/ws/joints")
+
+
+def _routes(router):
+    for route in router.routes:
+        # FastAPI versions with lazy include_router retain nested routers.
+        nested = getattr(route, "original_router", None)
+        if nested is None:
+            yield route
+        else:
+            yield from _routes(nested)
+
+
+def test_live_routes_have_auth_or_a_reviewed_public_exception():
+    unchecked = set()
+    websockets = set()
+    mounts = set()
+    for route in _routes(server.app.router):
+        if isinstance(route, APIRoute):
+            if not any(
+                getattr(dep.call, "__module__", None) == auth_mod.__name__
+                and getattr(dep.call, "__name__", "") in {"require_tier_family", "require_tier_admin"}
+                for dep in route.dependant.dependencies
+            ):
+                unchecked.update((method, route.path) for method in route.methods)
+        elif isinstance(route, APIWebSocketRoute):
+            websockets.add(route.path)
+        elif isinstance(route, Mount):
+            assert isinstance(route.app, StaticFiles)
+            mounts.add(route.path)
+        else:
+            pytest.fail(f"Unreviewed WebUI route type: {route!r}")
+    assert unchecked == _PUBLIC_HTTP
+    assert websockets == set(_AUTHENTICATED_WS)
+    assert mounts == {"/static"}
+
+
+@pytest.mark.parametrize("path", [
+    "/api", "/ambient_noise/thresholds", "/autosleep", "/audio/normalize",
+    "/audio/volume", "/night_volume", "/power", "/boot_mode", "/listening",
+    "/boot_chime", "/antenna", "/control/conversation", "/config/tts_enabled",
+    "/config/nonexistent", "/llm/health", "/primitives/animation_audio",
+    "/primitives/recency",
+])
+def test_operator_reads_reject_unauthenticated_lan_requests(enforce, lan, path):
+    response = lan.get(path, follow_redirects=False)
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+
+
+def test_api_landing_advertises_bearer_auth_in_enforce_mode(enforce, lan):
+    response = lan.get("/api", headers={"Authorization": f"Bearer {TOKEN}"})
+    assert response.status_code == 200
+    assert response.json()["auth"]["scheme"] == "bearer"
+
+
+@pytest.mark.parametrize("path", _AUTHENTICATED_WS)
 def test_websockets_require_auth(enforce, lan, path):
     with pytest.raises(WebSocketDisconnect) as ei:
         with lan.websocket_connect(path) as ws:

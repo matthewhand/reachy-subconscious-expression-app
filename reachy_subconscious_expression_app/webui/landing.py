@@ -27,9 +27,11 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
+
+from .auth import _current_mode, require_tier
 
 
 log = logging.getLogger("webui.landing")
@@ -72,8 +74,8 @@ class LandingDocs(BaseModel):
 
 
 class LandingAuth(BaseModel):
-    scheme: str = "none"
-    note: str = "bind to LAN only — see M49 phase 2 for token-based tiering"
+    scheme: str
+    note: str
 
 
 class LandingPersona(BaseModel):
@@ -289,7 +291,8 @@ def register_landing(app: FastAPI, *, started_at: float) -> None:
     server-process start; the helper turns it into both the ISO-8601
     `started_at` field and the `uptime_s` counter on every request."""
 
-    @app.get("/api", response_model=LandingResponse, tags=["state"])
+    @app.get("/api", response_model=LandingResponse, tags=["state"],
+             dependencies=[Depends(require_tier("family"))])
     async def api_landing() -> LandingResponse:
         """Self-describing landing payload.
 
@@ -317,13 +320,18 @@ def register_landing(app: FastAPI, *, started_at: float) -> None:
             "intro_pool_mode": _safe(_build_intro_pool_mode),
         }
 
+        if _current_mode() == "off":
+            auth = LandingAuth(scheme="none", note="Auth mode is off; bind to a trusted LAN.")
+        else:
+            auth = LandingAuth(scheme="bearer", note="Use the configured family or admin token.")
+
         return LandingResponse(
             service=_SERVICE_NAME,
             version=_read_version(),
             started_at=started_iso,
             uptime_s=uptime,
             docs=LandingDocs(),
-            auth=LandingAuth(),
+            auth=auth,
             categories=_build_categories(app),
             status=LandingStatus(**status_payload),
             tip=("External agents: GET /notify/vocabulary before POSTing "
