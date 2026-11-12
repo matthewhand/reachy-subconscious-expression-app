@@ -108,7 +108,16 @@ def test_settings_form_targets(settings_browser, path, selector):
 def test_mcp_checkbox_edge_is_tappable(settings_browser):
     page, errors, writes = settings_browser("/mcp_bridges")
     toggle = page.get_by_test_id("bridge-toggle-slack")
+    assert toggle.count() == 1, "The fixture should render the preloaded Slack bridge"
     with page.expect_response(lambda r: r.url.endswith("/mcp_bridges/toggle")):
         toggle.tap(position={"x": 3, "y": 3})
     assert writes == [("POST", "/mcp_bridges/toggle")]
+    assert not errors
+
+
+def test_header_targets_before_density_initializes(settings_browser):
+    page, errors, _ = settings_browser("/settings")
+    page.evaluate("document.documentElement.removeAttribute('data-ui-density')")
+    assert page.locator(f"{HEADER_CONTROLS}:visible").count() >= 5
+    assert not _undersized(page, HEADER_CONTROLS)
     assert not errors

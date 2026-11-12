@@ -4790,7 +4790,7 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
 }
 
 /* Keep controls large enough to hit, even where the header uses icon-only chrome. */
-html[data-ui-density] header.hud-bar :is(button, a[href], summary, input[type="range"]),
+:root header.hud-bar :is(button, a[href], summary, input[type="range"]),
 body[data-in-settings="true"] main :is(button, summary, input:not([type="hidden"]), select, textarea) {
   min-inline-size: 44px;
   min-block-size: 44px;
