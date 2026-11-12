@@ -208,7 +208,10 @@ async function requestLiveCapture(explicit = false) {
   if (!cameraStreamOn() || _captureInFlight) return;
   _captureInFlight = true;
   try {
-    await reachyFetch('/camera/capture', { method: 'POST' });
+    const meta = await reachyFetch('/camera/latest');
+    if (meta.ok && !(await meta.json()).blocked) {
+      await reachyFetch('/camera/capture', { method: 'POST' });
+    }
   } catch (e) {}
   _captureInFlight = false;
 }
@@ -228,10 +231,6 @@ async function loadPosterSrc() {
   // A missing or stale feed should look unavailable in the live camera view.
   // The bundled pose and gallery fallback still serve the 3D preview layouts.
   if (kioskHero()) return null;
-  try {
-    const r = await reachyFetch('/camera/latest.jpg', { method: 'GET' });
-    if (r.ok) return tokenUrl(bust('/camera/latest.jpg'));
-  } catch (e) {}
   try {
     const r = await reachyFetch('/guard/latest_capture');
     if (r.status === 204 || !r.ok) { /* no capture yet */ }

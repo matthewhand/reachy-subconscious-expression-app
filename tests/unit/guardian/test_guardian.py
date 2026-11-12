@@ -110,13 +110,20 @@ def queue(tmp_path):
 
 # ---- public sleep/wake API -----------------------------------------------
 
-def test_sleep_transitions_to_sleeping(queue):
+def test_sleep_transitions_to_sleeping(queue, monkeypatch, tmp_path):
+    jpeg = tmp_path / "live.jpg"
+    monkeypatch.setenv("REACHY_CAMERA_FRAME_FILE", str(jpeg))
+    jpeg.write_bytes(b"previous frame")
     g = Guardian(state=StateMachine(initial=State.IDLE),
                  queue=queue, conscious=RecordingHook())
-    # Stub out _stop_subconscious to avoid spinning a real thread
-    g._stop_subconscious = lambda: None
+    monkeypatch.setattr(g, "_stop_subconscious", lambda: None)
+    monkeypatch.setattr(g, "_prepare_wakeword_budget", lambda: None)
+    monkeypatch.setattr(g, "_arm_wake_word", lambda: None)
     assert g.sleep("test") is True
     assert g.state.current == State.SLEEPING
+    assert not jpeg.exists()
+    assert not g._publish_camera_frame(b"capture completed after sleep")
+    assert not jpeg.exists()
 
 
 def test_sleep_calls_conscious_stop_then_subconscious(queue):

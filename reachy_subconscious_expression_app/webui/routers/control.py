@@ -33,6 +33,7 @@ from pydantic import BaseModel
 # server.py imports as ``from ..core import live_contracts``. Routers live one
 # package deeper (webui.routers), hence ``...``.
 
+from ...behaviours import camera_stream
 from ...core import live_contracts
 
 # Glance webcam overlay ? Haar-only detector (no YOLO in the WebUI process).
@@ -869,14 +870,28 @@ def register(app) -> None:
             return JSONResponse({"ok": False, "reason": "none"})
         return JSONResponse(got)
 
+    def _camera_denial() -> str | None:
+        if not camera_stream.enabled():
+            return "camera stream disabled"
+        if not S._guard_mode_engaged():
+            return "guard mode not engaged"
+        return None
+
+    def _camera_forbidden(reason: str) -> JSONResponse:
+        return JSONResponse({"ok": False, "error": reason}, status_code=403)
+
     @app.get("/camera/latest.jpg", tags=["control"], dependencies=_FAMILY)
     async def camera_latest_jpg() -> Response:
-        """Latest published camera JPEG (look-at / capture / guard)."""
+        """Latest published JPEG, available only while Guard is engaged."""
+        if denial := _camera_denial():
+            return _camera_forbidden(denial)
         frame = live_contracts.read_camera_frame()
+        age = live_contracts.camera_frame_age_s() if frame else None
+        if denial := _camera_denial():
+            return _camera_forbidden(denial)
         if not frame:
             return JSONResponse(
                 {"ok": False, "reason": "no_frame"}, status_code=404)
-        age = live_contracts.camera_frame_age_s()
         headers = {"Cache-Control": "no-store"}
         if age is not None:
             headers["X-Frame-Age-S"] = f"{age:.1f}"
@@ -884,24 +899,24 @@ def register(app) -> None:
 
     @app.get("/camera/latest", tags=["control"], dependencies=_FAMILY)
     async def camera_latest_meta() -> JSONResponse:
-        age = live_contracts.camera_frame_age_s()
-        frame = live_contracts.read_camera_frame()
+        denial = _camera_denial()
+        frame = live_contracts.read_camera_frame() if not denial else None
+        age = live_contracts.camera_frame_age_s() if frame else None
+        denial = denial or _camera_denial()
         return JSONResponse({
-            "ok": frame is not None,
-            "age_s": age,
-            "stale": (age is None) or (age > 15.0),
-            "bytes": len(frame) if frame else 0,
+            "ok": bool(frame) and not denial,
+            "age_s": None if denial else age,
+            "stale": bool(denial) or age is None or age > 15.0,
+            "bytes": len(frame) if frame and not denial else 0,
             "url": "/camera/latest.jpg",
-        })
+            "blocked": denial,
+        }, headers={"Cache-Control": "no-store"})
 
     @app.post("/camera/capture", tags=["control"], dependencies=_FAMILY)
     async def camera_capture() -> JSONResponse:
         """Ask the guardian to publish one live frame. No motors."""
-        from ...behaviours import camera_stream
-        if not camera_stream.enabled():
-            return JSONResponse(
-                {"ok": False, "error": "camera stream disabled"}, status_code=403)
-        before = live_contracts.camera_frame_age_s()
+        if denial := _camera_denial():
+            return _camera_forbidden(denial)
         before_t = time.time()
         try:
             ok = live_contracts.write_guardian_request(
@@ -913,6 +928,8 @@ def register(app) -> None:
                 {"ok": False, "error": str(e)}, status_code=500)
         deadline = time.monotonic() + 8.0
         while time.monotonic() < deadline:
+            if denial := _camera_denial():
+                return _camera_forbidden(denial)
             age = live_contracts.camera_frame_age_s()
             if age is not None and age < 3.0:
                 # Prefer a frame newer than this request.
@@ -935,37 +952,22 @@ def register(app) -> None:
     _CAM_STREAM_BOUNDARY = "reachycamframe"
 
     def _camera_mjpeg_generator():
-        from ...behaviours import camera_stream
-        boundary = f"--{_CAM_STREAM_BOUNDARY}".encode("ascii")
-        last: bytes | None = None
         with camera_stream.live_viewer():
-            while camera_stream.enabled():
-                frame = live_contracts.read_camera_frame()
-                if frame and frame != last:
-                    last = frame
-                    yield (
-                        boundary + b"\r\n"
-                        + b"Content-Type: image/jpeg\r\n"
-                        + b"Content-Length: " + str(len(frame)).encode("ascii")
-                        + b"\r\n\r\n"
-                        + frame + b"\r\n"
-                    )
-                time.sleep(0.15)
+            yield from S._guard_frame_generator(
+                boundary=_CAM_STREAM_BOUNDARY,
+                poll_s=0.15,
+                allowed=lambda: _camera_denial() is None,
+            )
 
     @app.get("/camera/stream.mjpg", tags=["control"], dependencies=_FAMILY)
     async def camera_mjpeg():
-        """MJPEG of the live JPEG contract, gated on the persistent stream toggle.
-
-        Unlike /guard/stream this stays up while camera_stream is enabled, even
-        when no browser tab is watching and even when Guard is off.
-        """
-        from ...behaviours import camera_stream
-        if not camera_stream.enabled():
-            return JSONResponse(
-                {"ok": False, "error": "camera stream disabled"}, status_code=403)
+        """MJPEG of the live JPEG contract while Guard and streaming are on."""
+        if denial := _camera_denial():
+            return _camera_forbidden(denial)
         return StreamingResponse(
             _camera_mjpeg_generator(),
             media_type=f"multipart/x-mixed-replace; boundary={_CAM_STREAM_BOUNDARY}",
+            headers={"Cache-Control": "no-store"},
         )
 
     @app.get("/camera/detections", tags=["control"], dependencies=_FAMILY)

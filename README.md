@@ -106,12 +106,13 @@ base voice, and the subconscious antenna-idle politely stands aside so the
 patrol stays the only thing driving the motors. Built for an unattended
 trip: if the camera ever stalls to black frames it **re-acquires the feed
 itself**, and the live view is **refreshed continuously** between pans so
-watching from afar stays smooth. **Privacy is gated by design:** the
-WebUI's live guard camera stream (Glance → Guard on the mode pad — not a
-separate Live tab) returns *nothing* — HTTP 403, re-checked on every
-single frame — unless guard mode is actually engaged. No watch, no video.
-Recent captures sit on that same Guard panel; the full gallery lives
-under Settings.
+watching from afar stays smooth. **No watch, no live WebUI video.**
+The live endpoints (/guard/stream, /camera/stream.mjpg and /camera/latest.jpg)
+return HTTP 403 unless Guard is engaged. An open stream checks Guard before
+sending each frame. The /camera endpoints also respect the stream switch.
+Sleep removes the transient live JPEG. The Guard panel and gallery retain
+recorded captures. The separately configured RTSP publisher follows its
+own stream setting.
 
 **4. Extensible without forking.** Plug-in surfaces, all configurable
 from the WebUI on port 8082:

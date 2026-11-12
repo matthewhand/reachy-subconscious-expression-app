@@ -292,7 +292,7 @@ def test_look_at_get_none(client):
 
 
 def test_camera_latest_404_when_empty(client, monkeypatch, tmp_path):
-    from reachy_subconscious_expression_app.core import live_contracts as lc
+    monkeypatch.setattr(server, "_guard_mode_engaged", lambda: True)
     monkeypatch.setenv("REACHY_CAMERA_FRAME_FILE", str(tmp_path / "nope.jpg"))
     r = client.get("/camera/latest.jpg")
     assert r.status_code == 404
@@ -301,7 +301,7 @@ def test_camera_latest_404_when_empty(client, monkeypatch, tmp_path):
 def test_camera_capture_writes_verb(client, verbs, tmp_path, monkeypatch):
     from reachy_subconscious_expression_app.behaviours import camera_stream
     monkeypatch.setattr(camera_stream, "CAMERA_STREAM_FILE", tmp_path / "camera-stream")
-    camera_stream.set_enabled(True)
+    monkeypatch.setattr(server, "_guard_mode_engaged", lambda: True)
     r = client.post("/camera/capture")
     # timeout is ok in unit tests — guardian is not running
     assert r.status_code == 200

@@ -1165,6 +1165,14 @@ def write_camera_frame(jpeg_bytes: bytes, *, path: Path | None = None) -> bool:
     return _atomic_write_bytes(path or camera_frame_file(), bytes(jpeg_bytes))
 
 
+def clear_camera_frame() -> None:
+    """Remove the transient JPEG on Sleep. Best-effort like publishing."""
+    try:
+        camera_frame_file().unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def read_camera_frame(path: Path | None = None) -> bytes | None:
     """Best-effort read of the latest camera JPEG. None on missing/unreadable.
 

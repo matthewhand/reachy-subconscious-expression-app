@@ -42,6 +42,7 @@ def register(app) -> None:
         return StreamingResponse(
             S._guard_frame_generator(),
             media_type=f"multipart/x-mixed-replace; boundary={S._GUARD_STREAM_BOUNDARY}",
+            headers={"Cache-Control": "no-store"},
         )
 
     @app.get("/guard/status", tags=["control"], dependencies=_FAMILY)

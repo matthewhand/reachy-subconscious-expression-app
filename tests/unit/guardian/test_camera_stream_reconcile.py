@@ -52,6 +52,7 @@ def test_capture_verb_skipped_when_disabled(tmp_path, monkeypatch):
 
 def test_capture_verb_grabs_when_enabled(tmp_path, monkeypatch):
     monkeypatch.setattr(camera_stream, "CAMERA_STREAM_FILE", tmp_path / "camera-stream")
+    monkeypatch.setattr(camera_stream, "ensure_publisher", lambda: None)
     camera_stream.set_enabled(True)
     written = {}
 
