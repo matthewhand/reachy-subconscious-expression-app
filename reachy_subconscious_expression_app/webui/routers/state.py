@@ -495,7 +495,7 @@ def register(app) -> None:
             samples=samples,
         )
 
-    @app.get("/ambient_noise/thresholds", tags=["state"])
+    @app.get("/ambient_noise/thresholds", tags=["state"], dependencies=_FAMILY)
     async def get_ambient_thresholds() -> dict:
         """Current classification cutpoints + the 5 bands (range + antenna height).
 

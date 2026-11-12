@@ -29,7 +29,7 @@ def register(app) -> None:
         """Every operator-tunable setting: its spec + current value."""
         return {"settings": reg.snapshot()}
 
-    @app.get("/config/{key}", tags=["state"],
+    @app.get("/config/{key}", tags=["state"], dependencies=_FAMILY,
              responses={404: {"model": ErrorResponse, "description": "Unknown setting."}})
     async def get_config_key(key: str) -> JSONResponse:
         """One setting's current value."""

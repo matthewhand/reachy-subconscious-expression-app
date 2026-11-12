@@ -93,7 +93,7 @@ def register(app) -> None:
     _FAMILY = S._FAMILY
     _ERR_400 = S._ERR_400
 
-    @app.get("/autosleep", tags=["control"])
+    @app.get("/autosleep", tags=["control"], dependencies=_FAMILY)
     async def get_autosleep() -> dict:
         """Current auto-sleep config (``enabled`` + ``idle_s``)."""
         from reachy_subconscious_expression_app.behaviours import autosleep
@@ -120,7 +120,7 @@ def register(app) -> None:
     # sink so quiet engines (e.g. supertonic) match loud ones (piper) without
     # touching ALSA volume. Persisted; the sink re-reads it live per clip.
 
-    @app.get("/audio/normalize", tags=["control"])
+    @app.get("/audio/normalize", tags=["control"], dependencies=_FAMILY)
     async def get_audio_normalize() -> dict:
         """Current audio-normalization config (``enabled`` + ``target``)."""
         from reachy_subconscious_expression_app.tts import normalize
@@ -146,7 +146,7 @@ def register(app) -> None:
     # Distinct from SFX mute-all (policy latch) and night-volume schedule.
     # GET is public (read-only level); POST is FAMILY.
 
-    @app.get("/audio/volume", tags=["control"])
+    @app.get("/audio/volume", tags=["control"], dependencies=_FAMILY)
     async def get_audio_volume() -> dict:
         """Current ALSA playback percent + mute-all honesty fields."""
         from reachy_subconscious_expression_app.expression import animation_audio as aa
@@ -182,7 +182,7 @@ def register(app) -> None:
                 status_code=500)
         return JSONResponse({"ok": True, **info})
 
-    @app.get("/night_volume", tags=["control"])
+    @app.get("/night_volume", tags=["control"], dependencies=_FAMILY)
     async def get_night_volume() -> dict:
         """M58 — night-volume status: effective config + current phase
         (day / night / disabled) + the stored pre-night day level."""
@@ -212,7 +212,7 @@ def register(app) -> None:
         st = night_volume.status()
         return JSONResponse({"ok": True, **cfg, "phase": st["phase"]})
 
-    @app.get("/power", tags=["control"])
+    @app.get("/power", tags=["control"], dependencies=_FAMILY)
     async def get_power() -> dict:
         """M70 follow-up — current power-contract state: detected ``source``
         (None until the controller's first tick writes the contract), which
@@ -252,7 +252,7 @@ def register(app) -> None:
         return JSONResponse(
             {"ok": True, "override": forced.value if forced is not None else "auto"})
 
-    @app.get("/boot_mode", tags=["control"])
+    @app.get("/boot_mode", tags=["control"], dependencies=_FAMILY)
     async def get_boot_mode() -> dict:
         """What the robot does on power-up: ``disabled`` (sleep, mic off),
         ``sleep`` (rest until a wake-word), ``statue`` (the default: stand
@@ -301,7 +301,7 @@ def register(app) -> None:
         camera_stream.set_enabled(body.enabled)
         return JSONResponse({"ok": True, **camera_stream.status()})
 
-    @app.get("/listening", tags=["control"])
+    @app.get("/listening", tags=["control"], dependencies=_FAMILY)
     async def get_listening() -> dict:
         """Whether the wake-word mic is live (default ON). The master switch on
         top of the per-word armed-set: off = the robot ignores wake-words
@@ -326,7 +326,7 @@ def register(app) -> None:
         listening.set_enabled(body.enabled)
         return JSONResponse({"ok": True, "enabled": body.enabled})
 
-    @app.get("/boot_chime", tags=["control"])
+    @app.get("/boot_chime", tags=["control"], dependencies=_FAMILY)
     async def get_boot_chime() -> dict:
         """Whether a chime plays on boot (default ON) — an audible 'I'm up' cue
         that fires even in a silent disabled/sleep boot."""
@@ -343,7 +343,7 @@ def register(app) -> None:
         boot_chime.set_enabled(body.enabled)
         return JSONResponse({"ok": True, "enabled": body.enabled})
 
-    @app.get("/antenna", tags=["control"])
+    @app.get("/antenna", tags=["control"], dependencies=_FAMILY)
     async def get_antenna() -> dict:
         """Whether the antennas-follow-noise animation is enabled (default off)."""
         from reachy_subconscious_expression_app.behaviours import antenna

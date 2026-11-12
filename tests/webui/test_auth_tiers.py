@@ -78,13 +78,12 @@ def loopback_client():
 
 @pytest.mark.parametrize("path", [
     "/health", "/notify/vocabulary", "/notify/queue_backend",
-    "/primitives", "/api",
+    "/primitives",
 ])
 def test_public_routes_no_token_lan_client(enforce, lan_client, path):
     """Public-tier endpoints must answer 200 even from a LAN client with
     no token in enforce mode — that's the whole point of the public tier
-    (HA can poll /state without credentials, an LLM agent can GET /api
-    to discover the surface, etc.)."""
+    for health probes and clients discovering static vocabulary."""
     r = lan_client.get(path)
     assert r.status_code == 200, f"{path} should be public, got {r.status_code}"
 

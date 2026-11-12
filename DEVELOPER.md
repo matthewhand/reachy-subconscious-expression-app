@@ -101,3 +101,13 @@ Split by theme; no mega-commits. Test gate before considering a change done. No 
 - `github` → GitHub  
 - `hf` → Hugging Face Space  
 There may be no `origin` alias on this host.
+
+
+### WebUI authorization
+
+With `REACHY_AUTH_MODE=enforce`, use an `Authorization: Bearer` header with
+the configured family or admin token to read `/api`, `/state`, `/transcript`,
+operator settings and status. Both WebSocket feeds check authorization before
+accepting the connection. Use `/health` for an unauthenticated liveness probe.
+The home redirect, static assets, robot mesh index and vocabulary and
+primitive catalogs are public.
