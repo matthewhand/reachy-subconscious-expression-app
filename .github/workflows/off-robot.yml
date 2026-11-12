@@ -17,7 +17,9 @@ jobs:
       - name: Install off-robot test deps
         run: |
           python -m pip install -U pip
-          python -m pip install -e ".[dev]" -r requirements-dev.txt huggingface_hub
+          python -m pip install -e ".[dev,mcp]" -r requirements-dev.txt huggingface_hub
+      - name: Install Chromium for browser tests
+        run: python -m playwright install --with-deps chromium
       - name: Check production Python with Ruff
         run: python -m ruff check reachy_subconscious_expression_app
       - name: Run off-robot pytest

@@ -78,9 +78,10 @@ def test_wake_records_wake_mood_event(queue, mood_spy):
     assert mood_spy == ["wake"]
 
 
-def test_wake_ignored_when_not_sleeping_records_nothing(queue, mood_spy):
+def test_wake_ack_while_awake_records_no_wake_mood(queue, mood_spy):
     g = _guardian(queue, initial=State.IDLE)
-    assert g.wake("test") is False
+    assert g.wake("test", start_conversation=False) is True
+    assert g.state.current == State.IDLE
     assert mood_spy == []
 
 
@@ -183,41 +184,45 @@ def test_drain_survives_raising_record_event(tmp_path, _no_real_llm, mood_broken
 
 # ---- conv agent tool (completion handler) ------------------------------------
 
-async def _runner_done(task):
-    return {"status": "done", "output": "the answer"}
+def _tool_with_agent(monkeypatch, status):
+    from reachy_subconscious_expression_app.agents import registry
+    from reachy_subconscious_expression_app.agents import AgentEvent
+    from tests.unit.conscious.test_conv_agent_tool import _FakeAgent
+
+    agent = _FakeAgent(events=[AgentEvent(event_type=status)],
+                       final={"status": status, "output": "the answer"})
+    monkeypatch.setattr(registry, "selected_agent", lambda: agent)
+    return DelegateToAgentTool(), agent
 
 
-async def _runner_failed(task):
-    return {"status": "failed", "detail": "agent fell over"}
-
-
-async def _runner_working(task):
-    return {"status": "working", "detail": "still going"}
-
-
-async def _runner_raises(task):
-    raise RuntimeError("network down")
-
-
-def test_agent_done_records_tool_call_succeeded(mood_spy):
-    tool = DelegateToAgentTool(runner=_runner_done)
+def test_agent_done_records_tool_call_succeeded(monkeypatch, mood_spy):
+    tool, _ = _tool_with_agent(monkeypatch, "completed")
     out = asyncio.run(tool(None, task="look this up"))
     assert out["status"] == "done"
     assert mood_spy == ["tool_call_succeeded"]
 
 
-def test_agent_failed_records_tool_call_failed(mood_spy):
-    tool = DelegateToAgentTool(runner=_runner_failed)
+def test_agent_failed_records_tool_call_failed(monkeypatch, mood_spy):
+    tool, _ = _tool_with_agent(monkeypatch, "failed")
     out = asyncio.run(tool(None, task="look this up"))
     assert out["status"] == "failed"
     assert mood_spy == ["tool_call_failed"]
 
 
-def test_agent_runner_raising_records_tool_call_failed(mood_spy):
-    tool = DelegateToAgentTool(runner=_runner_raises)
+def test_agent_submit_error_records_tool_call_failed(monkeypatch, mood_spy):
+    tool, agent = _tool_with_agent(monkeypatch, "failed")
+
+    async def submit(**kwargs):
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr(agent, "submit", submit)
     out = asyncio.run(tool(None, task="look this up"))
     assert out["status"] == "error"
     assert mood_spy == ["tool_call_failed"]
+
+
+async def _runner_working(task):
+    return {"status": "working", "detail": "still going"}
 
 
 def test_agent_working_is_mood_neutral(mood_spy):
@@ -227,10 +232,10 @@ def test_agent_working_is_mood_neutral(mood_spy):
     assert mood_spy == []
 
 
-def test_agent_tool_survives_raising_record_event(mood_broken):
-    tool = DelegateToAgentTool(runner=_runner_done)
+def test_agent_tool_survives_raising_record_event(monkeypatch, mood_broken):
+    tool, agent = _tool_with_agent(monkeypatch, "completed")
     out = asyncio.run(tool(None, task="look this up"))
-    assert out == {"status": "done", "output": "the answer"}
+    assert out == {"status": "done", "agent": agent.name, "output": "the answer"}
 
 
 # ---- transcript tap (chat content sentiment, M27 finish) ---------------------

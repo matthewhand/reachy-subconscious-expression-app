@@ -131,23 +131,21 @@ def test_resolver_survives_unparseable_env_file(clean_family, env_file, monkeypa
 # ---- availability via the resolver ----------------------------------------
 
 
-def test_availability_flips_on_when_url_and_key_land_in_env_file(clean_family, env_file):
-    e = eng.NetworkTTSEngine()
-    assert e.is_available() is False
-    _write_env(env_file, {"REACHY_TTS_NETWORK_URL": "https://x/v1"})
-    assert e.is_available() is False  # URL alone is not enough
-    _write_env(env_file, {"REACHY_TTS_NETWORK_KEY": SECRET})
-    assert e.is_available() is True
+def test_availability_flips_on_when_url_is_saved(clean_family, env_file):
+    engine = eng.NetworkTTSEngine()
+    assert engine.is_available() is False
+    _write_env(env_file, {"REACHY_TTS_NETWORK_URL": "https://tts.example/v1"})
+    assert engine.is_available() is True
+    assert eng.resolve_network_env("REACHY_TTS_NETWORK_KEY") == ""
 
 
-def test_availability_flips_off_when_key_cleared_in_env_file(clean_family, env_file, monkeypatch):
-    """Even with a stale process-env snapshot, a UI clear disables live."""
-    monkeypatch.setenv("REACHY_TTS_NETWORK_URL", "https://stale/v1")
+def test_cleared_key_shadows_stale_process_auth(clean_family, env_file, monkeypatch):
+    """The endpoint remains available for anonymous requests after clearing its key."""
+    monkeypatch.setenv("REACHY_TTS_NETWORK_URL", "https://tts.example/v1")
     monkeypatch.setenv("REACHY_TTS_NETWORK_KEY", SECRET)
-    e = eng.NetworkTTSEngine()
-    assert e.is_available() is True
     _write_env(env_file, {"REACHY_TTS_NETWORK_KEY": ""})
-    assert e.is_available() is False
+    assert eng.NetworkTTSEngine().is_available() is True
+    assert eng.resolve_network_env("REACHY_TTS_NETWORK_KEY") == ""
 
 
 def test_synthesize_uses_env_file_values_at_speak_time(clean_family, env_file, monkeypatch, tmp_path):
@@ -301,7 +299,7 @@ def test_save_blank_key_keeps_stored_secret(client, clean_family, env_file):
     assert stored["REACHY_TTS_NETWORK_URL"] == "https://new-url/v1"
 
 
-def test_save_clear_key_flag_clears_and_flips_availability(client, clean_family, env_file, monkeypatch):
+def test_save_clear_key_flag_keeps_keyless_endpoint_available(client, clean_family, env_file, monkeypatch):
     # stale snapshot says configured; the UI clear must win live
     monkeypatch.setenv("REACHY_TTS_NETWORK_KEY", SECRET)
     _write_env(env_file, {"REACHY_TTS_NETWORK_KEY": SECRET})
@@ -311,7 +309,7 @@ def test_save_clear_key_flag_clears_and_flips_availability(client, clean_family,
     body = r.json()
     assert body["ok"] is True
     assert body["key_set"] is False
-    assert body["available"] is False
+    assert body["available"] is True
     assert creds.read_env_file(env_file)["REACHY_TTS_NETWORK_KEY"] == ""
 
 

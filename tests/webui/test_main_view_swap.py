@@ -49,7 +49,8 @@ def test_swap_css_fills_whichever_slot_holds_the_surface():
     assert ".view-slot--side" in css
     assert ".view-swap--main" in css
     assert ".glance-camera" in css
-    assert 'html[data-camera-stream="off"] .glance-camera::after' in css
+    assert 'html[data-camera-stream="off"] .glance-stage__poster' in css
+    assert '.glance-camera-status[hidden]' in css
     assert ".glance-stage::after" not in css
     assert ".view-slot--main #reachy-3d-hud" in css
     assert ".mode-shell--stage:not([data-mode=\"puppet\"]) .view-slot--main #reachy-3d-hud" in css

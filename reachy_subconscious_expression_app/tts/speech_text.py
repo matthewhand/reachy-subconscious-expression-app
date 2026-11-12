@@ -61,7 +61,6 @@ _INCOMPLETE_SUFFIX = re.compile(
     r"|(?<!\]\()(?<!\w)www\.?$"
     r"|(?<!\]\()(?<!\w)ww$"
     r"|(?<!\]\()(?<!\w)w$"
-    r"|<[^>]*$"
     r"|:[a-zA-Z0-9_+-]{0,32}$"
     r")$",
     re.IGNORECASE,
@@ -499,6 +498,11 @@ def _split_incomplete(buf: str, *, at_line_start: bool = True) -> tuple[str, str
     idx = _first_open_tool_block(buf)
     if idx >= 0:
         return buf[:idx], buf[idx:]
+    # A split tag must stay intact before markdown suffix rules can peel
+    # off its underscore or trailing digits (for example "<tool_").
+    tag = re.search(r"<[^<>]*$", buf)
+    if tag:
+        return buf[:tag.start()], buf[tag.start():]
     if _count_nonoverlap(buf, "```") % 2 == 1:
         return _hold_marker_from(buf, buf.rfind("```"))
     if buf.count("{") > buf.count("}"):

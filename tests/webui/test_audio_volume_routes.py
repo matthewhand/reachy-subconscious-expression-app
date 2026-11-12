@@ -110,10 +110,10 @@ def test_post_volume_zero_does_not_create_mute_all_latch(client):
     assert fake.sets[-1] == 0
 
 
-def test_topbar_includes_volume_control(client):
+def test_glance_dock_includes_volume_control(client):
     c, _fake = client
     html = c.get("/glance").text
-    assert 'data-testid="topbar-volume"' in html
-    assert 'data-testid="topbar-volume-slider"' in html
-    assert 'data-testid="topbar-volume-label"' in html
+    assert 'data-testid="dock-volume"' in html
+    assert 'data-testid="dock-volume-slider"' in html
+    assert 'data-testid="dock-volume-label"' in html
     assert "/audio/volume" in html or "setVolume" in html

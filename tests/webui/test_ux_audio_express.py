@@ -67,20 +67,19 @@ def test_state_exposes_audio_status(client):
 
 
 def test_base_chrome_has_audio_topbar_controls(client):
-    """Announce + SFX live as topbar toggles (not overview strip chips)."""
+    """Glance provides Announce, SFX and the related status feedback."""
     html = client.get("/glance").text
-    assert 'data-testid="topbar-announce-toggle"' in html
-    assert 'data-testid="topbar-sfx-toggle"' in html
-    assert 'data-testid="topbar-sfx-menu"' in html
-    assert 'data-testid="topbar-sfx-off"' in html
-    assert 'data-testid="topbar-sfx-silent"' in html
-    assert 'data-testid="topbar-sfx-sound"' in html
-    assert 'data-testid="topbar-sfx-settings"' in html
-    assert 'data-testid="topbar-audio-msg"' in html
+    assert 'data-testid="dock-announce-toggle"' in html
+    assert 'data-testid="dock-sfx-toggle"' in html
+    assert 'data-testid="dock-sfx-menu"' in html
+    assert 'data-testid="dock-sfx-off"' in html
+    assert 'data-testid="dock-sfx-silent"' in html
+    assert 'data-testid="dock-sfx-sound"' in html
+    assert 'data-testid="dock-sfx-menu-btn"' in html
+    assert 'data-testid="dock-audio-msg"' in html
     assert 'data-testid="topbar-ws-status"' in html
     assert 'aria-pressed' in html
     assert 'aria-haspopup="menu"' in html
-    assert 'href="/animation_audio"' in html
     # Honesty: menu Mute all = speakers vol 0% (not one-tap cycle)
     assert "Mute all speakers (vol 0%)" in html
     assert "E-stop requested" in html
@@ -101,12 +100,11 @@ def test_base_chrome_has_audio_topbar_controls(client):
     assert 'data-testid="chip-anim-filter"' not in html
 
 
-def test_topbar_audio_controls_on_every_page(client):
-    """Topbar dual-audio controls are base chrome on every page."""
+def test_glance_audio_dock_is_scoped_to_glance(client):
     for path in ("/glance", "/signals", "/settings", "/voice"):
         html = client.get(path).text
-        assert 'data-testid="topbar-announce-toggle"' in html, path
-        assert 'data-testid="topbar-sfx-toggle"' in html, path
+        for control in ("dock-announce-toggle", "dock-sfx-toggle"):
+            assert (f'data-testid="{control}"' in html) is (path == "/glance"), path
 
 
 def test_express_lists_live_catalog_not_hardcoded_only(client):

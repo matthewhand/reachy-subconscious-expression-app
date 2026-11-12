@@ -8,8 +8,10 @@ sequential ordering (M55.3).
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
+from types import ModuleType
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -40,6 +42,25 @@ def _stub_registry(emotions=("welcoming1",), dances=()):
 @pytest.fixture
 def fake_reachy():
     return MagicMock()
+
+
+@pytest.fixture
+def announcement_gate(tmp_path, monkeypatch):
+    from reachy_subconscious_expression_app.tts import gate
+
+    gate_file = tmp_path / "tts-enabled"
+    gate_file.write_text("on")
+    monkeypatch.setattr(gate, "ENABLED_FILE", gate_file)
+
+
+@pytest.fixture
+def neutral_head_sdk(monkeypatch):
+    import numpy as np
+
+    utils = ModuleType("reachy_mini.utils")
+    utils.create_head_pose = MagicMock(return_value=np.eye(4))
+    monkeypatch.setitem(sys.modules, "reachy_mini.utils", utils)
+    return utils.create_head_pose
 
 
 @pytest.fixture(autouse=True)
@@ -214,7 +235,7 @@ def test_cache_hit_skips_synth(monkeypatch, fake_reachy):
     assert synth_calls == [], f"expected zero synth calls, got {synth_calls!r}"
 
 
-def test_cache_miss_when_voice_does_not_match(monkeypatch, fake_reachy, tmp_path):
+def test_cache_miss_when_voice_does_not_match(monkeypatch, fake_reachy, tmp_path, announcement_gate):
     """Cached for voice A, persona voice is B → cache miss, synth runs."""
     reg = _stub_registry(emotions=("welcoming1",))
     _seed_cache("Yes?", "en_US-lessac-low")
@@ -322,7 +343,7 @@ def test_cache_miss_for_non_piper_engine(monkeypatch, fake_reachy, tmp_path):
 # ============================================================================
 
 
-def test_tts_only_speaks_but_does_not_move(monkeypatch, fake_reachy, tmp_path):
+def test_tts_only_speaks_but_does_not_move(monkeypatch, fake_reachy, tmp_path, announcement_gate):
     """With tts_only=True the executor synthesises + plays the announce but
     performs ZERO motor work: no play_move (the guard patrol is the sole motor
     driver while engaged)."""
@@ -361,7 +382,7 @@ def test_tts_only_speaks_but_does_not_move(monkeypatch, fake_reachy, tmp_path):
     fake_reachy.set_target.assert_not_called()
 
 
-def test_stand_up_straight_marker_applies_neutral_posture(monkeypatch, fake_reachy, tmp_path):
+def test_stand_up_straight_marker_applies_neutral_posture(monkeypatch, fake_reachy, tmp_path, neutral_head_sdk):
     """The ``stand_up_straight`` marker squares to the neutral posture via one
     ``goto_target`` — level head (pitch 0), symmetric antenna splay [-a, +a],
     facing forward (yaw 0) — using the SDK's real API (no recorded primitive)."""
@@ -385,7 +406,8 @@ def test_stand_up_straight_marker_applies_neutral_posture(monkeypatch, fake_reac
     a = gs.NEUTRAL_ANTENNA_ANGLE_DEFAULT
     assert kw["antennas"] == [-a, a]          # symmetric splay
     assert kw["body_yaw"] == 0.0              # facing forward
-    assert kw["head"].shape == (4, 4)         # a real head pose was built
+    neutral_head_sdk.assert_called_once_with(pitch=gs.neutral_head_up(), degrees=True)
+    assert kw["head"] is neutral_head_sdk.return_value
     fake_reachy.play_move.assert_not_called()
 
 
@@ -421,7 +443,7 @@ def test_nudge_pose_body_yaw_carries_world_look(monkeypatch, fake_reachy, tmp_pa
     assert captured.get("degrees") is True
 
 
-def test_stand_up_straight_omits_antennas_when_hard_disabled(monkeypatch, fake_reachy, tmp_path):
+def test_stand_up_straight_omits_antennas_when_hard_disabled(monkeypatch, fake_reachy, tmp_path, neutral_head_sdk):
     from reachy_subconscious_expression_app.behaviours import antenna as antenna_mod
     from reachy_subconscious_expression_app.guard import settings as gs
 
@@ -453,7 +475,7 @@ def test_stand_up_straight_with_no_reachy_returns_none(monkeypatch, tmp_path):
     assert plan is None
 
 
-def test_stand_up_straight_goto_target_failure_is_swallowed(monkeypatch, fake_reachy, tmp_path):
+def test_stand_up_straight_goto_target_failure_is_swallowed(monkeypatch, fake_reachy, tmp_path, neutral_head_sdk):
     """If the direct-motion call blows up (e.g. create_head_pose / goto_target
     raises), the ``stand_up_straight`` branch must swallow it and return None —
     no exception may escape into the run loop."""
@@ -522,7 +544,7 @@ def test_tts_only_false_plays_motion_byte_for_byte(monkeypatch, fake_reachy):
     fake_reachy.play_move.assert_called_once()
 
 
-def test_tts_only_announce_only_desire_still_speaks(monkeypatch, fake_reachy, tmp_path):
+def test_tts_only_announce_only_desire_still_speaks(monkeypatch, fake_reachy, tmp_path, announcement_gate):
     """The guard enter/exit announce is a TTS-only desire (no primitive). It
     MUST still speak while paused — the announce is the whole point."""
     reg = _stub_registry(emotions=("welcoming1",))
@@ -623,7 +645,7 @@ def _make_engine_with_event(synth_block: threading.Event,
     return _BlockEngine()
 
 
-def test_notif_source_uses_synth_first_ordering(monkeypatch, fake_reachy, tmp_path):
+def test_notif_source_uses_synth_first_ordering(monkeypatch, fake_reachy, tmp_path, announcement_gate):
     """Notification-shaped desire: synth must finish BEFORE play_move runs."""
     reg = _stub_registry(emotions=("welcoming1",))
     wav = tmp_path / "fake.wav"
@@ -679,7 +701,7 @@ def test_notif_source_uses_synth_first_ordering(monkeypatch, fake_reachy, tmp_pa
     )
 
 
-def test_chat_reply_keeps_parallel_path(monkeypatch, fake_reachy, tmp_path):
+def test_chat_reply_keeps_parallel_path(monkeypatch, fake_reachy, tmp_path, announcement_gate):
     """Non-notification (e.g. tool_call answer) keeps M22.7 parallel-headstart.
 
     Distinguishing trait: motion can start while synth is still in flight,

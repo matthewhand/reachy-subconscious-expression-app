@@ -402,6 +402,7 @@ class _HangThenOk:
 @pytest.mark.asyncio
 async def test_moss_single_flight_newer_cancels_older(lp, monkeypatch):
     monkeypatch.setenv("LOCAL_STT_MODE", "remote")
+    monkeypatch.setenv("LOCAL_STT_URL", "http://stt.test/v1")
     h = _handler(lp)
     fake = _HangThenOk()
     h._http_client = fake

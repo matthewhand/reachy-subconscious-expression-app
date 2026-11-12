@@ -74,6 +74,7 @@ _PARAMETERS_SCHEMA: Dict[str, Any] = {
 }
 
 _MOOD_FOR_STATUS: Dict[str, str] = {
+    "completed": "tool_call_succeeded",
     "done": "tool_call_succeeded",
     "error": "tool_call_failed",
     "failed": "tool_call_failed",

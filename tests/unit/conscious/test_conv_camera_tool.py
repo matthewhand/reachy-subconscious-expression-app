@@ -129,8 +129,9 @@ def test_tool_ignores_conv_deps_and_uses_shared_robot():
 
 def test_tool_uses_real_encoder_on_tiny_frame():
     """End-to-end through the real ``encode_bgr_frame_as_jpeg`` on a tiny frame
-    (cheap). Skipped if PyAV isn't importable."""
+    (cheap). Requires the vendor camera encoder and PyAV."""
     pytest.importorskip("av")
+    pytest.importorskip("reachy_mini_conversation_app.camera_frame_encoding")
     frame = np.zeros((8, 8, 3), dtype=np.uint8)
     # No encode override -> real _encode_frame_b64 path.
     out = asyncio.run(ConvCameraTool(_fake_robot(frame))(None, question="what?"))

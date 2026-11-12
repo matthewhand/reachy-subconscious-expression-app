@@ -648,7 +648,10 @@ button.mcard{cursor:pointer}
 .mini .r1 .mchips{flex:0 0 auto;margin-left:auto;overflow:visible}
 .ctl .lbl{flex-wrap:wrap}
 .ctl .lbl .lk{white-space:nowrap}
-.phone-pane{touch-action:pan-y}
+.phone-pane,
+.phone-pane .chat-scroll,
+.phone-pane .pc.scroll,
+.phone-pane .camwrap{touch-action:pan-y}
 .phone-pane .score-scroll{touch-action:pan-x pan-y}
 .pc.scroll{min-height:0}
 .pc.scroll>*{flex-shrink:0}          /* a scrolling pane scrolls; its tiles never collapse to zero height */

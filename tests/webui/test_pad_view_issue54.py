@@ -69,6 +69,7 @@ const base = {
   %s,
 };
 const o = new Proxy(base, { get(t, k) { return (k in t) ? t[k] : (() => {}); } });
+globalThis.window = {};
 globalThis.document = { documentElement: { setAttribute() {} } };
 (async () => {
   o.selectView(%s);

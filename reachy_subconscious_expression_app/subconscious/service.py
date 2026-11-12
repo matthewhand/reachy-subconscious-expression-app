@@ -725,8 +725,6 @@ class SubconsciousService:
         return wait_for_daemon(self._stop)
 
     def run(self) -> int:
-        from reachy_mini import ReachyMini
-
         # M51 — one-shot copy of /tmp/reachy-* legacy state into the new
         # XDG dir. Runs BEFORE any module reads its persistent-state path
         # (notifications.py, auto_quiet.py, tts/engines.py, etc.) so a Pi
@@ -757,6 +755,8 @@ class SubconsciousService:
                     self._injected_reachy
                 )
             else:
+                from reachy_mini import ReachyMini
+
                 # M77: gate on daemon readiness so a cold-boot race (SDK port not
                 # yet listening) doesn't crash us with an unrecoverable
                 # ECONNREFUSED. Best-effort: on timeout we still attempt connect.

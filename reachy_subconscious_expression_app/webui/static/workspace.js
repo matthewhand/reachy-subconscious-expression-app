@@ -643,7 +643,12 @@ function camToggle(){
 }
 
 /* ---- painting (no full re-render, so scroll, focus and the stream survive) ---- */
-function paintHTML(el,html){if(el._h===html)return false;el._h=html;el.innerHTML=html;return true;}
+// Keep the active touch target attached so touchend reaches the swipe handler.
+var phoneSwipeTarget=null;
+function paintHTML(el,html){
+ if(el._h===html||(phoneSwipeTarget&&el.contains(phoneSwipeTarget)))return false;
+ el._h=html;el.innerHTML=html;return true;
+}
 function paintToast(){document.querySelectorAll('[data-live="toast"]').forEach(function(el){var t=D.toast&&Date.now()-D.toast.ts<6000?D.toast.m:'';el.textContent=t;el.classList.toggle('show',!!t);});}
 function toast(m){D.toast={m:m,ts:Date.now()};paintToast();clearTimeout(toast._t);toast._t=setTimeout(paintToast,6200);}
 function placeCamPop(){
@@ -851,9 +856,17 @@ document.addEventListener('pointerdown',function(e){
 (function(){var x0=null,y0=null,t0=0;
  function begin(t,el){var p=el.closest&&el.closest('.phone-pane');var sc=el.closest&&el.closest('.score-scroll,input,textarea,select');x0=(p&&!sc)?t.clientX:null;y0=t.clientY;t0=Date.now();}
  function finish(cx,cy){if(x0===null||CLS!=='phone'){x0=null;return;}var d=cx-x0,dy=cy-y0;x0=null;if(Math.abs(d)<60||Math.abs(d)<Math.abs(dy)*1.5)return;var i=PH_TABS.indexOf(S.tab)+(d<0?1:-1);if(i<0||i>=PH_TABS.length)return;S.tab=PH_TABS[i];S.more=null;commit();}
- document.addEventListener('touchstart',function(e){if(e.touches.length!==1){x0=null;return;}begin(e.touches[0],e.target);},{passive:true});
- document.addEventListener('touchend',function(e){var t=e.changedTouches&&e.changedTouches[0];if(t)finish(t.clientX,t.clientY);else x0=null;},{passive:true});
- document.addEventListener('touchcancel',function(){x0=null;},{passive:true});
+ document.addEventListener('touchstart',function(e){
+  x0=null;phoneSwipeTarget=null;
+  if(CLS!=='phone'||e.touches.length!==1)return;
+  begin(e.touches[0],e.target);
+  if(x0!==null)phoneSwipeTarget=e.target;
+ },{passive:true});
+ document.addEventListener('touchend',function(e){
+  phoneSwipeTarget=null;
+  var t=e.changedTouches&&e.changedTouches[0];if(t)finish(t.clientX,t.clientY);else x0=null;
+ },{passive:true});
+ document.addEventListener('touchcancel',function(){x0=null;phoneSwipeTarget=null;},{passive:true});
  document.addEventListener('pointerdown',function(e){if(e.pointerType!=='mouse')return;begin(e,e.target);});
  document.addEventListener('pointerup',function(e){if(e.pointerType!=='mouse')return;finish(e.clientX,e.clientY);});})();
 /* resize / rotate across a breakpoint loads that class's own layout */
