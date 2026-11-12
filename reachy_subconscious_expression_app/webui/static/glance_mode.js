@@ -1007,7 +1007,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         ov.set('modes', true, { auto: true });
       }
       else if (m === 'guard') ov.set('guard', true, { auto: true });
-      else if (m === 'active' && !dismiss) {
+      else if (m === 'active' && !dismiss && document.documentElement.dataset.demo !== 'on') {
         this.puppetToolsOpen = true;
         ov.set('puppet', true, { auto: true });
       }
@@ -1351,6 +1351,9 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         return;
       }
       this.liveMode = live;
+      if (st.demo && !this.desiredMode && ['statue', 'animated', 'chat'].includes(st.mode)) {
+        this.selectView(st.mode);
+      }
       if (this.desiredMode && this.desiredMode === live) {
         this.desiredMode = null;
         this.modePinned = false;
@@ -2000,7 +2003,9 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       }
       this._modeGen = (this._modeGen || 0) + 1;
       const gen = this._modeGen;
-      if (m === this.liveMode && !this.isPending()) {
+      const demoState = window.__lastWsState;
+      const demoSubmodeChange = demoState?.demo && m === 'active' && demoState.mode !== this.padView;
+      if (m === this.liveMode && !this.isPending() && !demoSubmodeChange) {
         this.applyMode(m, true);
         this.desiredMode = null;
         this.msg = null;

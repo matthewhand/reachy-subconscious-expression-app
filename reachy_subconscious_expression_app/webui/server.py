@@ -31,6 +31,12 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from starlette.middleware.base import BaseHTTPMiddleware
 
+if os.environ.get("REACHY_DEMO", "").strip().lower() in {"1", "true", "yes", "on"}:
+    raise RuntimeError(
+        "REACHY_DEMO requires the standalone launcher: "
+        "python -m reachy_subconscious_expression_app.webui --demo"
+    )
+
 from ..core import live_contracts
 from ..core.ephemeral_paths import path_for
 from . import rate_limit as _rl

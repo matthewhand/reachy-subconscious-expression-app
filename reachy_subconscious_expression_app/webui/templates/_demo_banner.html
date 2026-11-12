@@ -1,0 +1,27 @@
+<nav class="demo-banner" data-testid="demo-banner" aria-label="Demo">
+  <strong>DEMO — mocked robot, no hardware</strong>
+  <a href="/glance">Glance</a>
+  <a href="/lab">Lab</a>
+  <a href="/settings">Settings</a>
+</nav>
+<style>
+  .demo-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 1rem;
+    padding: .25rem .8rem;
+    background: #ffe2a5;
+    color: #301d06;
+  }
+  html[data-demo="on"] .mode-card .btn {
+    min-height: 44px;
+  }
+  .demo-banner a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: inherit;
+    text-decoration: underline;
+  }
+</style>

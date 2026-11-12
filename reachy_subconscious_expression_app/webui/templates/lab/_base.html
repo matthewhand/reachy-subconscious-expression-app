@@ -1,6 +1,6 @@
 {# LAB shell — HUD chrome matching glance Simple; prototypes stay simulated. #}
 <!doctype html>
-<html lang="en" data-lab data-ui-density="simple">
+<html lang="en" data-lab data-ui-density="simple"{% if demo_mode %} data-demo="on"{% endif %}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -127,6 +127,7 @@
 {% block head %}{% endblock %}
 </head>
 <body>
+{% if demo_mode %}{% include "_demo_banner.html" %}{% endif %}
 <header class="hud-bar" data-testid="lab-chrome">
   <div class="hud-island hud-island--id">
     <a class="lab-mark" href="/glance" aria-label="Reachy glance">REACHY</a>

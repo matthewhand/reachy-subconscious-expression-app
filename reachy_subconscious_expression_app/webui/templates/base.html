@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en"{% if demo_mode %} data-demo="on"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1423,6 +1423,7 @@
   </nav>
   {% endif %}
 
+{% if demo_mode %}{% include "_demo_banner.html" %}{% endif %}
   <main id="main-content" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
