@@ -1,15 +1,11 @@
-"""Experimental ``/lab`` pages — reimagined operator surfaces (prototypes).
+"""Experimental Lab pages and their route registration."""
 
-Most pages are simulated-data explorations. Rhythm can apply night volume
-via ``POST /night_volume``. Copilot writes the keys in ``COPILOT_WIRED``
-and refuses the rest (issue #38).
-Pages are standalone (own CSS/JS, no production chrome) and deliberately
-absent from the nav; they are reached by URL. See ``templates/lab/``.
-"""
 from __future__ import annotations
 
 from fastapi.responses import HTMLResponse
 from fastapi import Request
+
+from ..lab_catalog import EXPERIMENTS
 
 _PAGES = ("index", "deck", "rhythm", "moodpad", "copilot")
 
@@ -25,6 +21,7 @@ def register(app) -> None:
             request, f"lab/{slug}",
             page=f"lab/{slug}", page_label=f"Lab · {slug.title()}",
             in_settings=False,
+            lab_experiments=EXPERIMENTS,
         )
 
     for slug in _PAGES:
