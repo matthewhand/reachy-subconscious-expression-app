@@ -45,6 +45,8 @@ from .conv_audio_tool import install_audio_tool, remove_audio_tool
 from .conv_camera_tool import install_camera_tool, remove_camera_tool
 from .conv_guide_tool import install_guide_tool, remove_guide_tool
 from .conv_mcp_tools import install_mcp_tools, remove_mcp_tools
+from ..conversation import reply_audio_meter
+from .conv_mic_pump import install_nonblocking_mic, remove_nonblocking_mic
 from .conv_inject import (
     HANDLER_MODULE_CLASSES,
     install_inject_reader,
@@ -57,6 +59,7 @@ from .conv_introspection_tool import (
 from .conv_prompt import install_prompt_filter, remove_prompt_filter
 from .conv_silence_tool import install_silence_tool, remove_silence_tool
 from .conv_sleep_tool import install_sleep_tool, remove_sleep_tool
+from .conv_settings_tool import install_settings_tools, remove_settings_tools
 from .conv_guard_tool import install_enter_guard_tool, remove_enter_guard_tool
 from .conv_ping_tool import install_ping_tool, remove_ping_tool
 from .conv_saas_upgrade_tool import (
@@ -118,6 +121,169 @@ def _llm_saas_desired() -> bool:
     return (os.environ.get("CONVERSATION_BACKEND") or "").lower().strip() in ("openai", "gemini", "local")
 
 
+def _authorize_wake_realtime():
+    """Issue #71: gate an OpenAI Realtime session for THIS conversation.
+
+    Called once per ``ConvManager.run``, before the env is prepared. It
+    returns a ``realtime_guard.Ticket`` when the cost guard allows it
+    (enabled, armed, budget left, not sleep-locked or e-stopped, no other
+    session, realtime key present) AND either the live wake-word's pipeline
+    is ``openai`` or a local-chat handoff is pending. The arm is consumed
+    and the session's seconds are reserved. Otherwise it returns ``None``,
+    and the session uses the robot-wide (local) backend.
+    """
+    try:
+        from ..wakewords import pipeline_map
+        from ..conversation import realtime_guard as rg
+        pipe = pipeline_map.current_pipeline()
+        handoff = rg.handoff_pending()
+        if pipe.conversation != pipeline_map.CONVERSATION_OPENAI and not handoff:
+            return None
+        from ..behaviours import estop_latch, sleep_lock
+        try:
+            locked = bool(sleep_lock.is_locked())
+        except Exception:
+            locked = True  # fail closed
+        try:
+            estopped = bool(estop_latch.is_latched())
+        except Exception:
+            estopped = True  # fail closed
+        requested = (pipe.realtime_model
+                     if pipe.conversation == pipeline_map.CONVERSATION_OPENAI
+                     else None)
+        d = rg.authorize(locked=locked, estopped=estopped,
+                         requested_model=requested)
+        rg.consume_handoff()  # one-shot, whether authorise succeeded or not
+        if not d.ok:
+            log.warning("wake pipeline asks for OpenAI Realtime but the cost guard "
+                        "refused (%s); using the robot-wide backend", d.reason)
+            return None
+        return d.ticket
+    except Exception:
+        log.exception("realtime guard authorise failed; using robot-wide backend")
+        return None
+
+
+def _stock_openai_class(mod):
+    """The GENUINE stock ``OpenaiRealtimeHandler``, even after a previous
+    session rebound the module attribute to the local or HF handler."""
+    import importlib
+    saved = getattr(mod, "_reachy_stock_OpenaiRealtimeHandler", None)
+    if saved is not None:
+        return saved
+    cur = getattr(mod, "OpenaiRealtimeHandler", None)
+    if (cur is not None and getattr(cur, "__module__", "") == mod.__name__
+            and not getattr(cur, "_guard_is_guarded", False)):
+        mod._reachy_stock_OpenaiRealtimeHandler = cur
+        return cur
+    mod = importlib.reload(mod)
+    cur = mod.OpenaiRealtimeHandler
+    mod._reachy_stock_OpenaiRealtimeHandler = cur
+    return cur
+
+
+def remember_stock_openai_class(mod) -> None:
+    """Record the genuine stock class before anything rebinds it. Best effort."""
+    try:
+        _stock_openai_class(mod)
+    except Exception:
+        log.debug("could not record stock OpenaiRealtimeHandler", exc_info=True)
+
+
+def _realtime_end_callback(stop_event=None):
+    """When the guard ends a session: stop this conv loop and ask the guardian
+    to sleep (plain, no lock), which is the same verb ``go_to_sleep`` uses. The
+    robot then never sits awake with a dead socket."""
+    def _cb(reason: str) -> None:
+        log.warning("realtime guard ended the session (%s); stopping chat + sleeping", reason)
+        if stop_event is not None:
+            try:
+                stop_event.set()
+            except Exception:
+                pass
+        try:
+            from ..core import live_contracts
+            live_contracts.write_guardian_request(live_contracts.VERB_SLEEP, arg="plain")
+        except Exception:
+            log.exception("realtime guard: sleep request failed")
+    return _cb
+
+
+def _realtime_abort_check(stop_event=None):
+    def _chk():
+        from ..behaviours import estop_latch, sleep_lock
+        try:
+            if estop_latch.is_latched():
+                return "estop"
+        except Exception:
+            return "estop"
+        try:
+            if sleep_lock.is_locked():
+                return "sleep_locked"
+        except Exception:
+            return "sleep_locked"
+        if stop_event is not None and stop_event.is_set():
+            return "stopped"
+        return None
+    return _chk
+
+
+def _bind_guarded_openai_handler(stop_event=None):
+    """Bind a cost-guarded subclass of the genuine stock handler into the stock
+    module for this session. Returns the class (``None`` if stock is absent)."""
+    import importlib
+    from ..conversation import realtime_guard as rg
+    from ..conversation.guarded_realtime import make_guarded_handler_class
+    try:
+        mod = importlib.import_module("reachy_mini_conversation_app.openai_realtime")
+    except Exception:
+        log.warning("stock openai_realtime not importable; realtime guard cannot bind")
+        return None
+    base = _stock_openai_class(mod)
+    mod = importlib.import_module("reachy_mini_conversation_app.openai_realtime")
+    cls = make_guarded_handler_class(base)
+    cls._guard_end_callback = staticmethod(_realtime_end_callback(stop_event))
+    cls._guard_abort_check = staticmethod(_realtime_abort_check(stop_event))
+    mod.OpenaiRealtimeHandler = cls
+    try:
+        import reachy_mini_conversation_app.config as stock_config
+        cfg = getattr(stock_config, "config", None)
+        if cfg is not None:
+            cfg.BACKEND_PROVIDER = "openai"
+            cfg.MODEL_NAME = rg.MINI_MODEL
+    except Exception:
+        log.debug("stock config not importable for realtime bind", exc_info=True)
+    log.warning("realtime guard: bound %s (model=%s)", cls.__name__, rg.MINI_MODEL)
+    return cls
+
+
+def _apply_wake_openai_realtime() -> bool:
+    """Point THIS session at OpenAI Realtime, but only with a guard ticket.
+
+    Issue #71: the pipeline alone is not enough. A ticket from
+    ``_authorize_wake_realtime`` (enabled + armed + budget) must be active.
+    The real key is NOT copied into the process env. The guarded handler
+    reads ``REACHY_OPENAI_REALTIME_KEY`` itself, so the LAN ``OPENAI_API_KEY``
+    and ``OPENAI_BASE_URL`` are left alone for every other client in the
+    process.
+    """
+    try:
+        from ..conversation import realtime_guard as rg
+        t = rg.active_ticket()
+        if t is None or t.released:
+            return False
+        os.environ["CONVERSATION_BACKEND"] = "openai"
+        os.environ["BACKEND_PROVIDER"] = "openai"
+        os.environ["MODEL_NAME"] = t.model
+        _bind_guarded_openai_handler()
+        log.info("wake pipeline: guarded OpenAI Realtime for this session (model=%s, %.0fs)",
+                 t.model, t.limit_s)
+        return True
+    except Exception:
+        log.exception("wake pipeline OpenAI override failed -- using robot-wide backend")
+        return False
+
+
 def prepare_hf_conv_environment() -> dict[str, str | None]:
     """Top-level prepare: sanitize OPENAI_* env, force HF_TOKEN/BACKEND/CONVERSATION_BACKEND,
     and bind our HuggingFaceRealtimeHandler into the stock openai_realtime module.
@@ -138,9 +304,15 @@ def prepare_hf_conv_environment() -> dict[str, str | None]:
     for k in list(os.environ.keys()):
         if k.startswith("OPENAI_"):
             snapshot[k] = os.environ.get(k)
-    for k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND"):
+    for k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND", "MODEL_NAME"):
         if k not in snapshot:
             snapshot[k] = os.environ.get(k)
+
+    # Per-wake-word pipeline (wakewords.pipeline_map): the summoned agent may
+    # ask for OpenAI Realtime for this session. Takes precedence over the
+    # robot-wide backend; the managed session restores the env afterwards.
+    if _apply_wake_openai_realtime():
+        return snapshot
 
     saas_backend = None
     try:
@@ -242,9 +414,9 @@ def managed_hf_conv_session():
     # _load exceptions etc). OPENAI_* grief is removed only inside prepare.
     pre_snapshot: dict[str, str | None] = {}
     for k in list(_os.environ.keys()):
-        if k.startswith("OPENAI_") or k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND"):
+        if k.startswith("OPENAI_") or k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND", "MODEL_NAME"):
             pre_snapshot[k] = _os.environ.get(k)
-    for k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND"):
+    for k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND", "MODEL_NAME"):
         pre_snapshot.setdefault(k, None)
 
     snapshot = None
@@ -294,17 +466,60 @@ class _SuppressedClient:
         return getattr(self._client, name)
 
 
+def _time_samples(frame) -> int:
+    """Samples per channel in an audio frame: (N,), (N, C) or (C, N).
+
+    Channels are the short axis, so the time axis is the longer one.
+    """
+    shape = getattr(frame, "shape", None)
+    if shape is None:
+        return len(frame)
+    if len(shape) <= 1:
+        return int(shape[0]) if shape else 0
+    return int(max(shape[0], shape[1]))
+
+
 class _SuppressedMedia:
     """Delegates to the real media but neuters ``close()``."""
 
     def __init__(self, media: object) -> None:
         self._media = media
+        self._out_rate: int | None = None
 
     def close(self) -> None:
         log.info("conv media.close() suppressed — shared-owner mode")
 
+    def push_audio_sample(self, frame) -> None:
+        """conv's play_loop speaker hop; counted per Pipecat reply."""
+        self._media.push_audio_sample(frame)
+        if self._out_rate is None:
+            self._out_rate = int(self._media.get_output_audio_samplerate())
+        reply_audio_meter.METER.written(_time_samples(frame), self._out_rate)
+
+    @property
+    def audio(self):
+        """console ``clear_audio_queue`` flushes ``media.audio``; meter it (#221)."""
+        audio = getattr(self._media, "audio")
+        return None if audio is None else _MeteredAudio(audio)
+
     def __getattr__(self, name: str):
         return getattr(self._media, name)
+
+
+class _MeteredAudio:
+    """Counts ``clear_player`` flushes as reply-audio drops, delegates the rest."""
+
+    def __init__(self, audio: object) -> None:
+        self._audio = audio
+
+    def clear_player(self, *a, **k):
+        try:
+            return self._audio.clear_player(*a, **k)
+        finally:
+            reply_audio_meter.METER.cleared("console_clear")
+
+    def __getattr__(self, name: str):
+        return getattr(self._audio, name)
 
 
 class _SharedRobotProxy:
@@ -373,6 +588,7 @@ class ConvManager:
         self._introspection_tool_token = None
         self._guide_tool_token = None
         self._mcp_tools_token = None
+        self._mic_pump_token = None
 
     def _args(self) -> argparse.Namespace:
         """A motor-free, headless conv args namespace (mirrors parse_args)."""
@@ -395,6 +611,14 @@ class ConvManager:
         from reachy_mini_conversation_app import moves as conv_moves
         from reachy_mini_conversation_app.audio import head_wobbler as conv_hw
         return conv_main.run, conv_moves, conv_hw
+
+    def _load_console(self):
+        """Return conv's ``console`` module (home of ``LocalStream``).
+
+        A seam so tests can supply a fake without importing the vendor stack.
+        """
+        from reachy_mini_conversation_app import console as conv_console
+        return conv_console
 
     def _load_handler_modules(self):
         """Import the vendor realtime handler modules for inject capture (M20).
@@ -432,6 +656,34 @@ class ConvManager:
                 import huggingface_hub.errors as _hfe
                 _hfe.LocalEntryNotFoundError = LocalEntryNotFoundError
 
+        # Issue #71: the cost guard decides ONCE per conversation whether this
+        # session may open OpenAI Realtime (consumes the arm, reserves budget).
+        rt_ticket = _authorize_wake_realtime()
+        rt_saved = None
+        if rt_ticket is not None:
+            try:
+                import reachy_mini_conversation_app.openai_realtime as _stock_oa_rt
+                import reachy_mini_conversation_app.config as _stock_cfg_rt
+                _c = getattr(_stock_cfg_rt, "config", None)
+                rt_saved = (_stock_oa_rt, _stock_oa_rt.OpenaiRealtimeHandler, _c,
+                            getattr(_c, "BACKEND_PROVIDER", None), getattr(_c, "MODEL_NAME", None))
+            except Exception:
+                rt_saved = None
+
+        try:
+            self._run_managed(rt_ticket)
+        finally:
+            if rt_ticket is not None:
+                from ..conversation import realtime_guard as _rg
+                _rg.release(rt_ticket)  # idempotent; the handler normally settled it
+                if rt_saved is not None:
+                    mod, cls, c, bp, mn = rt_saved
+                    mod.OpenaiRealtimeHandler = cls
+                    if c is not None:
+                        c.BACKEND_PROVIDER, c.MODEL_NAME = bp, mn
+
+    def _run_managed(self, rt_ticket=None) -> None:
+        import os
         with managed_hf_conv_session() as openai_env_snapshot:
 
             # Early config shims (additional reachy_mini config wiring for HF direct/ws etc).
@@ -569,6 +821,13 @@ class ConvManager:
                 # said. Installed for this conv session, removed in the finally.
                 self._transcript_tap = install_transcript_tap()
 
+                # The stock record loop pulls the mic (GStreamer try_pull_sample,
+                # up to 20 ms) synchronously ON the conv asyncio loop, which starves
+                # aiortc's UDP socket: the Pipecat server's ICE consent checks go
+                # unanswered and it drops the call ~32 s in. Pull on a reader thread
+                # for this session instead; restored in the finally.
+                self._mic_pump_token = install_nonblocking_mic(self._load_console())
+
                 # M20 — start the conv-inject inbox consumer for this session. The
                 # completion handler (M34 agent inject-back) and the WebUI's
                 # /simulate/text (M71) write JSONL lines into CONV_INJECT_FILE; this
@@ -603,6 +862,12 @@ class ConvManager:
                 # Same seam as go_to_sleep: model can ask the guardian to
                 # enter Guard (WebUI /guard/enter verb). Chat ends; patrol starts.
                 self._guard_tool_token = install_enter_guard_tool()
+                # Issue #71: voice arm for the OpenAI Realtime test (local chats
+                # only, and only while the cost guard is enabled).
+                self._rt_arm_tool_token = None
+                if rt_ticket is None:
+                    from .conv_realtime_tool import install_realtime_arm_tool
+                    self._rt_arm_tool_token = install_realtime_arm_tool()
 
                 # Proof tool: desk_ping must appear in the HF session tool list.
                 self._ping_tool_token = install_ping_tool()
@@ -651,6 +916,10 @@ class ConvManager:
                 # audio_control tool (Issue #16) — volume & SFX toggle + query.
                 self._audio_tool_token = install_audio_tool()
 
+                # Issue #65 — voice self-configuration (rest/sleep times, noise
+                # wake, wake-word listening, volume preference, report).
+                self._settings_tools_token = install_settings_tools()
+
                 # M60 — give the conv model READ-ONLY introspection over its own body.
                 # Since M79 all body language comes from the subconscious in a separate
                 # process, so the model can't answer "what was that dance?" / "how are
@@ -691,16 +960,6 @@ class ConvManager:
                 # its teardown (heaviest — sessions + uvx subprocesses) unwinds FIRST in
                 # the finally below (LIFO).
                 self._mcp_tools_token = install_mcp_tools()
-
-                # Shared catalog for HF realtime *and* the local chat-completions
-                # pipeline. Snapshot after every session installer has mutated
-                # core_tools.ALL_TOOLS so both backends advertise the same list.
-                try:
-                    from ..conversation import tool_catalog as _tool_catalog
-                    n = _tool_catalog.snapshot_from_core()
-                    log.info("conversation tool catalog ready (%d tools)", n)
-                except Exception:
-                    log.debug("conversation tool catalog snapshot skipped", exc_info=True)
 
                 # M80 — strip the now-stale movement/expression guidance from the conv
                 # model's session prompt. M79 removed the body-motion tools, but the
@@ -790,6 +1049,10 @@ class ConvManager:
                 # overwrite openai_env_snapshot; the one from the very first prepare is
                 # used in finally to restore the caller's original polluting values.
                 prepare_hf_conv_environment()
+                if rt_ticket is not None:
+                    # Last bind wins: the guarded handler gets THIS session's
+                    # stop_event for its abort check + end callback.
+                    _bind_guarded_openai_handler(self.stop_event)
 
                 log.info("conv loop starting in-process (motor-free, shared connection)")
                 conv_run(
@@ -809,6 +1072,7 @@ class ConvManager:
                 remove_guide_tool(getattr(self, "_guide_tool_token", None))
                 remove_introspection_tool(
                     getattr(self, "_introspection_tool_token", None))
+                remove_settings_tools(getattr(self, "_settings_tools_token", None))
                 remove_audio_tool(getattr(self, "_audio_tool_token", None))
                 remove_silence_tool(getattr(self, "_silence_tool_token", None))
                 remove_camera_tool(getattr(self, "_camera_tool_token", None))
@@ -816,16 +1080,15 @@ class ConvManager:
                 remove_agent_tool(getattr(self, "_agent_tool_token", None))
                 remove_saas_upgrade_tool(getattr(self, "_saas_upgrade_tool_token", None))
                 remove_ping_tool(getattr(self, "_ping_tool_token", None))
+                from .conv_realtime_tool import remove_realtime_arm_tool
+                remove_realtime_arm_tool(getattr(self, "_rt_arm_tool_token", None))
                 remove_enter_guard_tool(getattr(self, "_guard_tool_token", None))
                 remove_sleep_tool(getattr(self, "_sleep_tool_token", None))
                 restore_motion_tools(getattr(self, "_tools_token", None))
-                try:
-                    from ..conversation import tool_catalog as _tool_catalog
-                    _tool_catalog.reset()
-                except Exception:
-                    log.debug("conversation tool catalog reset skipped", exc_info=True)
                 remove_inject_reader(getattr(self, "_inject_reader_token", None))
                 remove_transcript_tap(getattr(self, "_transcript_tap", None))
+                remove_nonblocking_mic(self._mic_pump_token)
+                self._mic_pump_token = None
                 if sfx_was_on:
                     try:
                         animation_audio.set_sound_enabled(True, mute_volume=False)

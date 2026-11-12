@@ -67,13 +67,26 @@ def test_state_exposes_audio_status(client):
 
 
 def test_base_chrome_has_audio_topbar_controls(client):
-    """Announce lives in the audio dock; SFX is the modes-pad toggle."""
+    """Announce + SFX live as topbar toggles (not overview strip chips)."""
     html = client.get("/glance").text
-    assert 'data-testid="dock-announce-toggle"' in html
-    assert 'data-testid="toggle-sfx"' in html
-    assert 'data-testid="dock-sfx-toggle"' not in html
+    assert 'data-testid="topbar-announce-toggle"' in html
+    assert 'data-testid="topbar-sfx-toggle"' in html
+    assert 'data-testid="topbar-sfx-menu"' in html
+    assert 'data-testid="topbar-sfx-off"' in html
+    assert 'data-testid="topbar-sfx-silent"' in html
+    assert 'data-testid="topbar-sfx-sound"' in html
+    assert 'data-testid="topbar-sfx-settings"' in html
+    assert 'data-testid="topbar-audio-msg"' in html
     assert 'data-testid="topbar-ws-status"' in html
+    assert 'aria-pressed' in html
+    assert 'aria-haspopup="menu"' in html
+    assert 'href="/animation_audio"' in html
+    # Honesty: menu Mute all = speakers vol 0% (not one-tap cycle)
+    assert "Mute all speakers (vol 0%)" in html
     assert "E-stop requested" in html
+    assert "cycleSfx" in html
+    assert "order = ['silent', 'sound']" in html
+    assert "mute_all" in html  # distinct SFX mode from cold master-off
     assert 'data-testid="topbar-estop-pending"' in html
     assert "window.reachyFetch" in html
     assert 'data-testid="topbar-hotkey-legend"' in html
@@ -89,13 +102,11 @@ def test_base_chrome_has_audio_topbar_controls(client):
 
 
 def test_topbar_audio_controls_on_every_page(client):
-    """WS status is base chrome; Glance owns dock Voice + pad SFX."""
+    """Topbar dual-audio controls are base chrome on every page."""
     for path in ("/glance", "/signals", "/settings", "/voice"):
         html = client.get(path).text
-        assert 'data-testid="topbar-ws-status"' in html, path
-    glance = client.get("/glance").text
-    assert 'data-testid="dock-announce-toggle"' in glance
-    assert 'data-testid="toggle-sfx"' in glance
+        assert 'data-testid="topbar-announce-toggle"' in html, path
+        assert 'data-testid="topbar-sfx-toggle"' in html, path
 
 
 def test_express_lists_live_catalog_not_hardcoded_only(client):
@@ -103,16 +114,9 @@ def test_express_lists_live_catalog_not_hardcoded_only(client):
     assert 'data-testid="express-catalog"' in html
     assert 'data-testid="express-empty"' in html
     assert 'data-testid="express-fire-btn"' in html
-    assert 'data-testid="express-kind-emotion"' in html
-    assert 'data-testid="express-kind-dance"' in html
-    assert 'data-testid="express-catalog-filter"' in html
-    assert 'data-testid="express-preview-btn"' in html
-    anim = html[html.find('data-testid="puppet-anim"'):html.find("express-fire-btn")]
-    assert "(sfx off)" not in anim
-    assert "♪" not in anim
-    assert 'data-testid="express-filter-silent"' not in html
-    assert 'data-testid="express-filter-sound"' not in html
-    assert 'data-testid="express-filter-all"' not in html
+    assert "plays_sound" in html
+    assert 'href="/animation_audio"' in html
+    assert "sfx" in html.lower()
 
 
 def test_express_catalog_snapshot_honours_silent_filter(client, monkeypatch):
@@ -176,6 +180,7 @@ def test_express_degraded_when_catalog_empty(monkeypatch):
     html = client.get("/glance?mode=puppet").text
     assert 'data-testid="express-empty"' in html
     assert "degraded" in html.lower()
+    assert 'href="/animation_audio"' in html
 
 
 def test_express_not_degraded_when_pick_filter_empties_list(client, monkeypatch):

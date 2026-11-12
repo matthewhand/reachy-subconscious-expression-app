@@ -11,11 +11,10 @@
 
   var DAY = 1440, MIN = 15, LS_KEY = 'lab.rhythm.v1', LS_KEY2 = 'reachy-schedule.v1';
   var LANES = [
-    { key: 'sleep', name: 'Sleep', sub: 'night volume' },
-    { key: 'quiet', name: 'Quiet', sub: 'proposed' },
+    { key: 'sleep', name: 'Sleep (quiet)', sub: 'night' },
     { key: 'guard', name: 'Guard', sub: 'proposed' }
   ];
-  var PRIO = { guard: 0, quiet: 1, sleep: 2 };
+  var PRIO = { guard: 0, sleep: 1 };
   var inner = document.getElementById('rh-inner');
   if (!inner) return;
   var tip = document.getElementById('rh-tip');
@@ -30,17 +29,21 @@
   function defaultsRaw() {
     return {
       sleep: [{ start: 1320, end: 1440 }, { start: 0, end: 420 }],
-      quiet: [{ start: 780, end: 840 }],
       guard: []
     };
   }
   function normalize(raw) {
-    var out = { sleep: [], quiet: [], guard: [] };
-    ['sleep', 'quiet', 'guard'].forEach(function (k) {
-      (Array.isArray(raw[k]) ? raw[k] : []).forEach(function (s) {
+    var out = { sleep: [], guard: [] };
+    var sleepSrc = Array.isArray(raw.sleep) ? raw.sleep : [];
+    if (!sleepSrc.length && Array.isArray(raw.quiet) && raw.quiet.length)
+      sleepSrc = raw.quiet;
+    [{ key: 'sleep', src: sleepSrc },
+     { key: 'guard', src: Array.isArray(raw.guard) ? raw.guard : [] }
+    ].forEach(function (lane) {
+      lane.src.forEach(function (s) {
         if (s && isFinite(s.start) && isFinite(s.end) &&
             s.start >= 0 && s.end <= DAY && s.end - s.start >= MIN) {
-          out[k].push({ id: 'k' + (++uid), start: Math.round(s.start), end: Math.round(s.end) });
+          out[lane.key].push({ id: 'k' + (++uid), start: Math.round(s.start), end: Math.round(s.end) });
         }
       });
     });
@@ -56,7 +59,7 @@
   function save() {
     try {
       var out = {};
-      ['sleep', 'quiet', 'guard'].forEach(function (k) {
+      ['sleep', 'guard'].forEach(function (k) {
         out[k] = state[k].map(function (s) { return { start: s.start, end: s.end }; });
       });
       var blob = JSON.stringify(out);
@@ -69,6 +72,32 @@
   // ---- live night-volume sync -------------------------------------------
   var liveNv = null;
   var liveLoaded = false;
+  function parseHHMM(text) {
+    var p = String(text || '').split(':');
+    var h = parseInt(p[0], 10), m = parseInt(p[1], 10);
+    if (!isFinite(h) || !isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) return null;
+    return h * 60 + m;
+  }
+  function windowToSegs(start, end) {
+    var s = parseHHMM(start), e = parseHHMM(end);
+    if (s == null || e == null || s === e) return [];
+    if (s < e) return [{ start: s, end: e }];
+    return [{ start: s, end: DAY }, { start: 0, end: e }];
+  }
+  function applyLiveWindow(j) {
+    liveNv = { enabled: !!j.enabled,
+               start: String(j.start || ''), end: String(j.end || ''),
+               volume_pct: typeof j.volume_pct === 'number' ? j.volume_pct : 20 };
+    if (liveNv.enabled && liveNv.start && liveNv.end) {
+      var segs = windowToSegs(liveNv.start, liveNv.end);
+      var norm = normalize({ sleep: segs });
+      state.sleep = norm.sleep;
+    } else {
+      state.sleep = [];
+    }
+    save();
+    renderAll();
+  }
   function curWindow() {
     var sleeps = state.sleep.slice().sort(byStart);
     return sleeps.length ? nightVolume(sleeps) : null;
@@ -104,9 +133,7 @@
       return r.json();
     }).then(function (j) {
       liveLoaded = true;
-      liveNv = { enabled: !!j.enabled,
-                 start: String(j.start || ''), end: String(j.end || ''),
-                 volume_pct: typeof j.volume_pct === 'number' ? j.volume_pct : 20 };
+      applyLiveWindow(j);
       var msgEl = document.getElementById('rh-apply-msg');
       if (msgEl && msgEl.dataset.mode !== 'applied') msgEl.textContent = '';
       syncChip();
@@ -123,8 +150,7 @@
     msgEl.style.color = 'var(--muted)';
     var win = curWindow();
     var body = win
-      ? { enabled: true, start: win.start, end: win.end,
-          volume_pct: liveNv ? liveNv.volume_pct : 20 }
+      ? { enabled: true, start: win.start, end: win.end }
       : { enabled: false };
     apiFetch('/night_volume', {
       method: 'POST',
@@ -134,10 +160,15 @@
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     }).then(function () {
-      liveNv = { enabled: !!body.enabled,
-                 start: String(body.start || ''), end: String(body.end || ''),
-                 volume_pct: typeof body.volume_pct === 'number'
-                   ? body.volume_pct : 20 };
+      if (liveNv) {
+        liveNv.enabled = !!body.enabled;
+        liveNv.start = String(body.start || '');
+        liveNv.end = String(body.end || '');
+      } else {
+        liveNv = { enabled: !!body.enabled,
+                   start: String(body.start || ''),
+                   end: String(body.end || '') };
+      }
       msgEl.textContent = 'applied ✓ — scheduler picks it up within a minute';
       msgEl.style.color = 'var(--ok)';
       msgEl.dataset.mode = 'applied';
@@ -334,34 +365,33 @@
   }
   function updateDerived() {
     var sleeps = state.sleep.slice().sort(byStart);
-    var quiets = state.quiet.slice().sort(byStart);
     var guards = state.guard.slice().sort(byStart);
     var toWin = function (s) { return { from: fmt(s.start), to: fmt(s.end) }; };
     var total = 0;
     sleeps.forEach(function (s) { total += s.end - s.start; });
     var nv = nightVolume(sleeps);
+    var pct = liveNv && typeof liveNv.volume_pct === 'number' ? liveNv.volume_pct : null;
+    var win = nv
+      ? { start: nv.start, end: nv.end, volume_pct: pct }
+      : { enabled: false };
     var cfg = {
       night_volume: nv
-        ? { enabled: true, start: nv.start, end: nv.end, volume_pct: 20 }
+        ? { enabled: true, start: nv.start, end: nv.end,
+            volume_pct: pct }
         : { enabled: false },
       autosleep_note: 'autosleep is idle-duration based (idle_s in Settings); ' +
         'not schedulable on this timeline',
-      quiet_hours: { proposed: true, windows: quiets.map(toWin) },
+      sleep_quiet: win,
+      quiet_hours: win,
       guard_windows: { proposed: true, windows: guards.map(toWin) }
     };
     jsonPre.textContent = JSON.stringify(cfg, null, 2);
     var lines = [];
-    if (total > 0) {
-      lines.push('Night-volume window ' + Math.floor(total / 60) + ' h ' +
-        pad(total % 60) + ' min across ' + sleeps.length +
-        (sleeps.length === 1 ? ' band.' : ' bands.'));
-    } else lines.push('No night volume window scheduled.');
     if (nv) {
-      lines.push('Nights quieter from ' + nv.start + ' to ' + nv.end + ' (20%).');
-    } else lines.push('Normal volume overnight.');
-    lines.push(quiets.length
-      ? 'Quiet hours (proposed): ' + cfg.quiet_hours.windows.map(function (q) { return q.from + '–' + q.to; }).join(', ') + '.'
-      : 'No quiet hours.');
+      lines.push('Sleep (quiet) ' + nv.start + '–' + nv.end +
+        (pct != null ? ' at ' + pct + '%.' : '.') +
+        ' ' + Math.floor(total / 60) + ' h ' + pad(total % 60) + ' min.');
+    } else lines.push('No Sleep (quiet) window.');
     lines.push(guards.length
       ? 'Guard windows (proposed): ' + cfg.guard_windows.windows.map(function (g) { return g.from + '–' + g.to; }).join(', ') + '.'
       : 'No guard windows.');

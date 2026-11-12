@@ -1,10 +1,9 @@
 <div class="rh-wrap">
   <section class="card" data-testid="lab-rhythm-timeline" aria-label="Daily schedule timeline">
     <div class="rh-meta">
-      <span class="chip"><i class="rh-sw rh-sw-sleep" aria-hidden="true"></i>Sleep</span>
-      <span class="chip"><i class="rh-sw rh-sw-quiet" aria-hidden="true"></i>Quiet</span>
+      <span class="chip"><i class="rh-sw rh-sw-sleep" aria-hidden="true"></i>Sleep (quiet)</span>
       <span class="chip"><i class="rh-sw rh-sw-guard" aria-hidden="true"></i>Guard</span>
-      <span class="rh-hint">Priority: guard &gt; quiet &gt; sleep — overlapped time is hatched.</span>
+      <span class="rh-hint">Priority: guard &gt; sleep — overlapped time is hatched.</span>
     </div>
     <div class="rh-scroll">
       <div class="rh-inner" id="rh-inner">
@@ -27,23 +26,24 @@
     <ul class="rh-sum" id="rh-summary" data-testid="lab-rhythm-summary"></ul>
     <p class="rh-sr" role="status" aria-live="polite" id="rh-sr"
        data-testid="lab-rhythm-summary-sr"></p>
-    <pre class="rh-json" id="rh-json" data-testid="lab-rhythm-derived-json" tabindex="0"></pre>
-    <div class="rh-actions">
-      <button class="btn btn--primary" id="rh-copy" data-testid="lab-rhythm-copy-json">Copy JSON</button>
-      <button class="btn" id="rh-restore" data-testid="lab-rhythm-restore">Restore defaults</button>
-    </div>
-    <div class="rh-live" style="margin-top:12px;border-top:1px solid var(--border);padding-top:12px">
-      <p style="margin:0 0 8px;font-size:12px;color:var(--muted)">
-        Night-volume window applies for real (live config). Quiet and guard
-        lanes stay proposed — no backend yet.</p>
-      <div style="display:flex;gap:8px;align-items:center">
+    <div class="rh-live">
+      <p class="rh-live-copy">
+        Sleep (quiet) applies for real (the night-volume window). Apply writes
+        start and end only — it does not change the night volume percent.
+        Guard stays proposed.</p>
+      <div class="rh-live-row">
         <button class="btn btn--primary" id="rh-apply" data-testid="lab-rhythm-apply"
                 title="POST /night_volume with the derived window">Apply to robot</button>
         <span class="chip mono" id="rh-sync" data-testid="lab-rhythm-sync"
               aria-live="polite">checking…</span>
       </div>
       <p id="rh-apply-msg" data-testid="lab-rhythm-apply-msg" role="status"
-         style="margin:6px 0 0;font-size:11px;min-height:1em"></p>
+         class="rh-apply-msg"></p>
+    </div>
+    <pre class="rh-json" id="rh-json" data-testid="lab-rhythm-derived-json" tabindex="0"></pre>
+    <div class="rh-actions">
+      <button class="btn btn--primary" id="rh-copy" data-testid="lab-rhythm-copy-json">Copy JSON</button>
+      <button class="btn" id="rh-restore" data-testid="lab-rhythm-restore">Restore defaults</button>
     </div>
   </aside>
 </div>

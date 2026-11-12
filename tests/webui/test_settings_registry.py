@@ -69,6 +69,20 @@ def test_snapshot_shape_and_defaults():
     assert aus["fields"][1]["enabled_by"] == "enabled"   # idle_s gated on enabled
 
 
+def test_slack_unprefixed_setting_default_and_roundtrip():
+    s = reg.by_key("slack_unprefixed")
+    assert s is not None
+    assert s.section == "integrations"
+    assert s.get() == {"mode": "classify"}
+    assert [f.name for f in s.fields] == ["mode"]
+    assert s.fields[0].options == ["classify", "ignore"]
+    assert s.put({"mode": "ignore"})[0] is True
+    assert s.get() == {"mode": "ignore"}
+    assert s.put({"mode": "bogus"})[0] is False
+    assert s.get() == {"mode": "ignore"}
+    assert s.put({"mode": "classify"})[0] is True
+
+
 def test_guard_settings_in_snapshot_with_defaults():
     snap = reg.snapshot()
     keys = [s["key"] for s in snap]
@@ -595,7 +609,7 @@ def test_section_assignment_is_the_documented_mapping():
         by_section.setdefault(v["section"], set()).add(v["key"])
 
     assert by_section["audio"] == {
-        "antenna", "audio_normalize", "tts_enabled",
+        "antenna", "audio_normalize", "processing_scope", "tts_enabled",
     }
     assert by_section["vision"] == {
         "guard_on_boot", "guard_pan_interval", "guard_pan_angle",
@@ -606,7 +620,27 @@ def test_section_assignment_is_the_documented_mapping():
     assert by_section["behaviour"] == {
         "autosleep", "notify_batch_summary_llm", "notify_interpret_mode",
         "notify_intro_pool", "boot_announce", "notify_expression", "idle_mode",
-        "active_mode", "micro_expr_mood",
+        "active_mode", "wave_to_chat", "micro_expr_mood",
     }
-    assert by_section["integrations"] == {"mcp_in_conversation"}
+    assert by_section["integrations"] == {"mcp_in_conversation", "slack_unprefixed"}
     assert by_section["display"] == {"hud_2d", "topbar_thumb"}
+
+
+# ---- wave_to_chat (issue #48) -----------------------------------------------
+
+def test_wave_to_chat_in_snapshot_default_on():
+    s = next(x for x in reg.snapshot() if x["key"] == "wave_to_chat")
+    assert s["value"] == {"enabled": True, "cooldown_s": 30.0, "min_waves": 1}
+    assert [f["name"] for f in s["fields"]] == ["enabled", "cooldown_s", "min_waves"]
+    assert s["section"] == "behaviour"
+
+
+def test_wave_to_chat_put_roundtrip_and_validation():
+    s = reg.by_key("wave_to_chat")
+    ok, err = s.put({"enabled": False, "cooldown_s": 45, "min_waves": 3})
+    assert ok, err
+    assert s.get() == {"enabled": False, "cooldown_s": 45.0, "min_waves": 3}
+    assert s.put({})[0] is False
+    assert s.put({"cooldown_s": -1})[0] is False
+    assert s.put({"min_waves": "x"})[0] is False
+    assert s.get()["cooldown_s"] == 45.0

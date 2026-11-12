@@ -281,6 +281,21 @@ class Detection(Protocol):
     confidence: float
 
 
+# person / Haar face / body box are the same lock-on target (issue #40).
+_PERSON_TRACK_LABELS = frozenset({"person", "face", "body", "human"})
+
+
+def same_track_label(want, got) -> bool:
+    """True when two detection labels are the same track identity."""
+    a = str(want or "").strip().lower()
+    b = str(got or "").strip().lower()
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    return a in _PERSON_TRACK_LABELS and b in _PERSON_TRACK_LABELS
+
+
 # A single look position: (body_yaw_rad, head_tilt_hint). The head hint is an
 # opaque string ("level", "up", "down", …) that the guardian translates into a
 # 4x4 head pose; the controller treats it as a pure label.
@@ -935,7 +950,10 @@ class PatrolController:
         self, detections: Sequence[Detection]
     ) -> Optional[Detection]:
         """Best detection matching the tracked label, or None if absent."""
-        candidates = [d for d in detections if d.label == self._tracked_label]
+        candidates = [
+            d for d in detections
+            if same_track_label(self._tracked_label, getattr(d, "label", None))
+        ]
         if not candidates:
             return None
         return self._best(candidates)

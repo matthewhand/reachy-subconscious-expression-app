@@ -285,20 +285,47 @@ def test_test_route_persists_measurement(client, isolated_llm_state, monkeypatch
 # ---- analysis endpoint & client (Issue #19) ------------------------------
 
 
-def test_analysis_endpoint_local_defaults(monkeypatch):
+def _isolate_scope(monkeypatch, tmp_path, scope: str | None = None):
+    from reachy_subconscious_expression_app.core import processing_scope as ps
+    from reachy_subconscious_expression_app.core import user_settings as us
+    monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    if scope:
+        ps.set_scope(scope)
+    return ps, us
+
+
+def test_analysis_endpoint_lan_fail_closed_without_url(monkeypatch, tmp_path):
+    _isolate_scope(monkeypatch, tmp_path, "lan")
     monkeypatch.setenv("CONVERSATION_BACKEND", "local")
     monkeypatch.delenv("LOCAL_LLM_URL", raising=False)
     monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("REACHY_LAN_BASE_URL", raising=False)
+    monkeypatch.delenv("REACHY_LAN_PROXY_URL", raising=False)
+    monkeypatch.delenv("REACHY_LAN_LLM_URL", raising=False)
     monkeypatch.delenv("LOCAL_LLM_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.delenv("LOCAL_LLM_MODEL", raising=False)
-    monkeypatch.delenv("REACHY_EXPRESS_LLM_MODEL", raising=False)
 
     ep = llm_models.analysis_endpoint()
     assert ep["is_local"] is True
-    assert ep["base_url"] == "http://10.0.0.30:8000/v1"
-    assert ep["api_key"] == "sk-DEADBEEFCAFE"
-    assert ep["model"] == "qwen3.8-27b"
+    assert ep["base_url"] == ""
+    assert ep["api_key"] == ""
+
+
+def test_analysis_endpoint_cloud_openai_default(monkeypatch, tmp_path):
+    _isolate_scope(monkeypatch, tmp_path, "cloud")
+    monkeypatch.setenv("CONVERSATION_BACKEND", "local")
+    monkeypatch.delenv("LOCAL_LLM_URL", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("REACHY_LAN_BASE_URL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+
+    ep = llm_models.analysis_endpoint()
+    assert ep["is_local"] is True
+    assert ep["base_url"] == llm_models.OPENAI_PUBLIC_BASE
+    assert ep["api_key"] == "sk-test"
     assert ep["mode"] == "md_json"
 
 
@@ -316,7 +343,8 @@ def test_analysis_endpoint_local_via_urls_and_overrides(monkeypatch):
     assert ep["mode"] == "md_json"
 
 
-def test_analysis_endpoint_cloud(monkeypatch):
+def test_analysis_endpoint_cloud(monkeypatch, tmp_path):
+    _isolate_scope(monkeypatch, tmp_path, "cloud")
     monkeypatch.delenv("CONVERSATION_BACKEND", raising=False)
     monkeypatch.delenv("LOCAL_LLM_URL", raising=False)
     monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
@@ -331,8 +359,11 @@ def test_analysis_endpoint_cloud(monkeypatch):
     assert ep["mode"] == "tools"
 
 
-def test_analysis_client_local_md_json(monkeypatch):
+def test_analysis_client_local_md_json(monkeypatch, tmp_path):
+    _isolate_scope(monkeypatch, tmp_path, "lan")
     monkeypatch.setenv("CONVERSATION_BACKEND", "local")
+    monkeypatch.setenv("LOCAL_LLM_URL", "http://llm.example:8000/v1")
+    monkeypatch.setenv("LOCAL_LLM_API_KEY", "sk-local")
 
     captured = {}
 
@@ -357,12 +388,13 @@ def test_analysis_client_local_md_json(monkeypatch):
     assert client == "instructor_client"
     assert chosen_model == "override-model"
     assert captured["mode"] == instructor.Mode.MD_JSON
-    assert captured["base_url"] == "http://10.0.0.30:8000/v1"
-    assert captured["api_key"] == "sk-DEADBEEFCAFE"
+    assert captured["base_url"] == "http://llm.example:8000/v1"
+    assert captured["api_key"] == "sk-local"
     assert captured["timeout"] == 15.0
 
 
-def test_analysis_client_cloud_tools(monkeypatch):
+def test_analysis_client_cloud_tools(monkeypatch, tmp_path):
+    _isolate_scope(monkeypatch, tmp_path, "cloud")
     monkeypatch.delenv("CONVERSATION_BACKEND", raising=False)
     monkeypatch.delenv("LOCAL_LLM_URL", raising=False)
     monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
@@ -403,4 +435,23 @@ def test_analysis_client_cloud_no_token_raises(monkeypatch, tmp_path):
     monkeypatch.setattr("pathlib.Path.home", lambda: fake_home)
 
     with pytest.raises(ValueError, match="No API key available"):
+        llm_models.analysis_client()
+
+
+def test_analysis_client_fail_closed_empty_url_raises(monkeypatch, tmp_path):
+    """LAN scope + key but no URL must not construct OpenAI(base_url='')."""
+    _isolate_scope(monkeypatch, tmp_path, "lan")
+    monkeypatch.setenv("CONVERSATION_BACKEND", "local")
+    monkeypatch.delenv("LOCAL_LLM_URL", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("REACHY_LAN_BASE_URL", raising=False)
+    monkeypatch.delenv("REACHY_LAN_PROXY_URL", raising=False)
+    monkeypatch.delenv("REACHY_LAN_LLM_URL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+
+    def _boom(*_a, **_k):
+        raise AssertionError("OpenAI client must not be built when fail-closed")
+
+    monkeypatch.setattr("openai.OpenAI", _boom)
+    with pytest.raises(ValueError, match="No LLM base URL configured"):
         llm_models.analysis_client()

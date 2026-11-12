@@ -1,4 +1,4 @@
-"""Idle mode policy — config (default ON, 15-min sleep, 1-h animations), pure
+"""Idle mode policy — config (default ON, 15-min sleep, 45 s animations), pure
 timing predicates, and the idle-animation picker.
 
 The persistent file is redirected to ``tmp_path`` so nothing touches the real
@@ -25,8 +25,10 @@ def _isolate(tmp_path, monkeypatch):
 def test_defaults_on_15min():
     assert idle_mode.enabled() is True
     assert idle_mode.sleep_after_s() == 900.0
-    assert idle_mode.animate_every_s() == 3600.0
-    assert idle_mode.config() == (True, 900.0, 3600.0)
+    assert idle_mode.animate_every_s() == 45.0
+    assert idle_mode.config() == (True, 900.0, 45.0)
+    # Still-alive animations must fire before idle escalates to sleep.
+    assert idle_mode.DEFAULT_ANIMATE_EVERY_S < idle_mode.DEFAULT_SLEEP_AFTER_S
 
 
 def test_set_config_roundtrip_and_persists():
@@ -39,12 +41,12 @@ def test_set_config_roundtrip_and_persists():
 def test_set_config_rejects_nonpositive():
     assert idle_mode.set_config(enabled=True, sleep_after_s=0, animate_every_s=30) is False
     assert idle_mode.set_config(enabled=True, sleep_after_s=600, animate_every_s=-1) is False
-    assert idle_mode.config() == (True, 900.0, 3600.0)  # nothing persisted
+    assert idle_mode.config() == (True, 900.0, 45.0)  # nothing persisted
 
 
 def test_corrupt_file_falls_back_to_defaults():
     idle_mode.IDLE_MODE_FILE.write_text("{not json")
-    assert idle_mode.config() == (True, 900.0, 3600.0)
+    assert idle_mode.config() == (True, 900.0, 45.0)
 
 
 # ---- should_sleep --------------------------------------------------------
@@ -67,8 +69,8 @@ def test_should_sleep_honours_explicit_override():
 # ---- should_animate ------------------------------------------------------
 
 def test_should_animate_on_interval():
-    assert idle_mode.should_animate(last_anim_ts=0.0, now=3600.0) is True
-    assert idle_mode.should_animate(last_anim_ts=0.0, now=3599.0) is False
+    assert idle_mode.should_animate(last_anim_ts=0.0, now=45.0) is True
+    assert idle_mode.should_animate(last_anim_ts=0.0, now=44.0) is False
 
 
 # ---- pick_idle_animation -------------------------------------------------

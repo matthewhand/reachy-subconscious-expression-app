@@ -39,7 +39,7 @@ DEFAULT_ENABLED = True
 # Seconds of continuous idling before escalating to a lifecycle sleep (15 min).
 DEFAULT_SLEEP_AFTER_S = 900.0
 # Seconds between idle "still alive" animations.
-DEFAULT_ANIMATE_EVERY_S = 3600.0
+DEFAULT_ANIMATE_EVERY_S = 45.0
 DEFAULT_SHORT_ANIMATIONS_ENABLED = True
 
 # Calm, "alive but unengaged" primitives — no alarming/negative affect. The
@@ -89,7 +89,7 @@ def sleep_after_s() -> float:
 
 
 def animate_every_s() -> float:
-    """Seconds between idle animations (default 3600 — once an hour)."""
+    """Seconds between idle animations (default 45)."""
     return _read()[2]
 
 

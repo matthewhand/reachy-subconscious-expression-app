@@ -39,7 +39,7 @@ from ...core import live_contracts
 _overlay_det_lock = threading.Lock()
 _overlay_detector = None
 _overlay_cache = {"at": 0.0, "payload": None}
-_OVERLAY_MIN_INTERVAL_S = 0.25
+_OVERLAY_MIN_INTERVAL_S = 0.45
 _OVERLAY_GALLERY_FRESH_S = 3.0
 
 
@@ -166,13 +166,12 @@ def _camera_detections_payload():
     """JSON body for GET /camera/detections. Never raises into the route."""
     from ...behaviours import camera_stream
     from ...guard import settings as gs
+    enabled = bool(gs.express_on_detection())
     stream_on = bool(camera_stream.enabled())
-    express = bool(gs.express_on_detection())
     now = time.time()
     empty = {
         "ok": True,
-        "enabled": stream_on,
-        "express": express,
+        "enabled": enabled,
         "stream": stream_on,
         "ts": now,
         "age_s": None,
@@ -181,7 +180,7 @@ def _camera_detections_payload():
         "via": None,
         "detections": [],
     }
-    if not stream_on:
+    if not enabled:
         return empty
     with _overlay_det_lock:
         cached = _overlay_cache.get("payload")
@@ -210,8 +209,7 @@ def _camera_detections_payload():
         age = (now - ts) if ts else None
         payload = {
             "ok": True,
-            "enabled": stream_on,
-            "express": express,
+            "enabled": enabled,
             "stream": stream_on,
             "ts": ts,
             "age_s": round(age, 3) if age is not None else None,
@@ -312,6 +310,26 @@ def register(app) -> None:
             return JSONResponse({"ok": True, "verb": live_contracts.VERB_KILL_MOTORS})
         except Exception as e:
             log.exception("terminate_motors request failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+    @app.post("/control/enable_motors", tags=["control"],
+              dependencies=_TERMINATE_TIER,
+              responses={500: {"model": ErrorResponse,
+                               "description": "Guardian request file write failed."}})
+    async def control_enable_motors() -> JSONResponse:
+        """Issue #54 — the explicit re-enable after an e-stop. The e-stop is a
+        sticky latch (wake / sleep-lock unlock / respawn never clear it);
+        this writes the ``enable_motors`` verb so the guardian lifts it."""
+        try:
+            ok = live_contracts.write_guardian_request(
+                live_contracts.VERB_ENABLE_MOTORS)
+            if not ok:
+                raise RuntimeError("write_guardian_request returned False")
+            log.info("control: enable_motors verb written")
+            _write_activity_marker("UI: re-enabled motors after e-stop")
+            return JSONResponse({"ok": True, "verb": live_contracts.VERB_ENABLE_MOTORS})
+        except Exception as e:
+            log.exception("enable_motors request failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
     @app.post("/control/terminate_conversation", tags=["control"],
@@ -569,7 +587,9 @@ def register(app) -> None:
 
         ``conversation`` (default true): when false/0/no, writes ``wake:no_conv`` so
         the robot energises without starting chat (Puppet tools pad). Conversation
-        is Active-mode only.
+        is Active-mode only. With ``pad_view=statue`` it writes ``wake:statue``
+        instead: the guardian then waits in Statue for a wave or a wake-word
+        (issue #48).
         """
         try:
             truthy = str(conversation).strip().lower() in (
@@ -581,9 +601,16 @@ def register(app) -> None:
                     truthy = False
             except Exception:
                 pass
+            # Statue pad (issue #48): body-only wake that then WAITS in
+            # Statue (wave detector + wake-word) instead of plain no-chat.
+            if truthy:
+                wake_arg = None
+            elif pad_view == "statue":
+                wake_arg = "statue"
+            else:
+                wake_arg = "no_conv"
             ok = live_contracts.write_guardian_request(
-                live_contracts.VERB_WAKE,
-                arg=None if truthy else "no_conv",
+                live_contracts.VERB_WAKE, arg=wake_arg,
             )
             if not ok:
                 raise RuntimeError("write_guardian_request returned False")
@@ -613,6 +640,62 @@ def register(app) -> None:
             log.exception("wake request failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
+    async def _read_statue_rest_reason(request: Request) -> str:
+        """Issue #96 — form, empty body, or JSON ``reason`` (default webui)."""
+        ctype = (request.headers.get("content-type") or "").lower()
+        if "application/json" in ctype:
+            try:
+                body = await request.json()
+            except Exception:
+                body = {}
+            if isinstance(body, dict):
+                return str(body.get("reason") or "webui")
+            return "webui"
+        try:
+            form = await request.form()
+            return str(form.get("reason") or "webui")
+        except Exception:
+            return "webui"
+
+    @app.post("/statue_rest", tags=["control"], dependencies=_FAMILY,
+              responses={409: {"model": ErrorResponse,
+                               "description": "Refused: sleep lock or e-stop."},
+                         500: {"model": ErrorResponse,
+                               "description": "Guardian request file write failed."}})
+    async def request_statue_rest(request: Request) -> JSONResponse:
+        """Issue #89 — motors-off Statue (Sleep -> Statue rest + peek).
+
+        Writes the ``statue_rest`` verb. Accepts a form, an empty body, or
+        JSON (``reason`` optional). Refused with a clear reason when the
+        sleep lock or e-stop is set. Does not change the motors-on
+        ``POST /wake`` + ``pad_view=statue`` path. No UI control.
+        """
+        reason = await _read_statue_rest_reason(request)
+        try:
+            from reachy_subconscious_expression_app.behaviours import (
+                estop_latch, sleep_lock)
+            if sleep_lock.is_locked():
+                return JSONResponse(
+                    {"ok": False, "error": "sleep lock is set"},
+                    status_code=409)
+            if estop_latch.is_latched():
+                return JSONResponse(
+                    {"ok": False, "error": "e-stop is set"},
+                    status_code=409)
+            ok = live_contracts.write_guardian_request(
+                live_contracts.VERB_STATUE_REST)
+            if not ok:
+                raise RuntimeError("write_guardian_request returned False")
+            log.info("statue_rest request written (reason=%s)", reason)
+            _write_activity_marker(f"UI: requested statue rest ({reason})")
+            return JSONResponse({
+                "ok": True, "action": "statue_rest", "reason": reason,
+                "verb": live_contracts.VERB_STATUE_REST,
+            })
+        except Exception as e:
+            log.exception("statue_rest request failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
     # ---------- M71: WebUI simulation controls --------------------------------
     #
     # Two operator-convenience controls so the robot can be exercised without
@@ -632,6 +715,17 @@ def register(app) -> None:
         its first armed model."""
         try:
             arg = (model or "").strip() or None
+            if arg is not None:
+                from ...wakewords.mode_map import (
+                    is_known_wake_model,
+                    normalize_wake_model,
+                )
+                if not is_known_wake_model(arg):
+                    return JSONResponse(
+                        {"ok": False, "error": f"unknown wake model {arg!r}"},
+                        status_code=400,
+                    )
+                arg = normalize_wake_model(arg)
             ok = live_contracts.write_guardian_request(
                 live_contracts.VERB_SIMULATE_WAKE, arg=arg)
             if not ok:
@@ -663,6 +757,14 @@ def register(app) -> None:
         if not body:
             return JSONResponse({"ok": False, "error": "text must not be empty"},
                                 status_code=400)
+        from reachy_subconscious_expression_app.conversation.transcript_hygiene import (
+            is_noise_or_filler_transcript,
+        )
+        if is_noise_or_filler_transcript(body):
+            log.info("simulate_text skipped noise/filler (chars=%d)", len(body))
+            return JSONResponse({
+                "ok": True, "skipped": "noise-or-filler", "chars": len(body),
+            })
         role_norm = (role or "user").strip().lower()
         if role_norm not in ("user", "system"):
             role_norm = "user"
@@ -702,8 +804,9 @@ def register(app) -> None:
         """Locate ``query``: current frame, then a yaw/pitch seek if needed.
 
         The WebUI never drives motors. Writes ``look_at:<query>`` for the
-        guardian (or patrol, if Guard owns motors) and polls the result file
-        until status is ``done`` (or timeout).
+        guardian (or patrol, if Guard owns motors) and polls the result ring
+        until status is ``done`` (or timeout). The wait loop uses
+        ``asyncio.sleep`` so the event loop stays free (issue #36).
         """
         query = (await _read_look_at_query(request)).strip()
         if not query:
@@ -744,7 +847,7 @@ def register(app) -> None:
         last = None
         _busy = ("pending", "seeking", "loading")
         while time.monotonic() < deadline:
-            last = live_contracts.read_look_at_result()
+            last = live_contracts.look_at_result_for(query)
             if isinstance(last, dict):
                 ts = float(last.get("ts") or 0.0)
                 status = str(last.get("status") or "")
@@ -753,7 +856,7 @@ def register(app) -> None:
                 if ts >= started - 0.05 and not in_flight:
                     last.setdefault("query", query)
                     return JSONResponse(last)
-            time.sleep(0.2)
+            await asyncio.sleep(0.2)
         body = last if isinstance(last, dict) else {}
         body.update({"ok": False, "reason": "timeout", "query": query})
         return JSONResponse(body)
@@ -769,10 +872,6 @@ def register(app) -> None:
     @app.get("/camera/latest.jpg", tags=["control"], dependencies=_FAMILY)
     async def camera_latest_jpg() -> Response:
         """Latest published camera JPEG (look-at / capture / guard)."""
-        from ...behaviours import camera_stream
-        if not camera_stream.enabled():
-            return JSONResponse(
-                {"ok": False, "error": "camera stream disabled"}, status_code=403)
         frame = live_contracts.read_camera_frame()
         if not frame:
             return JSONResponse(
@@ -785,11 +884,6 @@ def register(app) -> None:
 
     @app.get("/camera/latest", tags=["control"], dependencies=_FAMILY)
     async def camera_latest_meta() -> JSONResponse:
-        from ...behaviours import camera_stream
-        if not camera_stream.enabled():
-            return JSONResponse(
-                {"ok": False, "error": "camera stream disabled", "enabled": False},
-                status_code=403)
         age = live_contracts.camera_frame_age_s()
         frame = live_contracts.read_camera_frame()
         return JSONResponse({
@@ -844,18 +938,19 @@ def register(app) -> None:
         from ...behaviours import camera_stream
         boundary = f"--{_CAM_STREAM_BOUNDARY}".encode("ascii")
         last: bytes | None = None
-        while camera_stream.enabled():
-            frame = live_contracts.read_camera_frame()
-            if frame and frame != last:
-                last = frame
-                yield (
-                    boundary + b"\r\n"
-                    + b"Content-Type: image/jpeg\r\n"
-                    + b"Content-Length: " + str(len(frame)).encode("ascii")
-                    + b"\r\n\r\n"
-                    + frame + b"\r\n"
-                )
-            time.sleep(0.15)
+        with camera_stream.live_viewer():
+            while camera_stream.enabled():
+                frame = live_contracts.read_camera_frame()
+                if frame and frame != last:
+                    last = frame
+                    yield (
+                        boundary + b"\r\n"
+                        + b"Content-Type: image/jpeg\r\n"
+                        + b"Content-Length: " + str(len(frame)).encode("ascii")
+                        + b"\r\n\r\n"
+                        + frame + b"\r\n"
+                    )
+                time.sleep(0.15)
 
     @app.get("/camera/stream.mjpg", tags=["control"], dependencies=_FAMILY)
     async def camera_mjpeg():

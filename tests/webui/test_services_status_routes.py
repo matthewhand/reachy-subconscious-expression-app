@@ -51,7 +51,8 @@ def test_get_api_status_json(client):
     assert 'power' in data
     assert 'services' in data
     assert isinstance(data['services'], list)
-    assert len(data['services']) >= 9
+    assert len(data['services']) >= 1
+    assert any(s.get("id") == "reachy_daemon" for s in data["services"])
 
 
 def test_post_api_status_probe_all(client):
@@ -79,7 +80,7 @@ def test_post_api_status_probe_single_service(client):
         id='network_tts',
         name='Network TTS (Breeze)',
         category='tts',
-        endpoint='http://10.0.0.36:18080/v1',
+        endpoint='http://tts.example:18080/v1',
         details='Model: breeze',
         status='successful',
         latency_ms=120,

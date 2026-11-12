@@ -2,8 +2,8 @@
 
 Provides:
   - delegate_to_agent: Dynamic delegation to whichever agent is currently selected
-  - delegate_to_hermes_core: Explicit delegation to Hermes Core (10.0.0.30) with MCP tools
-  - delegate_to_hermes_secondary: Explicit delegation to Hermes Secondary (10.0.0.36)
+  - delegate_to_hermes_core: Explicit delegation to Hermes Core with MCP tools
+  - delegate_to_hermes_secondary: Explicit delegation to Hermes Secondary
   - submit_agent_task: Fire-and-forget background delegation with spoken notification
 """
 
@@ -25,29 +25,29 @@ SUBMIT_TOOL_NAME = "submit_agent_task"
 DEFAULT_TOOL_TIMEOUT_S = 180.0
 
 _DESCRIPTION_GENERIC = (
-    "Delegate a self-contained task to a more capable background AI agent and "
-    "wait for its answer. Use this for requests that need real work or fresh "
-    "knowledge you can't answer from this conversation alone — research, "
-    "multi-step reasoning, writing or running code, looking things up. The "
-    "agent cannot see this conversation, so write a complete, standalone task "
-    "description. Briefly tell the user you're looking into it before you call "
-    "this; it may take a little while. You'll receive the agent's answer to "
-    "relay back to the user in your own voice."
+    "Delegate a long multi-step task to a more capable background AI agent and "
+    "wait for its answer. Use ONLY for long multi-step work you cannot answer "
+    "from this conversation — research, running code, looking things up. Not "
+    "for simple facts or ordinary chat. The agent cannot see this conversation, "
+    "so write a complete, standalone task description. Briefly tell the user "
+    "you're looking into it before you call this; it may take a little while. "
+    "You'll receive the agent's answer to relay back to the user in your own "
+    "voice."
 )
 
 _DESCRIPTION_CORE = (
-    "Delegate a task to Hermes Core (10.0.0.30). It has access to 10 MCP tools: "
-    "OpenSwarm, Home Assistant smart home, Notion, Asana, WordPress, VirusTotal, "
-    "WolframAlpha math, Brave web search, Kanban, and Notes. Use this whenever the "
-    "user asks to look something up, search the web, control smart home, calculate "
-    "complex math, or perform tasks requiring tools. Tell the user you are looking "
-    "into it, then relay the returned answer in your own voice."
+    "Delegate a long multi-step task to Hermes Core. It has MCP tools for "
+    "smart home, notes, web search, and similar work. Use ONLY for long "
+    "multi-step tasks that need those tools — not for simple facts, the time, "
+    "or ordinary chat. Tell the user you are looking into it, then relay the "
+    "returned answer in your own voice."
 )
 
 _DESCRIPTION_SECONDARY = (
-    "Delegate a task to Hermes Secondary (10.0.0.36). Use for secondary opinions, "
-    "auxiliary processing, DevOps, or background jobs. Tell the user you are looking "
-    "into it, then relay the returned answer in your own voice."
+    "Delegate a long multi-step DevOps or auxiliary task to Hermes Secondary. "
+    "Use ONLY for long multi-step work — not for simple facts or ordinary "
+    "chat. Tell the user you are looking into it, then relay the returned "
+    "answer in your own voice."
 )
 
 _DESCRIPTION_SUBMIT = (
@@ -204,6 +204,12 @@ _core_agent_runner = _create_agent_runner("hermes_core")
 _secondary_agent_runner = _create_agent_runner("hermes_secondary")
 
 
+def _count_tool_choice(key: str) -> None:
+    """Record which delegation tool the model picked (D3 / issue #45)."""
+    from .agent_tool_usage import record
+    record(key)
+
+
 class DelegateToAgentTool:
     name = DELEGATE_TOOL_NAME
     description = _DESCRIPTION_GENERIC
@@ -217,11 +223,7 @@ class DelegateToAgentTool:
 
     async def __call__(self, deps: Any = None, **kwargs: Any) -> Dict[str, Any]:
         task = str(kwargs.get("task") or "").strip()
-        try:
-            from .conscious_bridge import _record_tool_choice
-            _record_tool_choice("sync")
-        except Exception:
-            pass
+        _count_tool_choice("blocking")
         try:
             return await self._runner(task)
         except Exception:
@@ -242,11 +244,7 @@ class DelegateToCoreHermesTool:
 
     async def __call__(self, deps: Any = None, **kwargs: Any) -> Dict[str, Any]:
         task = str(kwargs.get("task") or "").strip()
-        try:
-            from .conscious_bridge import _record_tool_choice
-            _record_tool_choice("sync_core")
-        except Exception:
-            pass
+        _count_tool_choice("sync_core")
         try:
             return await self._runner(task)
         except Exception:
@@ -267,11 +265,7 @@ class DelegateToSecondaryHermesTool:
 
     async def __call__(self, deps: Any = None, **kwargs: Any) -> Dict[str, Any]:
         task = str(kwargs.get("task") or "").strip()
-        try:
-            from .conscious_bridge import _record_tool_choice
-            _record_tool_choice("sync_secondary")
-        except Exception:
-            pass
+        _count_tool_choice("sync_secondary")
         try:
             return await self._runner(task)
         except Exception:
@@ -315,11 +309,7 @@ class SubmitAgentTaskTool:
         task = str(kwargs.get("task") or "").strip()
         if not task:
             return {"status": "error", "detail": "No task was provided."}
-        try:
-            from .agent_tool_usage import record as _record_tool_choice
-            _record_tool_choice("async")
-        except Exception:
-            pass
+        _count_tool_choice("async")
         try:
             return await self._runner(task)
         except Exception:

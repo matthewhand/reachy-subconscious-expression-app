@@ -54,6 +54,10 @@ EXPECTED_TOP_LEVEL_KEYS = {
     "conv_backend",
     "transcript",
     "audio",
+    "processing_scope",
+    "processing_plan",
+    "think_cue",
+    "voice_path",
 }
 
 
@@ -290,3 +294,30 @@ def test_state_auto_quiet_history_malformed_lines_are_skipped(
     hist = r.json()["auto_quiet_history"]
     assert len(hist) == 2
     assert {h["ts"] for h in hist} == {1.0, 2.0}
+
+
+def test_state_voice_path_is_configured_without_contract(client):
+    from reachy_subconscious_expression_app.conversation import voice_mode as vm
+    from reachy_subconscious_expression_app.core import user_settings as us
+
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    vm.clear_session_override()
+    vm.clear_voice_path()
+    r = client.get("/state")
+    assert r.status_code == 200
+    assert r.json()["voice_path"] == "local (configured)"
+
+
+def test_state_voice_path_reads_published_contract(client):
+    from reachy_subconscious_expression_app.conversation import voice_mode as vm
+    from reachy_subconscious_expression_app.core import live_contracts
+
+    vm.clear_voice_path()
+    live_contracts.write_voice_path(
+        "pipecat_unavailable", reason="handshake timeout",
+    )
+    r = client.get("/state")
+    assert r.status_code == 200
+    assert r.json()["voice_path"] == "pipecat_unavailable"
+    vm.clear_voice_path()

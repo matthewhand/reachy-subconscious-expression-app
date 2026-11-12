@@ -30,16 +30,11 @@ Host a **mocked demo** (no robot) with
 **Operator home is `/glance`** (Sleep / Active / Guard + Puppet tools). Simple
 density is the kiosk default. There is no Overview tab and no 12 Live
 tabs. `POST /look_at {"query":"…"}` is a one-shot “look at that” (not
-Guard lock-on). Live branch is **`master`**. Conversation backend is
-**local** (Whisper + LiteLLM + streaming Breeze TTS); Hugging Face realtime
-is still available via `CONVERSATION_BACKEND`. See [`STATUS.md`](STATUS.md).
+Guard lock-on). Live branch is **`fix/token-burn-27aug`**. Conversation is
+**not reliably speaking** yet (HF realtime session still flaky; see STATUS).
 Experimental operator surfaces live under `/lab` (Deck, Rhythm, Mood Pad,
 Copilot — flask icon in the topbar; simulated except Rhythm's night-volume
-apply). WebUI is **HTTP `:8082` and HTTPS `:8083`** (self-signed cert under
-`~/.config/reachy/webui-tls/`). Use HTTPS from another machine if you need
-the **browser** microphone; talking to Reachy still uses the robot's own mic
-on either scheme. `:8443` is the Reachy Mini daemon — do not steal it.
-Disable TLS with `WEBUI_TLS_PORT=0`.
+apply).
 
 ## What's different vs. the stock conversation app
 
@@ -200,7 +195,7 @@ the separate `MicroExpressionEmitter`, not the expression LLM.
 For the full interactive visual architecture diagram covering all threads,
 audio paths, vision pipelines, hardware actuators, and motor exclusivity rules,
 see [docs/ARCHITECTURE.html](docs/ARCHITECTURE.html) (or view live in the WebUI
-at [`/static/architecture.html`](http://10.0.0.39:8082/static/architecture.html)).
+at [`/static/architecture.html`](/static/architecture.html)).
 
 ## What's tested
 
@@ -208,8 +203,8 @@ at [`/static/architecture.html`](http://10.0.0.39:8082/static/architecture.html)
 Green is an **on-device** claim; a fresh off-robot venv is not hermetic
 (vendor conv tree, wakeword ONNX, cv2, meshes). The WebUI is real
 (open in Chrome and click around). The MCP / Home Assistant / Hermes
-paths have been live-verified end-to-end against a real HA at
-10.0.0.111. HF router / LiteLLM classify need the on-device tokens.
+paths have been live-verified end-to-end against a real Home Assistant.
+HF router / LiteLLM classify need the on-device tokens.
 
 For the **system architecture** (complete SVG topology of guardian, conscious,
 subconscious, and guard patrol threads, dual audio stacks, tools, and hardware

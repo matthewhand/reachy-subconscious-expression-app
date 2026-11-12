@@ -77,7 +77,7 @@ STRUCTURAL_FORBIDDEN: List[str] = [
 ]
 
 # Per strategy: whitelist only the live monitoring scripts that must stay on simple pages.
-ALLOWED_LIVE_SCRIPT_SRCS = ("robot_3d.js", "hud_2d.js", "glance_mode.js", "ambient_chart.js", "overlay_drag.js", "sensor_strip.js", "detect_overlay.js", "kiosk_swipe.js")
+ALLOWED_LIVE_SCRIPT_SRCS = ("robot_3d.js", "hud_2d.js", "glance_mode.js", "ambient_chart.js", "overlay_drag.js", "sensor_strip.js", "detect_overlay.js")
 
 # Folded from verif-plan step-2: literal remnants and empty test-anchors (no alpine/jinja) are forbidden on live sources.
 LIVE_REMNANT_STRINGS = ("personas-split", "Edit connectors", "config deleted")
@@ -210,8 +210,7 @@ CONTRACTS: Dict[str, dict] = {
             r'data-testid="express-catalog"',
             r'data-testid="express-empty"',
             r'data-testid="express-deeplinks"',
-            r'data-testid="express-kind-emotion"',
-            r'data-testid="express-kind-dance"',
+            r'has_sound|plays_sound|♪',
         ],
     },
     "diary": {

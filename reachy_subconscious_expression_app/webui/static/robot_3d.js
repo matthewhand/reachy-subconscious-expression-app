@@ -143,22 +143,16 @@ function hidePoster() {
   img.classList.remove('glance-stage__poster--on');
   // Drop src so the browser stops fetching /camera/latest.jpg.
   try { img.removeAttribute('src'); } catch (e) {}
-  try { img.style.display = 'none'; } catch (e) {}
   const panel = img.closest('.r3d-panel');
   if (panel) panel.classList.remove('r3d-panel--poster');
 }
 
 function showPoster(src) {
-  if (!cameraStreamOn()) {
-    hidePoster();
-    return;
-  }
   const img = posterEl();
   if (!img || !src) return;
   img.src = src;
   img.hidden = false;
   img.removeAttribute('hidden');
-  try { img.style.display = ''; } catch (e) {}
   img.classList.add('glance-stage__poster--on');
   const panel = img.closest('.r3d-panel');
   if (panel) panel.classList.add('r3d-panel--poster');
@@ -188,7 +182,12 @@ function bust(url) {
 
 let _captureInFlight = false;
 
-async function requestLiveCapture() {
+// Issue #69: POST /camera/capture takes a camera frame, so it must only ever follow an
+// explicit user tap (see the poster click handler below). It used to fire from
+// page load / the kiosk poster poll (since the Simple-kiosk makeover), which meant
+// merely opening /glance captured camera images, even while the robot was asleep.
+async function requestLiveCapture(explicit = false) {
+  if (explicit !== true) return;
   if (!cameraStreamOn() || _captureInFlight) return;
   _captureInFlight = true;
   try {
@@ -215,7 +214,8 @@ async function loadPosterSrc() {
   } catch (e) {}
   try {
     const r = await reachyFetch('/guard/latest_capture');
-    if (r.ok) {
+    if (r.status === 204 || !r.ok) { /* no capture yet */ }
+    else {
       const b = await r.json();
       if (b && b.ok && b.url) return tokenUrl(b.url);
     }
@@ -265,9 +265,7 @@ function applyCameraStream() {
     _streamApplied = true;
     return;
   }
-  const turningOn = _streamApplied !== true;
   _streamApplied = true;
-  if (turningOn) requestLiveCapture();
   loadPosterSrc().then((src) => {
     if (!cameraStreamOn() || !src) return;
     showPoster(src);
@@ -277,13 +275,24 @@ function applyCameraStream() {
   startPosterPoll();
 }
 
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (ev) => {
+    const t = ev.target;
+    const img = t && t.closest ? t.closest('#' + POSTER_ID) : null;
+    if (!img || img.hidden) return;
+    requestLiveCapture(true)
+      .then(() => loadPosterSrc())
+      .then((src) => { if (src) showPoster(src); })
+      .catch(() => {});
+  });
+}
+
 function armPosterFallback() {
   if (kioskHero() && !cameraStreamOn()) {
     hidePoster();
     return;
   }
   const delay = kioskHero() ? 0 : POSTER_FALLBACK_MS;
-  if (kioskHero()) requestLiveCapture();
   loadPosterSrc().then((src) => {
     const wait = delay;
     setTimeout(() => {
@@ -927,9 +936,24 @@ function bootRobot(canvas) {
 
   const loader = new URDFLoader();
   // URDF references meshes by `meshes/foo.stl` — resolve those against our
-  // static dir.
+  // static dir. When the gitignored STLs are absent, skip those fetches
+  // and use a local BoxGeometry placeholder so /glance does not 404-spam.
   loader.packages = '/static/robot-3d';
-  loader.load(URDF_URL, (loaded) => {
+  function placeholderMesh(_path, _manager, done) {
+    const geom = new THREE.BoxGeometry(0.02, 0.02, 0.02);
+    const mesh = new THREE.Mesh(geom, new THREE.MeshPhongMaterial({ color: 0x8a8ea6 }));
+    done(mesh);
+  }
+  async function meshesAvailable() {
+    try {
+      const r = await reachyFetch('/robot-3d/mesh-index');
+      if (!r.ok) return false;
+      const b = await r.json();
+      return !!(b && b.available);
+    } catch (e) { return false; }
+  }
+  function attachUrdf() {
+    loader.load(URDF_URL, (loaded) => {
     robot = loaded;
     resetAllJoints(robot);
     robotRoot.add(robot);
@@ -967,6 +991,11 @@ function bootRobot(canvas) {
   }, undefined, (err) => {
     console.error('[robot_3d] URDF load failed:', err);
     overlayShowFailure();
+  });
+  }
+  meshesAvailable().then((have) => {
+    if (!have) loader.loadMeshCb = placeholderMesh;
+    attachUrdf();
   });
 
   // ---- sleep: center (home) then drop — matches SDK goto_sleep ------------

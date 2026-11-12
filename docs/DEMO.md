@@ -1,51 +1,39 @@
-# Hosted demo (mocked robot)
+# Hosted demo
 
-Run the operator WebUI **without a Reachy Mini, guardian, or daemon**.
-Control POSTs mutate isolated files in this process. Banner: **DEMO**.
+Preview Glance, Lab and Settings with a simulated Reachy Mini. The demo runs
+its own WebUI application. It reuses the page templates and assets and serves
+a small set of mock control and status endpoints.
 
-GitHub: [#30](https://github.com/matthewhand/reachy-subconscious-expression-app/issues/30).
-
-## Operator notes
-
-- Open `/glance`. Sleep / Guard / e-stop change the **DEMO** snapshot only.
-- Camera stills are bundled robot renders (`static/mode-poses/`), not a live room.
-- Do not screenshot a live robot camera into docs — home interiors and LAN
-  paths (`/home/<user>/…`) must not land in git.
-
-## Local
+Run locally with the package installed.
 
 ```bash
-python -m reachy_subconscious_expression_app.webui --demo --host 127.0.0.1 --port 8082
-# open http://127.0.0.1:8082/glance
+python -m reachy_subconscious_expression_app.webui --demo
 ```
 
-Equivalent: `REACHY_DEMO=1`. State lives under `$TMPDIR/reachy-demo/` (override
-`REACHY_DEMO_DIR`) so a demo on the robot box **cannot** clobber live `/tmp/reachy-*`.
+Open http://127.0.0.1:8082/glance. Setting `REACHY_DEMO=1` selects the same
+application. The demo binds to loopback by default. Pass `--host` and
+`--port` explicitly to change the listener.
 
-Auth is `REACHY_AUTH_MODE=off`. Integrations and TLS are off. Do not point
-`--demo` at a public IP if you need a token; set `REACHY_TOKEN` and
-`REACHY_AUTH_MODE=enforce` yourself.
+Sleep, Statue, Animated, Guard, chat, volume, listening and e-stop use
+in-memory state shared by visitors to that instance. Restarting the demo
+resets it. E-stop stays latched until explicitly cleared in the demo.
+The camera returns bundled pose images. Lab and Settings display example
+data, with a simulated power selector. Credential and integration endpoints
+are unavailable.
+
+The demo does not load the live WebUI, guardian, daemon or integrations. It
+does not need XDG, IPC, robot configuration or credential files. Do not
+mount the robot's storage or devices in the demo container. Use the bundled
+images in screenshots.
 
 ## Docker
 
 ```bash
 docker build -t reachy-demo -f Dockerfile.demo .
-docker run --rm -p 8082:8082 reachy-demo
+docker run --rm -p 127.0.0.1:8082:8082 reachy-demo
 ```
 
-Hugging Face / Fly: map container port **8082** (or pass `--port 7860` and
-publish that). Image CMD is `--demo --host 0.0.0.0`.
-
-## What is mocked
-
-| Surface | Demo behaviour |
-|---------|----------------|
-| Sleep / Wake / Guard / e-stop | In-process guardian snapshot + still JPEG |
-| Camera | Bundled `static/mode-poses/*.jpg` |
-| `/ws/state` | Reads the seeded snapshot (1 Hz) |
-| Conversation LLM / TTS / mic | Not started |
-
-## What is not
-
-Real motors, Breeze TTS, Hugging Face realtime, Guard gallery from a camera.
-Those stay for a later demo slice.
+The demo is unauthenticated and serves HTTP. For a hosted preview, terminate
+HTTPS at the host proxy. The image listens on 8082 by default. If your host
+requires another port, pass `--host 0.0.0.0 --port 7860` after the image
+name and publish that port. Visitors can see and change the same simulated state.

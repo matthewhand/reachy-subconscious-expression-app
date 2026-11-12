@@ -242,8 +242,8 @@ def test_shipped_ha_bridge_resolves_against_creds(tmp_path):
     reg = MCPRegistry(state_path=tmp_path / "state.json")  # default SEED_FILE
     cfg = H.resolve_bridge_launch(
         "home_assistant", registry=reg, env_file=tmp_path / "no.env",
-        base_env={"HA_URL": "http://10.0.0.111:8123", "HA_TOKEN": "tok-xyz"},
+        base_env={"HA_URL": "http://ha.example:8123", "HA_TOKEN": "tok-xyz"},
     )
     assert cfg.args == ["mcp-openapi-proxy@0.3.3"]
-    assert cfg.env["SERVER_URL_OVERRIDE"] == "http://10.0.0.111:8123"
+    assert cfg.env["SERVER_URL_OVERRIDE"] == "http://ha.example:8123"
     assert cfg.env["EXTRA_HEADERS"] == "Authorization: Bearer tok-xyz"

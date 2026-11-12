@@ -31,6 +31,12 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from starlette.middleware.base import BaseHTTPMiddleware
 
+if os.environ.get("REACHY_DEMO", "").strip().lower() in {"1", "true", "yes", "on"}:
+    raise RuntimeError(
+        "REACHY_DEMO requires the standalone launcher: "
+        "python -m reachy_subconscious_expression_app.webui --demo"
+    )
+
 from ..core import live_contracts
 from ..core.ephemeral_paths import path_for
 from . import rate_limit as _rl
@@ -39,11 +45,12 @@ from .auth import require_tier
 
 # M49.6 — sensitivity-tier dependency lists used on each route decorator.
 # Three tiers per critic 4's sensitivity matrix:
-#   - PUBLIC: no token required (HTML root, /api, /state, /health,
-#     /notify/vocabulary, /notify/queue_backend, /primitives*, /ws/state,
-#     /docs, /redoc, /openapi.json, /static/*)
-#   - FAMILY: token required, basic ops (HTML tabs, /notify POSTs, ack,
-#     persona/voice select, sleep/wake, GET /notify/quiet, etc.)
+#   - PUBLIC: no token required (HTML root, /api, /health,
+#     /notify/vocabulary, /notify/queue_backend, /primitives*, /static/*)
+#   - FAMILY: token required (issue #56 C3): /state, /transcript, /config,
+#     /glance, /ws/state, /ws/joints, /docs, /redoc, /openapi.json; plus
+#     HTML tabs, /notify POSTs, ack, persona/voice select, sleep/wake,
+#     GET /notify/quiet, etc.)
 #   - ADMIN: admin token, dangerous ops (credentials, MCP bridges,
 #     agents, backends/model). Falls back to family token when
 #     REACHY_ADMIN_TOKEN is unset — see auth.py for the resolver.
@@ -104,9 +111,14 @@ tags_metadata = [
 ]
 
 
+# Issue #56 (C3): the interactive docs + schema were public (they map every
+# route, incl. admin ones). Disabled here and re-served family-gated below.
 app = FastAPI(
     title="Reachy Subconscious Expression",
     openapi_tags=tags_metadata,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 
@@ -210,6 +222,7 @@ _FORM_EXEMPT_PATHS = frozenset({
     "/agents/run_sync",
     "/sleep",
     "/wake",
+    "/statue_rest",     # issue #89/#96 — form `reason` optional, like /sleep
     "/simulate/wake",   # M71 — form POST from the signals-tab Alpine controls
     "/simulate/text",   # M71
 })
@@ -262,6 +275,56 @@ class JSONContentTypeMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(JSONContentTypeMiddleware)
+
+
+# ---------- issue #56 (C4) — token out of URLs, into a cookie -------------
+#
+# The browser auth flow used to carry ``?token=`` on every page + fetch URL,
+# so the secret landed in the uvicorn access log, Referer headers and browser
+# history. Now the first HTML navigation with a VALID ``?token=`` is answered
+# with a 303 to the same URL minus the token plus an HttpOnly, SameSite=Strict
+# cookie; later page loads, fetches and same-origin WebSocket handshakes
+# authenticate with the cookie. Header / query auth for scripts (HA
+# rest_command, curl) is unchanged. The access log is scrubbed regardless.
+
+from . import auth as _auth  # noqa: E402
+
+_auth.install_log_redaction()
+
+
+def _is_html_navigation(request: Request) -> bool:
+    if request.method not in ("GET", "HEAD"):
+        return False
+    if request.url.path.startswith("/static"):
+        return False
+    mode = (request.headers.get("sec-fetch-mode") or "").lower()
+    if mode and mode != "navigate":
+        return False
+    return "text/html" in (request.headers.get("accept") or "").lower()
+
+
+@app.middleware("http")
+async def _token_cookie_middleware(request: Request, call_next):
+    raw = request.query_params.get("token")
+    tok = raw.strip() if raw else ""
+    if tok and _is_html_navigation(request) and _auth.token_valid(tok):
+        from urllib.parse import urlencode
+        from fastapi.responses import RedirectResponse
+        rest = [(k, v) for k, v in request.query_params.multi_items()
+                if k != "token"]
+        target = request.url.path + (("?" + urlencode(rest)) if rest else "")
+        resp = RedirectResponse(target, status_code=303)
+        resp.set_cookie(
+            _auth.COOKIE_NAME, tok, max_age=_auth.COOKIE_MAX_AGE_S,
+            httponly=True, samesite="strict", path="/",
+        )
+        resp.headers["Referrer-Policy"] = "no-referrer"
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    response = await call_next(request)
+    # Never leak a URL (and any token still in it) to other origins.
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    return response
 
 
 # ---------- M49.8 — sliding-window rate-limit on /notify -----------------
@@ -480,11 +543,6 @@ def _render(request: Request, template: str, **ctx) -> HTMLResponse:
     ctx.setdefault("in_settings", ctx["page"] in SETTINGS_SLUGS)
     ctx.setdefault("is_simple_live", _enforce_simple_page(template))
     try:
-        from .demo import enabled as _demo_on
-        ctx.setdefault("demo_mode", _demo_on())
-    except Exception:
-        ctx.setdefault("demo_mode", False)
-    try:
         from ..core.service_tracker import ServiceTracker
         ctx.setdefault("active_stack", ServiceTracker.get().get_summary().get("active_stack", {}))
     except Exception:
@@ -496,11 +554,6 @@ def _render(request: Request, template: str, **ctx) -> HTMLResponse:
     from . import topbar_thumb as _tt
     ctx.setdefault("topbar_thumb", _tt.enabled())
     ctx.setdefault("topbar_thumb_prefer_cv", _tt.prefer_cv())
-    try:
-        from .tls import tls_port as _tls_port
-        ctx.setdefault("https_port", _tls_port())
-    except Exception:
-        ctx.setdefault("https_port", 0)
     # Persistent overview strip (base.html) needs routing / personas / armed
     # on every page, not only the retired /overview tab.
     for k, v in _overview_chrome_defaults().items():
@@ -656,7 +709,10 @@ class _StateSubconscious(BaseModel):
     started_at: float | None
     duration_s: float | None
     completed_count: int
-    motors_at_rest: bool
+    # None = unknown (no fresh motor-state record and the daemon could not
+    # be asked) — never guess "at rest".
+    motors_at_rest: bool | None
+    motors_rest_source: str | None = None  # "daemon" | "file" | None
     holding_for_silence: bool | None  # M47 future; null until wired
 
 
@@ -669,6 +725,20 @@ class _StateConscious(BaseModel):
 class _StateGuardian(BaseModel):
     state: str  # SLEEPING / IDLE / LISTENING / unknown
     wake_word_armed: bool | None  # null when the guardian file is missing
+    # Issue #68: the same fields the 1 Hz /ws/state push already carries, so a
+    # one-shot GET /state client (the /workspace Inspector) can show them too.
+    # Additive + optional; same family-tier auth as the rest of /state.
+    online: bool | None = None
+    liveness: str | None = None
+    updated_at: float | None = None
+    guard_mode_engaged: bool = False
+    sleep_locked: bool = False
+    motor_estop: bool = False
+    # How the robot last left SLEEPING (noise / wake_word / wave / web_ui /
+    # schedule / boot). None when never woken this run or the file is old.
+    wake_origin: str | None = None
+    # Seconds since the last face/person. None when vision is down or never ran.
+    person_absent_s: float | None = None
 
 
 class _StateConvBackend(BaseModel):
@@ -807,11 +877,70 @@ class StateResponse(BaseModel):
     transcript: list[_StateTranscriptEvent]
     # Dual-audio status (announcement TTS gate + animation pick filter).
     audio: dict | None
+    processing_scope: str | None
+    processing_plan: dict | None
+    think_cue: dict | None
+    voice_path: str | None
 
 
 # M59.2 — how many recent transcript rows /state inlines. The full feed
 # (with since_s / limit query params) lives on GET /transcript.
 _STATE_TRANSCRIPT_TAIL = 10
+
+
+# Daemon motor-mode cross-check cache: /state is polled every WS tick, so the
+# localhost daemon is asked at most once per window.
+_DAEMON_MODE_CACHE_S = 2.0
+_daemon_mode_cache: dict = {"ts": 0.0, "mode": None}
+
+
+def _cached_daemon_motor_mode() -> str | None:
+    from reachy_subconscious_expression_app.core import daemon_motors
+    now = time.monotonic()
+    if now - float(_daemon_mode_cache["ts"]) < _DAEMON_MODE_CACHE_S:
+        return _daemon_mode_cache["mode"]
+    mode = daemon_motors.motor_mode(timeout_s=0.5)
+    _daemon_mode_cache.update(ts=now, mode=mode)
+    return mode
+
+
+def _pid_alive(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except PermissionError:
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def _motors_rest_state(record: dict | None) -> tuple[bool | None, str | None]:
+    """``(motors_at_rest, source)`` for /state + /glance.
+
+    The daemon's live motor mode wins when reachable. Otherwise the
+    motor-state file is trusted only when it plausibly describes the live
+    motors: present, from this boot, and (when it names one) written by a
+    still-running process. A missing / previous-boot / dead-writer record is
+    UNKNOWN (None) — after a reboot the daemon energises the motors on start,
+    so the old "missing file → at rest" default lied while the robot whined.
+    """
+    from reachy_subconscious_expression_app.core import daemon_motors
+    from reachy_subconscious_expression_app.subconscious import motor_state as ms
+    at_rest = daemon_motors.at_rest_from_mode(_cached_daemon_motor_mode())
+    if at_rest is not None:
+        return at_rest, "daemon"
+    if not isinstance(record, dict) or "motors_at_rest" not in record:
+        return None, None
+    bid = record.get("boot_id")
+    if bid is not None and ms._BOOT_ID is not None and bid != ms._BOOT_ID:
+        return None, None
+    pid = record.get("pid")
+    if pid is not None and not _pid_alive(pid):
+        return None, None
+    val = record.get("motors_at_rest")
+    if not isinstance(val, bool):
+        return None, None
+    return val, "file"
 
 
 def _state_subconscious() -> dict:
@@ -833,7 +962,9 @@ def _state_subconscious() -> dict:
             alive = age <= _MOTOR_STATE_FRESH_S
         except OSError:
             alive = False
-    state = ms.read_state(path) or ms._empty_state()
+    raw = ms.read_state(path)
+    state = raw or ms._empty_state()
+    at_rest, rest_source = _motors_rest_state(raw)
     return {
         "alive": alive,
         "tick_interval_s": float(SubconsciousService.POLL_INTERVAL_S),
@@ -843,7 +974,8 @@ def _state_subconscious() -> dict:
         "started_at": state.get("started_at"),
         "duration_s": state.get("duration_s"),
         "completed_count": int(state.get("completed_count") or 0),
-        "motors_at_rest": bool(state.get("motors_at_rest", True)),
+        "motors_at_rest": at_rest,
+        "motors_rest_source": rest_source,
         "holding_for_silence": None,  # M47 hook; null until wired
     }
 
@@ -891,17 +1023,38 @@ def _state_guardian() -> dict:
     so the Signals badge can render an "offline" state.
     """
     snap = live_contracts.read_guardian_state()
-    if not isinstance(snap, dict):
-        return {"state": "unknown", "wake_word_armed": None,
-                "guard_mode_engaged": False}
+    # Issue #56 (C6): a crashed / stopped guardian leaves its last state on
+    # disk. Without a fresh heartbeat report "unknown" (the UI's offline copy)
+    # rather than painting the last Active/IDLE forever.
+    liveness = live_contracts.guardian_state_liveness(snap)
+    if not isinstance(snap, dict) or liveness != "online":
+        out = {"state": "unknown", "wake_word_armed": None,
+               "guard_mode_engaged": False, "sleep_locked": False,
+               "online": False, "liveness": liveness}
+        if isinstance(snap, dict) and snap.get("state"):
+            out["last_state"] = str(snap.get("state"))
+            out["updated_at"] = snap.get("updated_at")
+        return out
     state = snap.get("state")
     armed = snap.get("wake_word_armed")
     return {
+        "online": True,
+        "liveness": liveness,
+        "updated_at": snap.get("updated_at"),
         "state": str(state) if state else "unknown",
         "wake_word_armed": bool(armed) if armed is not None else None,
         # Needed by Operating Mode so WS/state can keep Guard liveMode/stream
         # in sync (without this, clients only see IDLE and hide the stream).
         "guard_mode_engaged": bool(snap.get("guard_mode_engaged") is True),
+        # Sleep lock (docs/SLEEP_LOCK.md): asleep until a deliberate wake.
+        "sleep_locked": bool(snap.get("sleep_locked") is True),
+        # Issue #54: operator e-stop latch (cleared only by enable_motors).
+        "motor_estop": bool(snap.get("motor_estop") is True),
+        "wake_origin": (str(snap["wake_origin"])
+                        if snap.get("wake_origin") else None),
+        "person_absent_s": (
+            float(snap["person_absent_s"])
+            if snap.get("person_absent_s") is not None else None),
     }
 
 
@@ -1090,6 +1243,31 @@ def _state_audio() -> dict:
     return build_audio_status()
 
 
+def _state_processing_scope() -> str:
+    from reachy_subconscious_expression_app.core.processing_scope import current
+    return current()
+
+
+def _state_processing_plan() -> dict:
+    from reachy_subconscious_expression_app.core.processing_scope import plans
+    return plans()
+
+
+def _state_voice_path() -> str:
+    from reachy_subconscious_expression_app.core.live_contracts import (
+        published_voice_path,
+    )
+    return published_voice_path()
+
+
+def _state_think_cue() -> dict:
+    """Per-scope thinking-cue modes plus the live scope and in-flight flag."""
+    from reachy_subconscious_expression_app.expression import think_cue
+    view = think_cue.settings_view()
+    view["active"] = think_cue.is_active()
+    return view
+
+
 def _state_camera_stream() -> dict:
     """Persistent camera/RTSP toggle for the HUD Stream button."""
     from reachy_subconscious_expression_app.behaviours import camera_stream
@@ -1257,7 +1435,7 @@ def _guard_mode_engaged() -> bool:
     ``live_contracts.read_guardian_state``; a missing/corrupt file (guardian
     offline, or pre-M86 file) reads back as not-engaged so the privacy gate
     fails closed."""
-    snap = live_contracts.read_guardian_state()
+    snap = live_contracts.read_live_guardian_state()
     return bool(isinstance(snap, dict) and snap.get("guard_mode_engaged") is True)
 
 
@@ -1288,7 +1466,7 @@ def _guard_lockon() -> tuple[bool, str | None]:
     missing/corrupt or pre-lock-on file reads back as (False, None). The label
     is only surfaced when actually locked on so a stale label can never show as a
     live lock-on."""
-    snap = live_contracts.read_guardian_state()
+    snap = live_contracts.read_live_guardian_state()
     if not isinstance(snap, dict) or snap.get("guard_locked_on") is not True:
         return False, None
     label = snap.get("guard_tracked_label")
@@ -1302,7 +1480,7 @@ def _guard_position() -> tuple[float | None, float | None]:
     patrol not yet panned, or a pre-position state file) so the WebUI slider can
     fall back to a default range and hide the live marker until a real value
     arrives. Non-numeric values are treated as unknown."""
-    snap = live_contracts.read_guardian_state()
+    snap = live_contracts.read_live_guardian_state()
     if not isinstance(snap, dict):
         return None, None
 
@@ -1455,14 +1633,31 @@ def _warm_animation_audio_cache() -> None:
 
 
 @app.on_event("startup")
+async def _install_token_log_redaction() -> None:
+    # uvicorn (re)configures its loggers when it starts; attach the
+    # token-scrubbing filter again once that has happened (issue #56, C4).
+    _auth.install_log_redaction()
+
+
+@app.get("/openapi.json", include_in_schema=False, dependencies=_FAMILY)
+async def _openapi_json() -> JSONResponse:
+    return JSONResponse(app.openapi())
+
+
+@app.get("/docs", include_in_schema=False, dependencies=_FAMILY)
+async def _swagger_docs() -> HTMLResponse:
+    from fastapi.openapi.docs import get_swagger_ui_html
+    return get_swagger_ui_html(openapi_url="/openapi.json", title=app.title + " — docs")
+
+
+@app.get("/redoc", include_in_schema=False, dependencies=_FAMILY)
+async def _redoc_docs() -> HTMLResponse:
+    from fastapi.openapi.docs import get_redoc_html
+    return get_redoc_html(openapi_url="/openapi.json", title=app.title + " — redoc")
+
+
+@app.on_event("startup")
 async def _start_integrations_dispatcher() -> None:
-    try:
-        from .demo import enabled as _demo_on, install as _demo_install
-        if _demo_on():
-            _demo_install()
-            log.info("REACHY_DEMO=1 — mocked guardian/camera; no hardware")
-    except Exception:
-        log.exception("demo install failed (non-fatal)")
     global _integrations_dispatcher
     # Prewarm animation-audio map off the event loop (disk scan ~seconds).
     try:

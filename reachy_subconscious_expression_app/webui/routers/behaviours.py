@@ -52,7 +52,7 @@ class _AntennaBody(BaseModel):
 class _BootModeBody(BaseModel):
     """POST /boot_mode body — what the robot does on power-up."""
     model_config = ConfigDict(extra="forbid")
-    mode: str   # "sleep" | "awake" | "guard"
+    mode: str   # "disabled" | "sleep" | "statue" | "awake" | "guard"
 
 
 class _ListeningBody(BaseModel):
@@ -254,9 +254,11 @@ def register(app) -> None:
 
     @app.get("/boot_mode", tags=["control"])
     async def get_boot_mode() -> dict:
-        """What the robot does on power-up: ``sleep`` (rest until a wake-word),
-        ``awake`` (energised + listening — the default), or ``guard`` (enter the
-        watchful patrol). Persisted; the guardian reads it once at startup."""
+        """What the robot does on power-up: ``disabled`` (sleep, mic off),
+        ``sleep`` (rest until a wake-word), ``statue`` (the default: stand
+        still, no chat, wait for a wave or a wake-word — issue #48), ``awake``
+        (energised + auto-chat), or ``guard`` (enter the watchful patrol).
+        Persisted; the guardian reads it once at startup."""
         from reachy_subconscious_expression_app.guard import boot
 
         return {"mode": boot.mode(), "options": list(boot.VALID_MODES)}
@@ -265,7 +267,7 @@ def register(app) -> None:
               responses={400: _ERR_400})
     async def set_boot_mode(body: _BootModeBody) -> JSONResponse:
         """Persist the on-boot mode (FAMILY). 400 on anything outside
-        sleep/awake/guard. Takes effect on the NEXT boot — the guardian reads
+        ``guard.boot.VALID_MODES``. Takes effect on the NEXT boot — the guardian reads
         the mode once at startup (a restart is needed to apply a change to a
         running robot), so unlike the live toggles this one is not hot-applied."""
         from reachy_subconscious_expression_app.guard import boot
@@ -276,50 +278,12 @@ def register(app) -> None:
             return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
         return JSONResponse({"ok": True, "mode": boot.mode()})
 
-    @app.get("/control/private", tags=["control"])
-    async def get_private_mode() -> dict:
-        """On-device (Private) vs off-device network services.
-
-        Private means piper + huggingface on this robot. Off means LAN or
-        cloud APIs (LiteLLM, Breeze, Whisper-on-LAN, HF realtime).
-        """
-        import os
-        from reachy_subconscious_expression_app.core.provider_mode import (
-            compute_overall, is_private, load,
-        )
-        state = load()
-        mode = str(state.get("mode") or compute_overall(state.get("features") or {}))
-        return {
-            "enabled": is_private(),
-            "mode": mode,
-            "conversation_backend": (
-                os.environ.get("CONVERSATION_BACKEND") or ""
-            ).strip().lower() or None,
-        }
-
-    @app.post("/control/private", tags=["control"], dependencies=_FAMILY)
-    async def set_private_mode(body: _ListeningBody) -> JSONResponse:
-        """FAMILY. On = onboard defaults. Off = network SaaS/LAN upgrade."""
-        from reachy_subconscious_expression_app.conscious.conv_saas_upgrade_tool import (
-            downgrade_to_onboard, upgrade_to_saas,
-        )
-        from reachy_subconscious_expression_app.core.provider_mode import is_private
-        if body.enabled:
-            result = downgrade_to_onboard()
-        else:
-            result = upgrade_to_saas()
-        return JSONResponse({
-            "ok": True,
-            "enabled": is_private(),
-            **{k: result.get(k) for k in ("mode", "status", "features") if k in result},
-        })
-
-    @app.get("/camera/stream", tags=["control"])
+    @app.get("/camera/stream", tags=["control"], dependencies=_FAMILY)  # issue #67
     async def get_camera_stream() -> dict:
         """Whether the persistent camera stream (JPEG + optional RTSP) is on.
 
         Survives closing the WebUI. The guardian keeps publishing frames while
-        this is enabled; ffmpeg (if installed) serves ``rtsp://<host>:8554/live``.
+        this is enabled; the in-repo publisher serves ``rtsp://<host>:8554/live``.
         """
         from reachy_subconscious_expression_app.behaviours import camera_stream
 
@@ -355,9 +319,10 @@ def register(app) -> None:
         from reachy_subconscious_expression_app.behaviours import listening
 
         if body.enabled and listening.held_by_conversation():
-            # Operator explicitly turned the mic on: drop a stale chat hold
-            # (conscious.alive is not a live turn).
-            listening.PREV_FILE.unlink(missing_ok=True)
+            return JSONResponse(
+                {"ok": False, "error": "wake-word locked while chat is active",
+                 "enabled": False},
+                status_code=409)
         listening.set_enabled(body.enabled)
         return JSONResponse({"ok": True, "enabled": body.enabled})
 

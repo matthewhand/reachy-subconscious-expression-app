@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-https-port="{{ https_port|default(0) }}"{% if demo_mode %} data-demo="on"{% endif %}>
+<html lang="en"{% if demo_mode %} data-demo="on"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -25,6 +25,13 @@
       document.documentElement.setAttribute("data-ui-density", v);
     } catch (e) {
       document.documentElement.setAttribute("data-ui-density", "simple");
+    }
+    try {
+      var tq = new URLSearchParams(location.search).get("theme");
+      var tv = (tq === "light" || tq === "dark") ? tq : "dark";
+      document.documentElement.setAttribute("data-theme", tv);
+    } catch (e3) {
+      document.documentElement.setAttribute("data-theme", "dark");
     }
   })();
   </script>
@@ -55,8 +62,6 @@
     ];
     var EXCLUSIVE = ["puppet", "guard", "avatar"];
     var MQ = "(max-width: 900px)";
-    var MQ_PHONE = "(max-width: 700px)";
-    var MQ_TABLET = "(min-width: 701px) and (max-width: 1100px)";
     function byName(name) {
       for (var i = 0; i < overlays.length; i++) if (overlays[i].name === name) return overlays[i];
       return null;
@@ -67,17 +72,6 @@
     }
     function isCompact() {
       try { return window.matchMedia(MQ).matches; } catch (e) { return false; }
-    }
-    function viewportBand() {
-      try {
-        if (window.matchMedia(MQ_PHONE).matches) return "phone";
-        if (window.matchMedia(MQ_TABLET).matches) return "tablet";
-      } catch (e) {}
-      return "desktop";
-    }
-    function syncViewport() {
-      var band = viewportBand();
-      document.documentElement.setAttribute("data-viewport", band);
     }
     function applyAttr(o, on) {
       document.documentElement.setAttribute(o.attr, on ? "on" : "off");
@@ -111,7 +105,10 @@
       var mode = "active";
       try { mode = new URLSearchParams(location.search).get("mode") || "active"; } catch (e) {}
       if (mode === "guard") return "guard";
-      return "puppet";
+      // Issue #66: a phone's first visit used to default to the Puppet pane,
+      // which covered the Sleep/Modes panel of a sleeping Reachy. No exclusive
+      // pane by default; the mode (Active/Guard) opens its own pane on sync.
+      return "none";
     }
     function paintFocus(name) {
       setFocus(name || "none");
@@ -159,7 +156,6 @@
       applyAttr(o, parseOn(raw, o.def));
     });
     function syncCompactFlag() {
-      syncViewport();
       var compact = isCompact();
       document.documentElement.setAttribute("data-compact", compact ? "on" : "off");
       if (compact) {
@@ -185,12 +181,6 @@
       document.documentElement.setAttribute("data-camera-stream", "on");
     }
     try {
-      var det = localStorage.getItem("reachy-detect-overlay");
-      document.documentElement.setAttribute("data-detect-overlay", det === "off" ? "off" : "on");
-    } catch (e) {
-      document.documentElement.setAttribute("data-detect-overlay", "on");
-    }
-    try {
       var mv = localStorage.getItem("reachy-main-view");
       document.documentElement.setAttribute("data-main-view", mv === "avatar" ? "avatar" : "camera");
     } catch (e) {
@@ -210,67 +200,10 @@
       syncPaneToggles();
     }
     try {
-      [MQ, MQ_PHONE, MQ_TABLET].forEach(function (q) {
-        var mq = window.matchMedia(q);
-        if (mq.addEventListener) mq.addEventListener("change", syncCompactFlag);
-        else if (mq.addListener) mq.addListener(syncCompactFlag);
-      });
+      var mq = window.matchMedia(MQ);
+      if (mq.addEventListener) mq.addEventListener("change", syncCompactFlag);
+      else if (mq.addListener) mq.addListener(syncCompactFlag);
     } catch (e) {}
-  })();
-  </script>
-  <script>
-  /* HTTP from a LAN IP is not a secure context: browsers block getUserMedia.
-     Localhost HTTP is fine. HTTPS :{{ https_port|default(8083) }} is the upgrade. */
-  (function () {
-    var insecure = (location.protocol === "http:" && !window.isSecureContext);
-    window.reachyBrowserMicAllowed = !insecure;
-    if (!insecure) return;
-    document.documentElement.setAttribute("data-insecure-http", "true");
-    var msg = "Browser microphone requires HTTPS. Use the HTTPS link (self-signed certificate — accept the warning once).";
-    function blockGum() {
-      return Promise.reject(new DOMException(msg, "NotAllowedError"));
-    }
-    try {
-      if (navigator.mediaDevices) {
-        navigator.mediaDevices.getUserMedia = blockGum;
-        if (navigator.mediaDevices.webkitGetUserMedia) {
-          navigator.mediaDevices.webkitGetUserMedia = blockGum;
-        }
-      }
-      navigator.getUserMedia = function (_c, _s, err) {
-        if (typeof err === "function") err(new DOMException(msg, "NotAllowedError"));
-      };
-    } catch (e) {}
-    function httpsHref() {
-      var port = document.documentElement.getAttribute("data-https-port") || "0";
-      if (!port || port === "0") return "";
-      try {
-        var u = new URL(location.href);
-        u.protocol = "https:";
-        u.port = port;
-        return u.toString();
-      } catch (e2) { return ""; }
-    }
-    function paint() {
-      var href = httpsHref();
-      var nodes = document.querySelectorAll(
-        "#https-upgrade-link, [data-testid='https-upgrade-banner-link']"
-      );
-      nodes.forEach(function (link) {
-        if (href) {
-          link.href = href;
-          link.removeAttribute("aria-disabled");
-        } else {
-          link.removeAttribute("href");
-          link.setAttribute("aria-disabled", "true");
-        }
-      });
-    }
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", paint);
-    } else {
-      paint();
-    }
   })();
   </script>
 </head>
@@ -335,8 +268,6 @@
     },
     chatEnabled: true,
     chatBusy: false,
-    privateOn: true,
-    privateBusy: false,
     wakeListening: true,
     wakeArmed: [],
     wakeBusy: false,
@@ -434,6 +365,7 @@
     volumeBusy: false,
     wsConnected: false,
     _wsEverOk: false,
+    processingScope: 'cloud',
     /* M75 — always-on top-bar e-stop. Posts the same kill_motors verb the
        signals-tab button uses; the guardian executes it on the motor owner
        thread (no animation). No confirm dialog: this is an e-stop, it must
@@ -448,7 +380,7 @@
         const b = await r.json().catch(() => ({}));
         this.killMsg = (r.ok && b.ok !== false)
           ? (this.wsConnected
-              ? 'E-stop requested · awaiting motors rest · wake/Active clears'
+              ? 'E-stop requested · awaiting motors rest · Re-enable motors to clear'
               : 'E-stop requested · offline — may not run until guardian is up')
           : ('failed: ' + (b.error || r.status || '?'));
         // Prefer error styling until we see motors_at_rest (request ≠ kill confirmed)
@@ -457,6 +389,27 @@
           clearTimeout(this._killPendingT);
           this._killPendingT = setTimeout(() => { this.killPending = false; }, 15000);
         }
+      } catch (e) { this.killMsg = 'failed: ' + e; }
+      finally {
+        this.killBusy = false;
+        setTimeout(() => { this.killMsg = null; }, 20000);
+      }
+    },
+    /* Issue #54 — the e-stop is a sticky latch: wake / Active no longer
+       clear it. This is the explicit operator re-enable. */
+    estopLatched() {
+      try { return !!(this.wsState && this.wsState.guardian && this.wsState.guardian.motor_estop); }
+      catch (e) { return false; }
+    },
+    async enableMotors() {
+      this.killBusy = true; this.killMsg = null;
+      try {
+        const r = await this._fetch('/control/enable_motors', { method: 'POST' });
+        const b = await r.json().catch(() => ({}));
+        this.killMsg = (r.ok && b.ok !== false)
+          ? 'Re-enable requested · motors energise on next move'
+          : ('failed: ' + (b.error || r.status || '?'));
+        this.killPending = false;
       } catch (e) { this.killMsg = 'failed: ' + e; }
       finally {
         this.killBusy = false;
@@ -494,8 +447,21 @@
     wakeArmedSpoken() {
       return (this.wakeArmed || []).map((n) => this.wakeWordSpoken(n));
     },
+    /* Issue #59 — the header strip reflects the LIVE detector, not just the
+       'listening' master switch: never say 'listening' while the guardian
+       reports the wake word disarmed or the e-stop is latched. */
+    wakeLiveNow() {
+      if (!this.wakeListeningShown()) return false;
+      if (this.estopLatched()) return false;
+      const g = this.wsState && this.wsState.guardian;
+      if (g && g.wake_word_armed === false) return false;
+      // Issue #64 — a sleep-locked Reachy ignores wake words, so the strip
+      // must not claim it is listening.
+      if (g && g.sleep_locked === true) return false;
+      return true;
+    },
     wakeListeningText() {
-      if (!this.wakeListeningShown()) return '';
+      if (!this.wakeLiveNow()) return '';
       const words = this.wakeArmedSpoken();
       if (!words.length) return 'listening';
       return 'listening · ' + words.join(', ');
@@ -503,6 +469,10 @@
     wakeListeningTitle() {
       const words = this.wakeArmedSpoken();
       if (!this.wakeListeningShown()) return 'Wake-word off';
+      if (this.estopLatched()) return 'Wake-word off — e-stop latched';
+      const gg = this.wsState && this.wsState.guardian;
+      if (gg && gg.sleep_locked === true) return 'Sleep locked — wake words ignored';
+      if (!this.wakeLiveNow()) return 'Wake-word not armed';
       if (!words.length) return 'Listening for wake words';
       return 'Listening for: ' + words.join(', ');
     },
@@ -548,43 +518,9 @@
     chatLive() {
       const st = this.wsState;
       const c = st && st.conscious;
-      if (c && c.session_id) return true;
+      if (c && (c.alive || c.session_id)) return true;
       const s = ((st && st.signals && st.signals.current_state) || '').toLowerCase();
       return s === 'thinking' || s === 'speaking' || s === 'conversing' || s === 'muted';
-    },
-    async loadPrivate() {
-      try {
-        const r = await this._fetch('/control/private');
-        const j = await r.json().catch(() => ({}));
-        if (r.ok && j.enabled != null) this.privateOn = !!j.enabled;
-      } catch (e) {}
-    },
-    async togglePrivate() {
-      if (this.privateBusy) return;
-      this.privateBusy = true;
-      const next = !this.privateOn;
-      try {
-        const r = await this._fetch('/control/private', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ enabled: next }),
-        });
-        const j = await r.json().catch(() => ({}));
-        if (r.ok && j.ok !== false) {
-          this.privateOn = j.enabled != null ? !!j.enabled : next;
-          this._flashAudio(
-            this.privateOn
-              ? 'Private — on-device'
-              : 'Network — off-device services (LAN or cloud)',
-            true);
-        } else {
-          this._flashAudio(j.error || 'Private toggle failed', false);
-        }
-      } catch (e) {
-        this._flashAudio('Private toggle failed', false);
-      } finally {
-        this.privateBusy = false;
-      }
     },
     async loadChatEnabled() {
       try {
@@ -606,30 +542,7 @@
         const j = await r.json().catch(() => ({}));
         if (r.ok && j.ok !== false) {
           this.chatEnabled = j.enabled != null ? !!j.enabled : next;
-          try {
-            const om = document.querySelector('[data-testid="glance-mode"]');
-            const d = om && window.Alpine && Alpine.$data(om);
-            if (d) d.chatEnabled = this.chatEnabled;
-          } catch (e3) {}
           this._flashAudio(this.chatEnabled ? 'Chat on' : 'Chat off', true);
-          if (this.chatEnabled) {
-            try {
-              const om = document.querySelector('[data-testid="glance-mode"]');
-              const d = om && window.Alpine && Alpine.$data(om);
-              const mode = d && (d.mode || d.liveMode);
-              if (mode === 'active') {
-                const pad = (d && d.padView) || 'animated';
-                const params = new URLSearchParams({
-                  conversation: 'true', reason: 'chat-toggle', pad_view: pad,
-                });
-                await this._fetch('/wake', {
-                  method: 'POST',
-                  headers: { 'content-type': 'application/x-www-form-urlencoded' },
-                  body: params.toString(),
-                });
-              }
-            } catch (e2) {}
-          }
         } else {
           this._flashAudio(j.error || 'Chat toggle failed', false);
         }
@@ -748,6 +661,26 @@
       if (!p) return '';
       const n = (p.name || p.id || '').toString().trim();
       return n;
+    },
+    processingScopeLabel() {
+      const st = this.wsState;
+      const raw = (st && st.header && st.header.processing_scope)
+        || (st && st.processing_scope)
+        || this.processingScope
+        || 'lan';
+      const v = String(raw).toLowerCase();
+      if (v === 'device') return 'Device';
+      if (v === 'lan') return 'LAN';
+      return 'Cloud';
+    },
+    async loadProcessingScope() {
+      try {
+        const r = await this._fetch('/state');
+        const j = await r.json();
+        const v = (j && (j.processing_scope
+          || (j.header && j.header.processing_scope))) || 'lan';
+        this.processingScope = String(v).toLowerCase();
+      } catch (e) { /* keep default */ }
     },
     lastAnnounceText() {
       const ann = this.wsState && this.wsState.signals && this.wsState.signals.last_announce;
@@ -1074,6 +1007,10 @@
           this.wsState = JSON.parse(e.data);
           this.wsConnected = true;
           this._wsEverOk = true;
+          const scope = (this.wsState && this.wsState.header
+            && this.wsState.header.processing_scope)
+            || (this.wsState && this.wsState.processing_scope);
+          if (scope) this.processingScope = String(scope).toLowerCase();
           window.__lastWsState = this.wsState;
           window.dispatchEvent(new CustomEvent('ws-state-update', { detail: this.wsState }));
           const cs = this.wsState && this.wsState.header && this.wsState.header.camera_stream;
@@ -1096,9 +1033,9 @@
       connectWS();
       this.loadVolume();
       this.loadChatEnabled();
-      this.loadPrivate();
       this.loadWakeListening();
       this.loadCameraStream();
+      this.loadProcessingScope();
       try {
         const p = (location.pathname || '').replace(/\/+$/, '') || '/';
         if (p === '/schedule') this.openSchedule();
@@ -1125,11 +1062,14 @@
     <div class="brand" title="Reachy">
       <h1>
         <span class="brand__product">Reachy</span>
+        <span class="brand__scope" data-testid="topbar-processing-scope"
+              :title="'Processing: ' + processingScopeLabel()"
+              x-text="processingScopeLabel()">Cloud</span>
         <span class="brand__rest" x-cloak
               x-show="personaName() || (wsState && wsState.signals && wsState.signals.current_state)">
           <span class="brand__persona" x-text="personaName() || '—'"></span>
           <span class="brand__listen" data-testid="brand-listening"
-                x-show="wakeListeningShown()" x-cloak
+                x-show="wakeLiveNow()" x-cloak
                 :title="wakeListeningTitle()"
                 x-text="wakeListeningText()">listening</span>
         </span>
@@ -1165,11 +1105,6 @@
       <script defer src="/static/topbar_thumb.js"></script>
       {% endif %}
       {# Home — Operating Mode (tabless shell; always one click away). #}
-      <a id="https-upgrade-link" class="https-upgrade" data-testid="https-upgrade-link"
-         {% if https_port|default(0) %}href="https://{{ (request.headers.get('host') or 'localhost').split(':')[0] }}:{{ https_port }}{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}"{% endif %}
-         title="Open HTTPS. Browser mic is off on HTTP. Self-signed certificate — your browser will warn; accept it once.">
-        HTTPS
-      </a>
       <a :href="_url('/glance')" href="/glance" class="btn topbar-icon-btn{{ ' active' if page == 'glance' else '' }}"
          data-testid="topbar-home"
          title="Operating Mode — Sleep / Active / Guard / Puppet (keys 1–4)"
@@ -1361,20 +1296,13 @@
          aria-label="Lab — experimental pages">
         <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></svg>
       </a>
-      <button type="button" class="btn topbar-icon-btn btn--icon topbar-private-btn"
-              data-testid="topbar-private"
-              :disabled="privateBusy"
-              :aria-busy="privateBusy ? 'true' : 'false'"
-              :aria-pressed="privateOn ? 'true' : 'false'"
-              :class="{ 'topbar-icon-btn--off': !privateOn }"
-              :title="privateOn
-                ? 'Private on — inference on this robot. Click to use network services off-device (LAN or cloud).'
-                : 'Private off — LLM/TTS/STT via hosts off this robot. Click for on-device only.'"
-              @click="togglePrivate()">
-        <svg class="hud-icon" x-show="privateOn" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-        <svg class="hud-icon" x-show="!privateOn" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/><path d="M2 2l20 20"/></svg>
-        <span class="topbar-private-label">Private</span>
-      </button>
+      <!-- Active Stack Indicator: Local LAN vs Cloud Hugging Face -->
+      <a :href="_url('/status')" href="/status" class="topbar-stack-badge"
+         data-testid="topbar-active-stack"
+         title="{{ (active_stack.label if active_stack else '') ~ ' · ' ~ (active_stack.description if active_stack else '') }}"
+         style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; text-decoration: none; margin-right: 4px; height: 26px; {% if active_stack and active_stack.is_local %}background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.35);{% else %}background: rgba(59, 130, 246, 0.15); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.35);{% endif %}">
+        <span>{{ (active_stack.badge if active_stack and active_stack.badge else 'AI Stack') }}</span>
+      </a>
 
       {# /status — connected services attempt status & latency #}
       <a :href="_url('/status')" href="/status" class="btn topbar-icon-btn{{ ' active' if page == 'status' else '' }}"
@@ -1410,6 +1338,12 @@
         <span class="estop-label-full" x-text="killBusy ? '…' : 'E-STOP'"></span>
         <span class="estop-label-short" aria-hidden="true" x-text="killBusy ? '…' : 'E-STOP'"></span>
       </button>
+      <button type="button" class="btn"
+              data-testid="topbar-enable-motors"
+              x-show="estopLatched()" x-cloak
+              :disabled="killBusy"
+              @click="enableMotors()"
+              title="Lift the e-stop latch (wake / Active do not)">Re-enable motors</button>
       <span class="estop-msg" role="status" aria-live="assertive"
             x-show="killMsg" x-cloak x-text="killMsg"
             :class="(killMsg && (killMsg.indexOf('fail') >= 0 || killMsg.indexOf('offline') >= 0 || killPending)) ? 'estop-msg--err' : 'estop-msg--ok'"></span>
@@ -1462,21 +1396,10 @@
       </template>
       <template x-if="motorsAtRestChip()">
         <span class="chip chip--estop" data-testid="topbar-estop-latch"
-              title="Motors de-energized (e-stop or nap) — wake or Active re-energizes">motors off</span>
+              :title="estopLatched() ? 'E-stop latched — Re-enable motors to clear' : 'Motors de-energized (nap / Statue rest) — wake, wave or Active re-energizes'">motors off</span>
       </template>
     </div>
   </header>
-  {% if demo_mode %}
-  <p class="demo-banner" data-testid="demo-banner" role="status">
-    <strong>DEMO</strong> — mocked robot, no hardware. Sleep / Guard / Chat stay in this process.
-  </p>
-  {% endif %}
-  <p class="https-upgrade-banner" id="https-upgrade-banner" data-testid="https-upgrade-banner" role="status">
-    Browser microphone is <strong>off</strong> on HTTP.
-    <a class="https-upgrade-banner__go" data-testid="https-upgrade-banner-link"
-       {% if https_port|default(0) %}href="https://{{ (request.headers.get('host') or 'localhost').split(':')[0] }}:{{ https_port }}{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}"{% endif %}>Open HTTPS</a>
-    — your browser will warn about a <strong>self-signed certificate</strong>; accept it once.
-  </p>
 
   {# Persistent overview strip — routing + state + sound on every page. #}
   {% include "_overview_strip.html" %}
@@ -1500,6 +1423,7 @@
   </nav>
   {% endif %}
 
+{% if demo_mode %}{% include "_demo_banner.html" %}{% endif %}
   <main id="main-content" tabindex="-1">
     {% block content %}{% endblock %}
   </main>

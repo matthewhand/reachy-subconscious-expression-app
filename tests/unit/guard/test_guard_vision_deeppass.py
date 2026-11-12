@@ -68,7 +68,7 @@ def client():
 @pytest.fixture
 def lan_client():
     """LAN-shaped client IP so the loopback bypass doesn't short-circuit auth."""
-    return TestClient(server.app, client=("10.0.0.5", 12345))
+    return TestClient(server.app, client=("192.0.2.5", 12345))
 
 
 @pytest.fixture
@@ -99,7 +99,7 @@ def _write_env(p: Path, mapping: dict) -> None:
 
 def _configure(env_file: Path, *, key=SECRET, enabled=True):
     m = {
-        "VISION_LLM_URL": "http://endpoint.local/v1",
+        "VISION_LLM_URL": "http://endpoint.lan/v1",
         "VISION_LLM_MODEL": "llava",
         "VISION_LLM_ENABLED": "on" if enabled else "off",
     }
@@ -312,7 +312,7 @@ def test_verify_builds_correct_request_and_parses_verdict(clean_family, env_file
     assert v.labels == ["person", "dog"]
     assert v.description == "a person and a dog"
     # request shape
-    assert captured["url"] == "http://endpoint.local/v1/chat/completions"
+    assert captured["url"] == "http://endpoint.lan/v1/chat/completions"
     assert captured["headers"]["Authorization"] == f"Bearer {SECRET}"
     assert captured["json"]["model"] == "llava"
     assert captured["json"]["messages"][0]["content"][1]["image_url"]["url"].startswith(
@@ -411,6 +411,38 @@ def test_enable_toggle_off_disables_even_with_url_model(clean_family, env_file):
     _write_env(env_file, {"VISION_LLM_URL": "http://x/v1", "VISION_LLM_MODEL": "llava",
                           "VISION_LLM_ENABLED": "off"})
     assert vl.VisionLLMClient().is_configured() is False
+
+
+def test_enabled_cloud_url_blocked_under_lan_scope(
+    clean_family, env_file, monkeypatch, tmp_path,
+):
+    from reachy_subconscious_expression_app.core import processing_scope as ps
+    from reachy_subconscious_expression_app.core import user_settings as us
+
+    monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    ps.set_scope("lan")
+    _write_env(env_file, {
+        "VISION_LLM_URL": "https://api.openai.com/v1",
+        "VISION_LLM_MODEL": "gpt-4o-mini",
+        "VISION_LLM_ENABLED": "on",
+    })
+    posted = []
+
+    def _post(*a, **k):
+        posted.append((a, k))
+        raise AssertionError("lan scope must not POST a cloud vision model")
+
+    import httpx
+    monkeypatch.setattr(httpx, "post", _post)
+    c = vl.VisionLLMClient()
+    assert c.is_configured() is False
+    assert c.verify(b"\xff\xd8\xffframe") is None
+    assert posted == []
+    us._cache["key"] = None
+    us._cache["data"] = {}
 
 
 # ===========================================================================
@@ -659,7 +691,7 @@ def test_settings_panel_prepopulates_and_hides_key(client, clean_family, env_fil
     _configure(env_file)
     r = client.get("/settings")
     assert r.status_code == 200
-    assert 'value="http://endpoint.local/v1"' in r.text
+    assert 'value="http://endpoint.lan/v1"' in r.text
     assert 'value="llava"' in r.text
     assert 'data-testid="vision-llm-configured"' in r.text
     # secret canary: the key is NEVER in the page; only the last-4 hint shows
@@ -671,7 +703,7 @@ def test_settings_panel_prepopulates_and_hides_key(client, clean_family, env_fil
 
 def test_save_roundtrips_to_env_file(client, clean_family, env_file):
     r = client.post("/settings/vision_llm/save", json={
-        "url": "http://saved.local/v1", "model": "qwen2-vl",
+        "url": "http://saved.lan/v1", "model": "qwen2-vl",
         "key": SECRET, "enabled": True,
     })
     assert r.status_code == 200, r.text
@@ -682,7 +714,7 @@ def test_save_roundtrips_to_env_file(client, clean_family, env_file):
     assert body["key_set"] is True
     assert body["key_last4"] == SECRET[-4:]
     stored = creds.read_env_file(env_file)
-    assert stored["VISION_LLM_URL"] == "http://saved.local/v1"
+    assert stored["VISION_LLM_URL"] == "http://saved.lan/v1"
     assert stored["VISION_LLM_MODEL"] == "qwen2-vl"
     assert stored["VISION_LLM_KEY"] == SECRET
     assert stored["VISION_LLM_ENABLED"] == "on"
@@ -692,7 +724,7 @@ def test_save_roundtrips_to_env_file(client, clean_family, env_file):
 def test_save_blank_key_keeps_secret(client, clean_family, env_file):
     _configure(env_file)
     r = client.post("/settings/vision_llm/save", json={
-        "url": "http://new.local/v1", "model": "llava", "key": "", "enabled": True,
+        "url": "http://new.lan/v1", "model": "llava", "key": "", "enabled": True,
     })
     assert r.json()["ok"] is True
     assert creds.read_env_file(env_file)["VISION_LLM_KEY"] == SECRET

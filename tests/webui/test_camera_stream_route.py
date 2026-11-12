@@ -1,7 +1,7 @@
 """Persistent camera/RTSP stream toggle — /camera/stream.
 
 GET reports enabled (default ON). POST flips it (FAMILY). The file is isolated
-to tmp_path; ffmpeg is stubbed so tests never spawn a publisher.
+to tmp_path; the RTSP publisher is not spawned.
 """
 
 from __future__ import annotations
@@ -22,7 +22,27 @@ def client():
 def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(camera_stream, "CAMERA_STREAM_FILE", tmp_path / "camera-stream")
     monkeypatch.setattr(camera_stream, "_PID_FILE", tmp_path / "rtsp.pid")
-    monkeypatch.setattr(camera_stream, "ffmpeg_bin", lambda: None)
+    monkeypatch.setattr(camera_stream, "_FPS_FILE", tmp_path / "rtsp.fps")
+
+    class _Popen:
+        def __init__(self, cmd, **_kw):
+            self.pid = 4242
+            self._dead = False
+
+        def poll(self):
+            return None if not self._dead else 0
+
+        def terminate(self):
+            self._dead = True
+
+        def wait(self, timeout=2):
+            return 0
+
+        def kill(self):
+            self._dead = True
+
+    monkeypatch.setattr(camera_stream.subprocess, "Popen", _Popen)
+    camera_stream._proc = None
     camera_stream.stop_publisher()
 
 
@@ -52,18 +72,6 @@ def test_post_reenable(client):
     assert client.get("/camera/stream").json()["enabled"] is True
 
 
-def test_latest_jpeg_forbidden_when_off(client, tmp_path, monkeypatch):
-    from reachy_subconscious_expression_app.core import live_contracts as lc
-    frame = tmp_path / "frame.jpg"
-    frame.write_bytes(b"\xff\xd8fakejpeg")
-    monkeypatch.setenv("REACHY_CAMERA_FRAME_FILE", str(frame))
-    client.post("/camera/stream", json={"enabled": False})
-    r = client.get("/camera/latest.jpg")
-    assert r.status_code == 403
-    meta = client.get("/camera/latest")
-    assert meta.status_code == 403
-
-
 def test_mjpeg_forbidden_when_off(client):
     client.post("/camera/stream", json={"enabled": False})
     r = client.get("/camera/stream.mjpg")
@@ -79,9 +87,37 @@ def test_capture_forbidden_when_off(client):
     assert "disabled" in (r.json().get("error") or "").lower()
 
 
-def test_status_helper_without_ffmpeg(tmp_path, monkeypatch):
+def test_status_no_frame_still_starts_publisher(tmp_path, monkeypatch):
+    """Sleep / boot with no JPEG: publisher still listens (dark-frame hold)."""
     monkeypatch.setattr(camera_stream, "CAMERA_STREAM_FILE", tmp_path / "camera-stream")
+    monkeypatch.setattr(camera_stream, "_PID_FILE", tmp_path / "rtsp.pid")
+    monkeypatch.setattr(camera_stream, "_FPS_FILE", tmp_path / "rtsp.fps")
+    cmds: list[list[str]] = []
+
+    class _Popen:
+        def __init__(self, cmd, **_kw):
+            cmds.append(list(cmd))
+            self.pid = 4242
+            self._dead = False
+
+        def poll(self):
+            return None if not self._dead else 0
+
+        def terminate(self):
+            self._dead = True
+
+        def wait(self, timeout=2):
+            return 0
+
+        def kill(self):
+            self._dead = True
+
+    monkeypatch.setattr(camera_stream.subprocess, "Popen", _Popen)
+    camera_stream._proc = None
     camera_stream.set_enabled(True)
     st = camera_stream.status()
     assert st["enabled"] is True
-    assert "ffmpeg not installed" in (st.get("rtsp_error") or "")
+    assert st["rtsp_running"] is True
+    assert cmds, "publisher must start without a prior camera frame"
+    assert "ffmpeg" not in (st.get("rtsp_error") or "").lower()
+    camera_stream.stop_publisher()

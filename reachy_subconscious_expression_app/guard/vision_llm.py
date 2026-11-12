@@ -340,8 +340,18 @@ class VisionLLMClient:
         """
         if not is_enabled():
             return False
-        return bool(resolve_env(VISION_LLM_URL_ENV)
-                    and resolve_env(VISION_LLM_MODEL_ENV))
+        url = resolve_env(VISION_LLM_URL_ENV)
+        model = resolve_env(VISION_LLM_MODEL_ENV)
+        if not (url and model):
+            return False
+        try:
+            from ..core.processing_scope import vision_request_allowed
+            if not vision_request_allowed(url, model):
+                return False
+        except Exception:
+            # Fail closed: cannot confirm the current processing scope.
+            return False
+        return True
 
     def status(self) -> dict:
         """Effective config for the Settings panel.
@@ -432,6 +442,19 @@ class VisionLLMClient:
         url = resolve_env(VISION_LLM_URL_ENV).rstrip("/")
         model = resolve_env(VISION_LLM_MODEL_ENV)
         key = resolve_env(VISION_LLM_KEY_ENV)
+        try:
+            from ..core.processing_scope import vision_request_allowed
+            if not vision_request_allowed(url, model):
+                log.error(
+                    "guard.vision_llm: refuse model=%s under processing scope",
+                    model,
+                )
+                return None
+        except Exception:
+            log.error(
+                "guard.vision_llm: scope check failed; fail-closed (no request)"
+            )
+            return None
 
         try:
             import httpx

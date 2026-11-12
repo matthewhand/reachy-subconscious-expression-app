@@ -1,12 +1,10 @@
-# Public demo: WebUI + mocked robot. No guardian, no motors.
 FROM python:3.12-slim
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY reachy_subconscious_expression_app ./reachy_subconscious_expression_app
 RUN pip install --no-cache-dir .
-ENV REACHY_DEMO=1 \
-    REACHY_AUTH_MODE=off \
-    REACHY_INTEGRATIONS_DISABLED=1 \
-    WEBUI_TLS_PORT=0
+USER 10001
 EXPOSE 8082
-CMD ["python", "-m", "reachy_subconscious_expression_app.webui", "--demo", "--host", "0.0.0.0", "--port", "8082"]
+ENV REACHY_DEMO=1
+ENTRYPOINT ["python", "-m", "reachy_subconscious_expression_app.webui", "--demo"]
+CMD ["--host", "0.0.0.0", "--port", "8082"]

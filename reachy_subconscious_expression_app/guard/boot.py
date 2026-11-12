@@ -1,9 +1,13 @@
 """On-boot mode — what the robot does after it powers on.
 
-Four modes (persisted as a tiny single-word file in the state dir):
+Five modes (persisted as a tiny single-word file in the state dir):
 
-  * ``awake`` — energised + idle + wake-word armed. The historical default;
-    the guardian's StateMachine boots into IDLE and nothing extra happens.
+  * ``statue`` — energised and standing still, NO auto-chat on boot: the
+    guardian waits in Statue with the camera wave detector running and the
+    wake-word armed; a wave or a wake-word greets and starts chat, and when the
+    chat ends it returns to Statue (issue #48). The default.
+  * ``awake`` — energised + idle and a conversation auto-started on boot (the
+    pre-#48 behaviour).
   * ``guard`` — once the subconscious has energised the motors, enter guard
     mode (the watchful patrol). A sentry that survives a power-cycle while the
     operator is away. This is the old "guard-on-boot ON" behaviour.
@@ -14,9 +18,9 @@ Four modes (persisted as a tiny single-word file in the state dir):
     deaf — it won't respond to a wake-word at all. Only the dashboard
     (Wake / the Listening toggle) can bring it back.
 
-Default ``disabled`` (a missing/malformed file) — a fresh boot powers on silent
-and deaf rather than surprising the room; the operator opts into a more-active
-mode from the dashboard. The guardian reads :func:`mode` at startup. The WebUI
+Default ``statue`` (a missing/malformed file) — a fresh boot stands still and
+waits to be waved at or called by name, rather than talking at the room
+(issue #48 amendment; previously ``disabled``). The guardian reads :func:`mode` at startup. The WebUI
 exposes it as the "On boot" select (``GET``/``POST /boot_mode``).
 
 Back-compat: this used to be a boolean ``guard-on-boot`` on/off file consumed
@@ -42,21 +46,22 @@ log = logging.getLogger("guard.boot")
 GUARD_ON_BOOT_FILE: Path = persistent_path("REACHY_GUARD_ON_BOOT_FILE", "guard-on-boot")
 
 # Order = the dashboard dropdown order (most-passive → most-active).
-VALID_MODES: tuple[str, ...] = ("disabled", "sleep", "awake", "guard")
-# Safe default when no boot mode has been chosen (missing/garbage file): power
-# on silent + deaf so the robot never surprises the room on a fresh boot. An
-# operator opts into a more-active mode explicitly from the dashboard.
-DEFAULT_MODE = "disabled"
+VALID_MODES: tuple[str, ...] = ("disabled", "sleep", "statue", "awake", "guard")
+# Default when no boot mode has been chosen (missing/garbage file): Statue —
+# motors up but still, no chat until someone waves or says a wake-word, so the
+# robot never starts talking at the room on its own (issue #48).
+DEFAULT_MODE = "statue"
 
 # Legacy boolean truthy tokens that mean "guard on boot" (pre-tri-state files).
 _LEGACY_GUARD_TOKENS = frozenset({"on", "1", "true", "yes"})
 
 
 def mode() -> str:
-    """The on-boot mode: ``"disabled"`` | ``"sleep"`` | ``"awake"`` | ``"guard"``.
+    """The on-boot mode: ``"disabled"`` | ``"sleep"`` | ``"statue"`` |
+    ``"awake"`` | ``"guard"``.
 
-    Default ``"disabled"`` for a missing/malformed file (powers on silent +
-    deaf). Every explicit token is handled so it always round-trips; legacy
+    Default ``"statue"`` for a missing/malformed file (stands still, waits for
+    a wave or wake-word). Every explicit token is handled so it always round-trips; legacy
     on/off files migrate transparently: ``on``/``1``/``true``/``yes`` →
     ``guard``, ``off`` → ``awake`` (the old "boot normally")."""
     try:
@@ -72,6 +77,8 @@ def mode() -> str:
         return "guard"
     if raw == "sleep":
         return "sleep"
+    if raw == "statue":
+        return "statue"
     if raw in ("awake", "off"):  # explicit awake, or legacy 'off' = boot normally
         return "awake"
     return DEFAULT_MODE  # missing handled above; anything unrecognised → default
@@ -105,6 +112,14 @@ def enabled() -> bool:
 
 
 def set_enabled(value: bool) -> None:
-    """Back-compat setter: ``True`` → boot ``guard``; ``False`` → boot
-    ``awake`` (the historical "off" = a normal energised boot)."""
-    set_mode("guard" if value else "awake")
+    """Back-compat setter: ``True`` → boot ``guard``; ``False`` → the default
+    boot mode (``statue``).
+
+    Issue #56 (C14): "off" used to write ``awake`` (auto-chat on boot), so
+    toggling Guard-on-boot on and off again silently changed the boot mode
+    away from the Statue default. Turning it off when guard is not the
+    current boot mode leaves the chosen mode alone."""
+    if value:
+        set_mode("guard")
+    elif mode() == "guard":
+        set_mode(DEFAULT_MODE)

@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg: #0f1115;
   --bg-2: #161922;
   --bg-3: #1e2230;
@@ -30,6 +31,26 @@
   --state-animating: #a78bfa;
   --state-blocked: var(--blocked);
   --state-error: var(--blocked);
+}
+:root[data-theme=light] {
+  color-scheme: light;
+  --bg: #f3f3f8;
+  --bg-2: #e9e9f1;
+  --bg-3: #ffffff;
+  --fg: #14151f;
+  --muted: #5a5e78;
+  --accent: #d9700f;
+  --accent-dim: #f3d4b0;
+  --ok: #15803d;
+  --ok-dim: #c7ebd0;
+  --warn: #b45309;
+  --wip: #b45309;
+  --todo: #8a8ea6;
+  --blocked: #d62645;
+  --blocked-dim: #f4c9cf;
+  --border: #d6d8e5;
+  --info: #1f5fd6;
+  --info-dim: #d5e3f8;
 }
 * { box-sizing: border-box; }
 html, body {
@@ -1090,46 +1111,22 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 }
 .modal-card--wide { max-width: 960px; }
 .schedule-modal-overlay { align-items: flex-start; padding: 24px 12px; }
+@media (max-width: 600px) {
+  .schedule-modal-overlay { padding: 8px 6px; }
+}
 .schedule-modal {
   max-width: min(1100px, 96vw);
   width: 96vw;
   max-height: 92vh;
+  overflow-x: hidden;
 }
 .schedule-modal .rh-wrap { margin-top: 8px; }
 .schedule-modal .rh-panel { position: static; }
-.btn--icon,
-[data-testid="toggle-wakeword"],
-[data-testid="toggle-chat"],
-[data-testid="toggle-sfx"],
-[data-testid="toggle-object-detection"],
-[data-testid="toggle-webcam"],
-[data-testid="express-fire-btn"],
-[data-testid="express-preview-btn"] {
+[data-testid="toggle-wakeword"] {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-.topbar-private-label {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-html[data-stage="kiosk"] .topbar-private-label {
-  font-size: 10px;
-}
-
-.btn--icon .hud-icon,
-[data-testid="toggle-wakeword"] .hud-icon,
-[data-testid="toggle-chat"] .hud-icon,
-[data-testid="toggle-sfx"] .hud-icon,
-[data-testid="toggle-object-detection"] .hud-icon,
-[data-testid="toggle-webcam"] .hud-icon,
-[data-testid="express-fire-btn"] .hud-icon,
-[data-testid="express-preview-btn"] .hud-icon {
-  width: 18px;
-  height: 18px;
-  flex: 0 0 auto;
+  gap: 8px;
+  white-space: nowrap; /* short state label only; full list is in title/aria-label */
 }
 .modal-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -1549,11 +1546,8 @@ html[data-detect-overlay="off"] .glance-detect-overlay { display: none; }
 .r3d-panel--poster .glance-stage__poster {
   display: block;
 }
-html[data-camera-stream="off"] .glance-stage__poster,
-html[data-camera-stream="off"] .glance-stage__poster.glance-stage__poster--on,
-html[data-ui-density="simple"][data-stage="kiosk"][data-camera-stream="off"] .glance-stage__poster {
+html[data-camera-stream="off"] .glance-stage__poster {
   display: none !important;
-  visibility: hidden !important;
 }
 .glance-camera {
   position: absolute;
@@ -1848,6 +1842,73 @@ select.setting-control {
   /* native select padding is uneven; keep height floor */
   min-height: 44px;
 }
+.setting-radios {
+  flex: 1 1 100%;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+.setting-radios legend {
+  padding: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.setting-radio {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 0;
+  cursor: pointer;
+  max-width: 100%;
+}
+.setting-radio input[type="radio"] {
+  margin-top: 4px;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  accent-color: var(--accent, #3d6ea8);
+}
+.setting-radio__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.setting-radio__label {
+  font-size: 14px;
+  color: var(--fg);
+}
+.setting-radio__help {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.setting-radio__cue {
+  border: 0;
+  margin: 6px 0 0;
+  padding: 0;
+  min-width: 0;
+}
+.setting-radio__cue legend {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 0;
+  margin: 0 0 2px;
+}
+.setting-radio__cue-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 10px 0 0;
+  font-size: 13px;
+}
 
 /* ---------- mobile breakpoint (M50 polish) ---------- */
 /* Single small-viewport rule. Desktop layout untouched.
@@ -2024,62 +2085,6 @@ select.setting-control {
 }
 
 
-/* HTTP LAN is not a secure context: hide browser-mic controls, show HTTPS upgrade. */
-.https-upgrade,
-.https-upgrade-banner {
-  display: none;
-}
-html[data-insecure-http] .https-upgrade {
-  display: inline-flex;
-  align-items: center;
-  align-self: center;
-  margin-left: 6px;
-  padding: 4px 9px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--ok, #84d68a) 55%, var(--border));
-  background: rgba(132, 214, 138, 0.12);
-  color: var(--ok, #84d68a);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-decoration: none;
-  line-height: 1.2;
-}
-html[data-insecure-http] .https-upgrade:hover {
-  background: rgba(132, 214, 138, 0.22);
-}
-html[data-insecure-http] .https-upgrade[aria-disabled="true"] {
-  opacity: 0.5;
-  pointer-events: none;
-}
-html[data-insecure-http] .https-upgrade-banner {
-  display: block;
-  margin: 0;
-  padding: 7px 18px;
-  border-bottom: 1px solid color-mix(in srgb, var(--wip, #e6c07b) 35%, var(--border));
-  background: rgba(230, 192, 123, 0.12);
-  color: var(--wip, #e6c07b);
-  font-size: 12px;
-  line-height: 1.4;
-}
-.https-upgrade-banner__go {
-  color: inherit;
-  font-weight: 700;
-}
-html[data-insecure-http] [data-browser-mic] {
-  display: none !important;
-}
-.demo-banner {
-  display: block;
-  margin: 0;
-  padding: 7px 18px;
-  border-bottom: 1px solid color-mix(in srgb, var(--ember, var(--accent)) 40%, var(--border));
-  background: rgba(255, 184, 108, 0.14);
-  color: var(--ember, var(--accent));
-  font-size: 12px;
-  line-height: 1.4;
-}
-
 /* ========== feat/webui-makeover spike 2 — HUD console navbar ==========
    Robot hardware chrome: one ~60px row, three islands.
    No Alpine/e-stop/testid contract changes. */
@@ -2168,6 +2173,19 @@ header.hud-bar .topbar-actions {
 .hud-bar .brand__product {
   color: var(--ember, var(--accent));
   letter-spacing: 0.04em;
+}
+.hud-bar .brand__scope {
+  display: inline-block;
+  margin-left: 0.3em;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  text-transform: lowercase;
+  vertical-align: 1px;
 }
 .hud-bar .brand__rest {
   font-size: 11px;
@@ -4418,105 +4436,6 @@ html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlays
 html:not([data-stage="kiosk"]) .sensor-strip__dock-btns,
 html:not([data-stage="kiosk"]) .sensor-strip__dock-volume { display: none; }
 
-/* Viewport bands: phone / tablet / desktop (see data-viewport on <html>). */
-.kiosk-swipe-dots { display: none; }
-
-/* Phone kiosk: swipe full-bleed pages. No always-on pane-edge expanders. */
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
-  display: flex;
-  flex-direction: row;
-  align-items: stretch;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scroll-snap-type: x mandatory;
-  scroll-behavior: smooth;
-  -webkit-overflow-scrolling: touch;
-  grid-template-columns: none;
-  grid-template-rows: none;
-  grid-template-areas: none;
-  height: calc(100dvh - 56px);
-  min-height: calc(100dvh - 56px);
-  --kiosk-left: 0px;
-  --kiosk-right: 0px;
-  --kiosk-sensors: 0px;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .glance-stage,
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-card,
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
-  flex: 0 0 100%;
-  width: 100%;
-  min-width: 100%;
-  max-width: 100%;
-  height: 100%;
-  min-height: 100%;
-  scroll-snap-align: start;
-  scroll-snap-stop: always;
-  overflow-x: hidden;
-  overflow-y: auto;
-  grid-area: unset;
-  position: relative;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"][data-overlay-modes="off"] .mode-card {
-  display: flex !important;
-  visibility: visible !important;
-  pointer-events: auto !important;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"][data-overlay-sensors="off"] .sensor-strip {
-  display: grid !important;
-  visibility: visible !important;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .glance-stage { order: 1; }
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-card {
-  order: 2;
-  flex-direction: column;
-  padding: 10px 12px 56px;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
-  order: 3;
-  display: grid !important;
-  padding: 8px 10px 56px;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .pane-edge,
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .view-swap,
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlays"] {
-  display: none !important;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .kiosk-swipe-dots {
-  display: flex;
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 10px;
-  z-index: 30;
-  justify-content: center;
-  gap: 8px;
-  pointer-events: none;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .kiosk-swipe-dots__btn {
-  pointer-events: auto;
-  min-width: 44px;
-  min-height: 32px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: rgba(18, 21, 30, 0.82);
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .kiosk-swipe-dots__btn[aria-current="true"] {
-  color: var(--fg);
-  border-color: color-mix(in srgb, var(--ember, var(--accent)) 55%, var(--border));
-  background: color-mix(in srgb, var(--ember, var(--accent)) 18%, rgba(18, 21, 30, 0.9));
-}
-
-/* Tablet kiosk: keep edge expanders, narrower rails. */
-html[data-viewport="tablet"][data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
-  --kiosk-rail: 280px;
-  --kiosk-sensors: 120px;
-}
-
 /* ========== HUD agreed 27 Aug — Simple + Operate same chrome ========== */
 .brand__listen {
   font-family: var(--mono);
@@ -4639,7 +4558,7 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__pose {
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-card > div:has([data-testid="toggle-sfx"]) {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   margin-bottom: 6px !important;
 }
@@ -4755,3 +4674,93 @@ html[data-ui-density="simple"][data-stage="kiosk"] .r3d-overlay.r3d-failed {
   display: none;
 }
 nav.subnav::-webkit-scrollbar, .mode-tabs::-webkit-scrollbar { display: none; } nav.subnav, .mode-tabs { scrollbar-width: none; }
+
+/* Issue #66: a feature toggle (Chat gate, Webcam stream) must not look like the
+   selected lifecycle mode. Mode buttons keep ``btn--primary``; toggles show a
+   small on/off state instead. */
+.btn--toggle { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.btn--toggle .tog-state {
+  font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 1px 6px; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--muted);
+}
+.btn--toggle[aria-pressed="true"] .tog-state {
+  color: var(--ok, #6ee7a8); border-color: color-mix(in srgb, var(--ok, #6ee7a8) 55%, var(--border));
+}
+
+/* Issue #66 — phone layout (<= 700px): the kiosk's side rail (148px at <=900px)
+   was narrower than the mode card's own controls, so the Sleep/Chat/Webcam
+   and Statue/Animated/Guard buttons were cut off. Stack instead: camera, then
+   the full-width mode card, then the sensor strip; the page scrolls. */
+@media (max-width: 700px) {
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(140px, 26vh) auto auto;
+    grid-template-areas:
+      "camera"
+      "modes"
+      "sensors";
+    height: auto;
+    min-height: calc(100vh - 64px);
+    overflow: visible;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
+    border-left: 0;
+    border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+    overflow: visible;
+    max-height: none;
+    padding: 10px 10px 18px;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar .view-slot--side {
+    width: 96px; height: 96px; min-height: 96px; max-height: 96px;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card .btn {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge { display: none !important; }
+  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip { min-width: 0; }
+}
+
+/* Issue #66 — phone header (<= 600px): two stacked rows (identity, then
+   controls) instead of squeezing the brand to 18px ("Reac") beside a 446px
+   island. Specificity matches the density rules above so it wins. */
+@media (max-width: 600px) {
+  html[data-ui-density] header.hud-bar,
+  html:not([data-ui-density]) body[data-ui-density] header.hud-bar {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    height: auto;
+    min-width: 0;
+  }
+  html[data-ui-density] header.hud-bar .hud-island--id,
+  html:not([data-ui-density]) body[data-ui-density] header.hud-bar .hud-island--id {
+    grid-column: 1; grid-row: 1; justify-self: stretch; min-width: 0; max-width: 100%;
+  }
+  html[data-ui-density] header.hud-bar .hud-island--safety,
+  html:not([data-ui-density]) body[data-ui-density] header.hud-bar .hud-island--safety {
+    grid-column: 1; grid-row: 2; justify-self: stretch;
+    flex-wrap: wrap; justify-content: space-between; min-width: 0; max-width: 100%;
+  }
+  html[data-ui-density] header.hud-bar .hud-island--sound,
+  html:not([data-ui-density]) body[data-ui-density] header.hud-bar .hud-island--sound {
+    grid-column: 1; grid-row: 3; justify-self: stretch;
+  }
+  html[data-ui-density] header.hud-bar .brand,
+  html[data-ui-density] header.hud-bar .brand h1 { min-width: 0; max-width: 100%; }
+  html .puppet-overlay.puppet-slideout,
+  html [data-testid="panel-puppet"].puppet-slideout { top: 150px; }
+}
+
+/* Issue #66 — the side panel is taller than the viewport on a laptop: keep a
+   visible thin scrollbar and bottom padding so the last line is never cut off
+   under the sensor strip without a hint that it scrolls. */
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
+  scrollbar-width: thin;
+  padding-bottom: 36px;
+  scroll-padding-bottom: 36px;
+}

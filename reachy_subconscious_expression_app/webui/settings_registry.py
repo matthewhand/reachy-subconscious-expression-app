@@ -26,8 +26,63 @@ files.
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Optional
+
+
+def as_bool(value: Any) -> bool:
+    """Parse a JSON/form bool. ``bool(\"false\")`` is True in Python — never
+    use that. Accept real bools plus the usual true/false strings and 0/1."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(int(value))
+    if isinstance(value, str):
+        token = value.strip().lower()
+        if token in ("true", "1", "yes", "on"):
+            return True
+        if token in ("false", "0", "no", "off"):
+            return False
+    raise ValueError(f"expected true/false, got {value!r}")
+
+
+def coerce_fields(
+    fields: list["Field"], body: dict
+) -> tuple[Optional[dict], str]:
+    """Validate ``body`` against declared fields. Returns ``(cleaned, \"\")``
+    or ``(None, error)``. Extra keys are left for the setter (some settings
+    accept API-only keys that are not on the Settings card)."""
+    if not isinstance(body, dict):
+        return None, "expected a JSON object"
+    cleaned = dict(body)
+    for spec in fields:
+        if spec.name not in cleaned:
+            continue
+        raw = cleaned[spec.name]
+        if spec.type == "bool":
+            try:
+                cleaned[spec.name] = as_bool(raw)
+            except ValueError as exc:
+                return None, str(exc)
+        elif spec.type == "number":
+            try:
+                num = float(raw)
+            except (TypeError, ValueError):
+                return None, f"{spec.name} must be a number"
+            if not math.isfinite(num):
+                return None, f"{spec.name} must be a finite number"
+            if spec.min is not None and num < spec.min:
+                return None, f"{spec.name} must be >= {spec.min}"
+            if spec.max is not None and num > spec.max:
+                return None, f"{spec.name} must be <= {spec.max}"
+            cleaned[spec.name] = num
+        elif spec.type in ("choice", "radio") and spec.options is not None:
+            if raw not in spec.options:
+                return None, (
+                    f"{spec.name} must be one of {list(spec.options)}"
+                )
+    return cleaned, ""
 
 # ---- field + setting descriptors ----------------------------------------
 
@@ -37,7 +92,7 @@ class Field:
     """A single editable field within a setting (drives the generic UI)."""
 
     name: str
-    type: str                       # "bool" | "number" | "choice"
+    type: str                       # "bool" | "number" | "choice" | "radio"
     label: str
     min: Optional[float] = None
     max: Optional[float] = None
@@ -45,8 +100,11 @@ class Field:
     # When set, this field is greyed/disabled unless the named bool field is on
     # (e.g. ``idle_s`` is only meaningful while ``enabled`` is true).
     enabled_by: Optional[str] = None
-    # For "choice" fields: the allowed values, rendered as a select.
+    # For "choice" / "radio" fields: the allowed values.
     options: Optional[list[str]] = None
+    # Radio: visible labels (On-device / LAN / Cloud) and one-line help.
+    option_labels: Optional[dict[str, str]] = None
+    option_help: Optional[dict[str, str]] = None
 
 
 # ---- domain sections (M106) -----------------------------------------------
@@ -113,6 +171,18 @@ class Setting:
     # Settings page. Defaults to DEFAULT_SECTION so an unassigned entry still
     # lands somewhere sensible.
     section: str = DEFAULT_SECTION
+
+    def apply(self, body: dict) -> tuple[bool, str]:
+        """Coerce + validate against ``fields``, then call ``put``.
+
+        The HTTP /config route uses this so stringified booleans and
+        Field.min/max are enforced for every setting, not only the
+        setters that happened to check.
+        """
+        cleaned, err = coerce_fields(self.fields, body if isinstance(body, dict) else {})
+        if cleaned is None:
+            return False, err
+        return self.put(cleaned)
 
     def view(self) -> dict:
         """JSON the UI consumes: spec + current value (best-effort)."""
@@ -488,6 +558,23 @@ def _tts_master_put(v: dict) -> tuple[bool, str]:
         return False, "expected {enabled: bool}"
 
 
+def _slack_unprefixed_get() -> dict:
+    from ..integrations import slack
+    return {"mode": slack.config().get("slack_unprefixed", "classify")}
+
+
+def _slack_unprefixed_put(v: dict) -> tuple[bool, str]:
+    from ..integrations import slack
+    try:
+        mode = str(v["mode"]).strip().lower()
+    except (KeyError, TypeError, AttributeError):
+        return False, "expected {mode: classify|ignore}"
+    if mode not in slack.VALID_UNPREFIXED:
+        return False, "mode must be classify or ignore"
+    slack.set_config(slack_unprefixed=mode)
+    return True, ""
+
+
 def _notify_expression_get() -> dict:
     from ..notifications import notify_expression
     return {"enabled": notify_expression.enabled()}
@@ -538,6 +625,29 @@ def _active_mode_put(v: dict) -> tuple[bool, str]:
             else "min_level must be a noise band; presence_grace_s>0; cooldown_s>=0")
 
 
+def _wave_to_chat_get() -> dict:
+    from ..behaviours import wave_to_chat
+    return wave_to_chat.config()._asdict()
+
+
+def _wave_to_chat_put(v: dict) -> tuple[bool, str]:
+    from ..behaviours import wave_to_chat
+    if not isinstance(v, dict) or not v:
+        return False, "expected one of {enabled, cooldown_s, min_waves}"
+    kw: dict = {}
+    try:
+        if "enabled" in v:
+            kw["enabled"] = bool(v["enabled"])
+        if "cooldown_s" in v:
+            kw["cooldown_s"] = float(v["cooldown_s"])
+        if "min_waves" in v:
+            kw["min_waves"] = int(v["min_waves"])
+    except (TypeError, ValueError):
+        return False, "expected {enabled: bool, cooldown_s: number>=0, min_waves: 1-6}"
+    ok = wave_to_chat.set_config(**kw)
+    return (ok, "" if ok else "cooldown_s must be >= 0; min_waves 1-6")
+
+
 def _active_mode_levels() -> list[str]:
     from ..behaviours.active_mode import NOISE_LEVELS
     return list(NOISE_LEVELS)
@@ -569,7 +679,71 @@ def _idle_mode_put(v: dict) -> tuple[bool, str]:
     return (ok, "" if ok else "sleep_after_s and animate_every_s must be > 0")
 
 
+def _processing_scope_get() -> dict:
+    from ..core.processing_scope import current
+    from ..expression import think_cue
+    view = think_cue.settings_view()
+    return {
+        "scope": current(),
+        "think_cue_device": view["device"],
+        "think_cue_lan": view["lan"],
+        "think_cue_cloud": view["cloud"],
+    }
+
+
+def _processing_scope_put(v: dict) -> tuple[bool, str]:
+    from ..core.processing_scope import SCOPES, set_scope
+    from ..expression import think_cue
+    if not isinstance(v, dict) or not v:
+        return False, "expected {scope} and/or think_cue_device/lan/cloud"
+    raw = v.get("scope")
+    if raw is not None and raw not in SCOPES:
+        return False, "scope must be device, lan, or cloud"
+    try:
+        if raw in SCOPES:
+            set_scope(raw)
+        for scope in SCOPES:
+            key = f"think_cue_{scope}"
+            if key in v and v[key] is not None:
+                think_cue.set_mode(str(v[key]), scope)
+    except Exception as exc:
+        return False, str(exc)
+    return True, ""
+
+
+def _processing_scope_clear() -> bool:
+    from ..core import user_settings
+    changed = user_settings.clear("processing_scope")
+    for key in ("think_cue_device", "think_cue_lan", "think_cue_cloud"):
+        changed = user_settings.clear(key) or changed
+    return changed
+
+
 REGISTRY: list[Setting] = [
+    Setting(
+        key="processing_scope",
+        label="Processing scope",
+        help=("Where speech and chat may run. Each scope has its own thinking "
+              "cue (antenna wiggle and optional filler). Cloud stays off by "
+              "default — those models start talking right away."),
+        fields=[Field(
+            "scope", "radio", "Processing scope",
+            options=["device", "lan", "cloud"],
+            option_labels={
+                "device": "On-device",
+                "lan": "LAN",
+                "cloud": "Cloud",
+            },
+            option_help={
+                "device": "This robot only — no outbound speech or chat calls.",
+                "lan": "Robot plus a home-LAN LiteLLM proxy (chat, STT, TTS aliases).",
+                "cloud": "Also allow remote models through the usual LiteLLM mix.",
+            },
+        )],
+        get=_processing_scope_get, put=_processing_scope_put,
+        clear=_processing_scope_clear,
+        tier="family", auto_save=True, section="audio",
+    ),
     Setting(
         key="guard_on_boot",
         label="Guard mode on boot",
@@ -578,7 +752,7 @@ REGISTRY: list[Setting] = [
               "animals), captures frames to the gallery, and pauses all its other "
               "movement. Survives a reboot — a sentry for while you're away. "
               "Off by default; applies at next power-on "
-              "(switching off returns boot mode to awake)."),
+              "(switching off returns boot mode to the Statue default)."),
         fields=[Field("enabled", "bool", "Guard mode on boot")],
         get=_guard_boot_get, put=_guard_boot_put, tier="family", auto_save=True,
         section="vision",
@@ -669,12 +843,10 @@ REGISTRY: list[Setting] = [
     Setting(
         key="antenna",
         label="Antennas follow noise",
-        help=("Master antenna-motion gate. Currently HARD-DISABLED in code "
-              "while we debug XL330 vibration — the dashboard toggle cannot "
-              "re-enable motors until that flag is flipped. Off = no antenna "
-              "writes (noise-follow, wake home, recorded primitives, guard "
-              "ticks). Class thresholds are API-only "
-              "(GET/POST /ambient_noise/thresholds)."),
+        help=("Idle noise-follow animation only. Off by default. Emotion, "
+              "wake, guard and move writes use a separate default-on flag "
+              "and are not gated by this toggle. Class thresholds are "
+              "API-only (GET/POST /ambient_noise/thresholds)."),
         fields=[Field("enabled", "bool", "Antennas follow noise")],
         get=_antenna_get, put=_antenna_put, tier="family", auto_save=True,
         section="audio",
@@ -690,6 +862,21 @@ REGISTRY: list[Setting] = [
         fields=[Field("enabled", "bool", "2D HUD")],
         get=_hud_2d_get, put=_hud_2d_put, tier="family", auto_save=True,
         section="display",
+    ),
+    Setting(
+        key="slack_unprefixed",
+        label="Slack unprefixed messages",
+        help=("What to do with monitored Slack messages that do not start "
+              "with NOTIFICATION: (case-insensitive). classify (default) is "
+              "today's behaviour: enqueue them and let the notification LLM "
+              "decide whether they are worth announcing. ignore drops them. "
+              "A leading NOTIFICATION: is always announced (prefix stripped), "
+              "still respecting quiet hours, snooze, sleep and no-audio-while-"
+              "asleep."),
+        fields=[Field("mode", "choice", "unprefixed messages",
+                      options=["classify", "ignore"])],
+        get=_slack_unprefixed_get, put=_slack_unprefixed_put,
+        tier="family", auto_save=True, section="integrations",
     ),
     Setting(
         key="mcp_in_conversation",
@@ -815,7 +1002,7 @@ REGISTRY: list[Setting] = [
               "when Announcement TTS is on."),
         fields=[
             Field("enabled", "bool", "Normalize TTS loudness"),
-            Field("target", "number", "peak target (0–1)", min=0, max=1, step=0.05,
+            Field("target", "number", "peak target (0.05–1)", min=0.05, max=1, step=0.05,
                   enabled_by="enabled"),
         ],
         get=_audio_normalize_get, put=_audio_normalize_put,
@@ -858,6 +1045,28 @@ REGISTRY: list[Setting] = [
                   enabled_by="enabled"),
         ],
         get=_active_mode_get, put=_active_mode_put,
+        tier="family", auto_save=False, section="behaviour",
+    ),
+    Setting(
+        key="wave_to_chat",
+        label="Wave to chat",
+        help=("When on (default), while the robot is awake and idle in Active "
+              "mode it watches the camera for someone waving (hand above the "
+              "shoulder, swinging side to side). A wave makes it wave back with "
+              "a greeting and start a conversation, like saying its wake word. "
+              "Never runs in Sleep, Guard or mid-chat. 'cooldown' blocks a "
+              "re-trigger after a wave and after a chat ends (so a goodbye wave "
+              "doesn't restart it). 'waves needed' is how many side-to-side "
+              "direction changes count as a wave. Needs yolov8n-pose.pt on the "
+              "robot; read live, no restart."),
+        fields=[
+            Field("enabled", "bool", "Wave to chat"),
+            Field("cooldown_s", "number", "cooldown (s)",
+                  min=0, step=5, enabled_by="enabled"),
+            Field("min_waves", "number", "waves needed",
+                  min=1, max=6, step=1, enabled_by="enabled"),
+        ],
+        get=_wave_to_chat_get, put=_wave_to_chat_put,
         tier="family", auto_save=False, section="behaviour",
     ),
     Setting(

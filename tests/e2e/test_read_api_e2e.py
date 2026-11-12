@@ -155,6 +155,7 @@ def test_state_aggregator_top_level_keys(live_server, page):
         "auto_quiet_history",
         "conv_backend",
         "transcript",
+        "voice_path",
     }
     missing = expected_keys - set(body)
     assert not missing, f"missing top-level /state keys: {missing}"

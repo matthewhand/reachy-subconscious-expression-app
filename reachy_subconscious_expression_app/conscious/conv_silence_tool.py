@@ -86,6 +86,10 @@ class SilenceTool:
         reason = str(kwargs.get("reason") or "model requested quiet")
         log.info("silence: muting volume to 0%% (reason=%s)", reason)
         try:
+            # Latch first so the guardian's 5s chat re-assert cannot undo the
+            # mute before set_percent lands (Refs #53).
+            from ..audio.volume import set_chat_user_muted
+            set_chat_user_muted(True)
             # set_percent never raises (logs + returns bool on amixer failure),
             # but belt-and-braces guard so the tool can NEVER raise into the
             # realtime tool-call loop.

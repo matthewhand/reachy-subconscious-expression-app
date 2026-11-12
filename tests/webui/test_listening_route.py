@@ -59,3 +59,26 @@ def test_listening_chip_lists_spoken_wake_words():
     assert "wakeListeningButtonLabel()" in js
     assert "wakeArmedPhrase()" in glance
     assert "wakeListeningButtonLabel()" in glance
+
+
+def test_wake_button_label_is_short_and_list_moves_to_tooltip():
+    """Glance wake toggle shows a short state label; armed phrases go to title/aria-label."""
+    import re
+
+    js = JS.read_text(encoding="utf-8")
+    glance = GLANCE.read_text(encoding="utf-8")
+    m = re.search(r"wakeListeningButtonLabel\(\) \{(.*?)\n    \},", js, re.S)
+    assert m, "wakeListeningButtonLabel() not found"
+    body = m.group(1)
+    # Label must not enumerate the armed wake words.
+    assert "wakeArmedSpoken" not in body and "join(" not in body
+    assert "'Listening'" in body and "'Wake words off'" in body
+    # Full list is still exposed via the tooltip / accessible name.
+    t = re.search(r"wakeListeningButtonTitle\(\) \{(.*?)\n    \},", js, re.S)
+    assert t and "wakeArmedSpoken()" in t.group(1) and "join(', ')" in t.group(1)
+    btn = re.search(r'<button[^>]*data-testid="toggle-wakeword".*?</button>', glance, re.S)
+    assert btn
+    assert ':title="wakeListeningButtonTitle()"' in btn.group(0)
+    assert ':aria-label="wakeListeningButtonTitle()"' in btn.group(0)
+    assert 'x-text="wakeListeningButtonLabel()"' in btn.group(0)
+    assert 'class="hud-icon"' in btn.group(0)

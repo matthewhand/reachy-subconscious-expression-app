@@ -65,46 +65,58 @@
         </div>
       </div>
       <div class="mode-card__pose" data-testid="puppet-pose-actions">
-        <button type="button" class="btn btn--icon" data-testid="puppet-reset-head"
+        <button type="button" class="btn" data-testid="puppet-reset-head"
                 :disabled="busy || isPending() || motorBusy"
-                @click="resetHead()" title="Level the head in any mode (e-stop still blocks)">
-          <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
-          Reset head
-        </button>
-        <button type="button" class="btn btn--icon" data-testid="puppet-stand"
+                @click="resetHead()" title="Level the head in any mode (e-stop still blocks)">Reset head</button>
+        <button type="button" class="btn" data-testid="puppet-stand"
                 :disabled="busy || isPending() || motorBusy || guardEngaged || liveMode==='guard'"
-                @click="stand()" title="Blocked while Guard holds motors">
-          <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2"/><path d="M12 7v7"/><path d="M9 21v-6l3-2 3 2v6"/><path d="M6 11l6-2 6 2"/></svg>
-          Stand straight
-        </button>
+                @click="stand()" title="Blocked while Guard holds motors">Stand straight</button>
         <span class="muted text-meta" role="status" aria-live="polite" x-text="motorRes"
               data-testid="puppet-motors-result"></span>
       </div>
     </div>
     <div style="margin-bottom: 24px; border-bottom: 1px solid var(--border); padding-bottom: 16px;">
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-        <button type="button" class="btn btn--icon" :class="modeHighlight('sleep') ? 'btn--primary' : ''" @click="selectMode('sleep')">
-          <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-          Sleep
-        </button>
-        <button type="button" class="btn btn--icon" :class="modeHighlight('statue') ? 'btn--primary' : ''" @click="selectView('statue'); selectMode('active')">
-          <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <div style="grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
+          <button type="button" class="btn" :class="modeHighlight('sleep') ? 'btn--primary' : ''" @click="selectMode('sleep')">
+            Sleep
+          </button>
+          {# Issue #66: these two are feature TOGGLES (chat allowed / camera
+             stream on), not lifecycle modes — shown with an on/off pill, never
+             with the selected-mode highlight (they looked like active modes
+             while Reachy was asleep). #}
+          <button type="button" class="btn btn--toggle" data-testid="toggle-chat-gate"
+                  :aria-pressed="hud().chatEnabled ? 'true' : 'false'"
+                  :title="hud().chatEnabled ? 'Chat allowed (not necessarily running) — click to disallow' : 'Chat disallowed — click to allow'"
+                  :disabled="hud().chatBusy" @click="hud().toggleChat()">
+            Allow chat <span class="tog-state" x-text="hud().chatEnabled ? 'on' : 'off'"></span>
+          </button>
+          <button type="button" class="btn btn--toggle" data-testid="toggle-webcam"
+                  :aria-pressed="hud().cameraStreamOn ? 'true' : 'false'"
+                  :title="hud().cameraStreamOn ? 'Webcam stream on — click to turn off' : 'Webcam stream off — click to turn on'"
+                  :disabled="hud().cameraStreamBusy" @click="hud().toggleCameraStream()">
+            Webcam <span class="tog-state" x-text="hud().cameraStreamOn ? 'on' : 'off'"></span>
+          </button>
+        </div>
+        <button type="button" class="btn" :class="modeHighlight('statue') ? 'btn--primary' : ''" @click="selectView('statue'); selectMode('active')">
           Statue
         </button>
-        <button type="button" class="btn btn--icon" :class="modeHighlight('animated') ? 'btn--primary' : ''" @click="selectView('animated'); selectMode('active')">
-          <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8L4 12l6.1 3.2L12 21l1.9-5.8L20 12l-6.1-3.2Z"/></svg>
+        <button type="button" class="btn" :class="modeHighlight('animated') ? 'btn--primary' : ''" @click="selectView('animated'); selectMode('active')">
           Animated
         </button>
-        <button type="button" class="btn btn--icon" :class="modeHighlight('guard') ? 'btn--primary' : ''" @click="selectMode('guard'); selectView('guard')">
-          <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/></svg>
+        <button type="button" class="btn" :class="modeHighlight('chat') ? 'btn--primary' : ''" @click="selectView('chat'); selectMode('active')">
+          Chat
+        </button>
+        <button type="button" class="btn" :class="modeHighlight('guard') ? 'btn--primary' : ''" @click="selectMode('guard'); selectView('guard')">
           Guard
         </button>
       </div>
       
       <div style="margin-top: 12px; font-size: 12px; color: var(--muted); min-height: 32px;">
         <span x-show="mode === 'sleep'" x-cloak><b>Sleep:</b> De-energized motors, wake-word only.</span>
-        <span x-show="mode === 'active' && padView === 'statue'" x-cloak><b>Statue:</b> Motors engaged, standing still. Chat on by default (toggle below).</span>
-        <span x-show="mode === 'active' && padView === 'animated'" x-cloak><b>Animated:</b> Ambient animations. Chat on by default (toggle below).</span>
+        <span x-show="mode === 'active' && padView === 'statue'" x-cloak><b>Statue:</b> Motors engaged, standing still. No animations.</span>
+        <span x-show="mode === 'active' && padView === 'animated'" x-cloak><b>Animated:</b> Normal ambient animations.</span>
+        <span x-show="mode === 'active' && padView === 'chat'" x-cloak><b>Chat:</b> Live conversation loop engaged.</span>
         <span x-show="mode === 'guard'" x-cloak><b>Guard:</b> Camera patrol, pans base, ends chat.</span>
       </div>
     </div>
@@ -129,26 +141,9 @@
 
     <div style="margin-bottom: 24px;">
       <div class="stack-row" style="margin-bottom:8px">
-        <button type="button" class="btn" data-testid="toggle-chat"
-                :class="chatEnabled ? 'btn--primary' : ''"
-                :disabled="chatBusy"
-                :aria-pressed="chatEnabled ? 'true' : 'false'"
-                @click="togglePadChat()"
-                :title="chatEnabled ? 'Chat on — click to hang up and keep this mode' : 'Chat off — click to allow conversation in Statue/Animated'">
-          <svg class="hud-icon" x-show="chatEnabled" x-cloak viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
-          <svg class="hud-icon" x-show="!chatEnabled" x-cloak viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M2 2l20 20"/></svg>
-          Chat
-        </button>
-      </div>
-      <div class="stack-row" style="margin-bottom:8px">
         <button type="button" class="btn" data-testid="toggle-sfx"
                 :class="sfxEnabled ? 'btn--primary' : ''"
-                :aria-pressed="sfxEnabled ? 'true' : 'false'"
-                @click="sfxEnabled = !sfxEnabled; toggleSfx()">
-          <svg class="hud-icon" x-show="sfxEnabled" x-cloak viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
-          <svg class="hud-icon" x-show="!sfxEnabled" x-cloak viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M2 2l20 20"/></svg>
-          Sound Effects
-        </button>
+                @click="sfxEnabled = !sfxEnabled; toggleSfx()">Sound Effects</button>
       </div>
       <div class="stack-row" style="margin-bottom:8px">
         <button type="button" class="btn" data-testid="toggle-wakeword"
@@ -156,7 +151,8 @@
                 :aria-pressed="wakeListeningShown() ? 'true' : 'false'"
                 :disabled="wakeBusy || wakeLockedByChat()"
                 @click="setWakeListening(!wakeListening)"
-                :title="wakeLockedByChat() ? 'Wake-word off while in chat' : (wakeListeningShown() ? 'Wake-word on — click to stop' : 'Wake-word off — click to listen')">
+                :title="wakeListeningButtonTitle()"
+                :aria-label="wakeListeningButtonTitle()">
           <svg class="hud-icon" x-show="wakeListeningShown()" x-cloak viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M3.2 20v-.4a4.8 4.8 0 0 1 9.6 0V20"/><path d="M16 8.2a4.8 4.8 0 0 1 0 7.6"/><path d="M19.2 5.5a8.5 8.5 0 0 1 0 13"/></svg>
           <svg class="hud-icon" x-show="!wakeListeningShown()" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M3.2 20v-.4a4.8 4.8 0 0 1 9.6 0V20"/><path d="M2 2l20 20"/></svg>
           <span x-text="wakeListeningButtonLabel()"></span>
@@ -165,24 +161,7 @@
       <div class="stack-row" style="margin-bottom:8px">
         <button type="button" class="btn" data-testid="toggle-object-detection"
                 :class="objectDetectionEnabled ? 'btn--primary' : ''"
-                :aria-pressed="objectDetectionEnabled ? 'true' : 'false'"
-                @click="objectDetectionEnabled = !objectDetectionEnabled; toggleObjectDetection()">
-          <svg class="hud-icon" x-show="objectDetectionEnabled" x-cloak viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg>
-          <svg class="hud-icon" x-show="!objectDetectionEnabled" x-cloak viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/><path d="M2 2l20 20"/></svg>
-          Object Detection
-        </button>
-      </div>
-      <div class="stack-row" style="margin-bottom:8px">
-        <button type="button" class="btn" data-testid="toggle-webcam"
-                :class="cameraStreamOn ? 'btn--primary' : ''"
-                :disabled="cameraStreamBusy"
-                @click="togglePadWebcam()"
-                :aria-pressed="cameraStreamOn ? 'true' : 'false'"
-                :title="cameraStreamOn ? 'Webcam on — click to hide the camera poster' : 'Webcam off — click to show the camera poster'">
-          <svg class="hud-icon" x-show="cameraStreamOn" x-cloak viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
-          <svg class="hud-icon" x-show="!cameraStreamOn" x-cloak viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/><path d="M2 2l20 20"/></svg>
-          Webcam
-        </button>
+                @click="objectDetectionEnabled = !objectDetectionEnabled; toggleObjectDetection()">Object Detection</button>
       </div>
     </div>
 
@@ -192,16 +171,18 @@
       <div x-show="mode==='sleep'" data-testid="panel-sleep"
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">Motors at rest. Wake words below.</p>
+        <p class="meta text-meta" data-testid="sleep-locked-badge" x-show="sleepLocked" x-cloak
+           title="Wake words and waves won't wake it while locked. Say a wake word, then 'unlock sleep', or tap Active.">
+          &#128274; Sleep locked — say a wake word, then 'unlock sleep', or tap Active</p>
         <p class="simple-primary" data-testid="simple-primary-sleep"
-           x-text="wakeListening ? ('asleep — say ' + wakeArmedPhrase() + ' or tap Active') : 'asleep — silent until Active'">asleep — say a wake word or tap Active</p>
+           x-text="sleepWakeBlockedText() || ('asleep — say ' + wakeArmedPhrase() + ' or tap Active')">asleep — say a wake word or tap Active</p>
 
         <div class="stack-row" style="margin-top:8px" data-testid="sleep-persona">
-          <button type="button" class="btn btn--icon"
+          <button type="button" class="btn"
                   data-testid="sleep-persona-current"
                   :disabled="personaBusy"
                   @click="openPersonaPicker()"
                   title="Change persona / wake-word">
-            <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
             <span x-text="personaName || '…'"></span>
             <span class="muted" style="font-size:11px;margin-left:6px">change ▾</span>
           </button>
@@ -383,12 +364,9 @@
         <p class="mode-panel__blurb">Conversation lives here.</p>
         <div class="simple-primary" data-testid="simple-primary-active"
              x-show="chatLive()" x-cloak>
-          <button type="button" class="btn btn--primary btn--icon" data-testid="active-hangup"
+          <button type="button" class="btn btn--primary" data-testid="active-hangup"
                   :disabled="hangBusyOuter()" @click="hangUpChat()"
-                  title="End conversation, keep awake (H)">
-            <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07"/><path d="M2 2l20 20"/></svg>
-            Hang up
-          </button>
+                  title="End conversation, keep awake (H)">Hang up</button>
         </div>
 
         <div class="active-live" data-testid="active-live-card">
@@ -442,6 +420,8 @@
             <span class="chip chip--guard" x-show="lockedOn" x-cloak
                   data-testid="guard-lockon"
                   x-text="'LOCKED ON' + (trackedLabel ? (': ' + trackedLabel) : '')"></span>
+            <span class="muted text-meta" data-testid="guard-label-blacklist"
+                  x-text="'suppressed: ' + (labelBlacklist.length ? labelBlacklist.join(', ') : 'none')"></span>
             <span class="muted text-meta" x-show="!guardEngaged"
                   x-text="isPending() && desiredMode==='guard' ? 'Engaging…' : (mode==='guard' ? 'Standby' : '')"></span>
           </div>
@@ -489,21 +469,12 @@
         </div>
 
         <div data-testid="guard-zone-controls" id="guard-pan-controls" class="stack-row">
-          <button type="button" class="btn btn--icon" @click="pan('left')" data-testid="guard-pan-left"
-                  :disabled="!guardEngaged || panBusy" title="Look left">
-            <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
-            Left
-          </button>
-          <button type="button" class="btn btn--icon" @click="pan('center')" data-testid="guard-pan-center"
-                  :disabled="!guardEngaged || panBusy" title="Look center">
-            <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/></svg>
-            Center
-          </button>
-          <button type="button" class="btn btn--icon" @click="pan('right')" data-testid="guard-pan-right"
-                  :disabled="!guardEngaged || panBusy" title="Look right">
-            <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-            Right
-          </button>
+          <button type="button" class="btn" @click="pan('left')" data-testid="guard-pan-left"
+                  :disabled="!guardEngaged || panBusy" title="Look left">Left</button>
+          <button type="button" class="btn" @click="pan('center')" data-testid="guard-pan-center"
+                  :disabled="!guardEngaged || panBusy" title="Look center">Center</button>
+          <button type="button" class="btn" @click="pan('right')" data-testid="guard-pan-right"
+                  :disabled="!guardEngaged || panBusy" title="Look right">Right</button>
           <span class="muted text-meta" data-testid="guard-pan-msg"
                 role="status" aria-live="polite"
                 x-show="panMsg || !guardEngaged || liveMode==='sleep'"
@@ -608,11 +579,6 @@
         <span class="pane-edge__label">Audio</span>
       </button>
     </div>
-    <nav class="kiosk-swipe-dots" data-testid="kiosk-swipe-dots" aria-label="Swipe between camera, modes, and audio">
-      <button type="button" class="kiosk-swipe-dots__btn" data-swipe-page="camera" aria-current="true">Cam</button>
-      <button type="button" class="kiosk-swipe-dots__btn" data-swipe-page="modes">Modes</button>
-      <button type="button" class="kiosk-swipe-dots__btn" data-swipe-page="audio">Audio</button>
-    </nav>
     <div class="sensor-strip" data-testid="sensor-strip">
       <div class="sensor-strip__dock" data-testid="sensor-dock">
         <div class="sensor-strip__dock-btns">
@@ -627,7 +593,6 @@
                     ? 'Voice on — notifications & greets speak (N)'
                     : 'Voice off — notifications silent (N)'"
                   @click="hud().toggleAnnounce()">
-            <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
             <span class="sensor-strip__dock-name">Voice</span>
             <span class="sr-only" x-text="!hud().audioReady() ? 'Voice · …' : (hud().announceOn() ? 'Voice on' : 'Voice off')"></span>
           </button>
@@ -639,6 +604,61 @@
             <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
             <span class="sr-only">Voice settings</span>
           </a>
+          <div class="topbar-sfx" data-testid="dock-sfx"
+               @keydown.escape.window="hud().sfxMenuOpen = false"
+               @click.outside="hud().sfxMenuOpen = false">
+            <button type="button" class="btn topbar-audio-btn"
+                    data-testid="dock-sfx-toggle"
+                    :class="hud().sfxMode() === 'sound' ? 'topbar-audio-btn--on'
+                      : (hud().sfxMode() === 'silent' ? 'topbar-audio-btn--mid' : 'topbar-audio-btn--off')"
+                    :disabled="hud().audioBusy || !hud().audioReady()"
+                    :aria-busy="hud().audioBusy ? 'true' : 'false'"
+                    aria-label="Animation sound effects — click to cycle"
+                    :title="'SFX — ' + hud().sfxBtnLabel() + ' (click cycles · X)'"
+                    @click="hud().cycleSfx()">
+              <span class="sensor-strip__dock-name">SFX</span>
+              <span class="sr-only" x-text="!hud().audioReady() ? 'SFX · …' : hud().sfxBtnLabel()"></span>
+            </button>
+            <button type="button" class="btn topbar-audio-btn topbar-sfx__menu-btn"
+                    data-testid="dock-sfx-menu-btn"
+                    aria-haspopup="menu"
+                    aria-controls="dock-sfx-menu-el"
+                    :aria-expanded="hud().sfxMenuOpen ? 'true' : 'false'"
+                    aria-label="Open SFX menu"
+                    title="SFX menu"
+                    :disabled="hud().audioBusy || !hud().audioReady()"
+                    @click="hud().sfxMenuOpen = !hud().sfxMenuOpen">
+              <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="topbar-sfx__menu" x-show="hud().sfxMenuOpen" x-cloak
+                 id="dock-sfx-menu-el"
+                 data-testid="dock-sfx-menu" role="menu">
+              <button type="button" role="menuitemradio" class="topbar-sfx__item"
+                      data-testid="dock-sfx-off"
+                      :aria-checked="(hud().sfxMode() === 'off' || hud().sfxMode() === 'mute_all') ? 'true' : 'false'"
+                      :class="(hud().sfxMode() === 'off' || hud().sfxMode() === 'mute_all') ? 'topbar-sfx__item--active' : ''"
+                      @click="hud().setSfxMode('off')">
+                Mute all speakers (vol 0%)
+                <span class="muted">latches silence — announce &amp; chat silent until SFX on</span>
+              </button>
+              <button type="button" role="menuitemradio" class="topbar-sfx__item"
+                      data-testid="dock-sfx-silent"
+                      :aria-checked="hud().sfxMode() === 'silent' ? 'true' : 'false'"
+                      :class="hud().sfxMode() === 'silent' ? 'topbar-sfx__item--active' : ''"
+                      @click="hud().setSfxMode('silent')">
+                Moves only
+                <span class="muted">silent animations preferred</span>
+              </button>
+              <button type="button" role="menuitemradio" class="topbar-sfx__item"
+                      data-testid="dock-sfx-sound"
+                      :aria-checked="hud().sfxMode() === 'sound' ? 'true' : 'false'"
+                      :class="hud().sfxMode() === 'sound' ? 'topbar-sfx__item--active' : ''"
+                      @click="hud().setSfxMode('sound')">
+                SFX on
+                <span class="muted">motion sound effects allowed</span>
+              </button>
+            </div>
+          </div>
         </div>
         <div class="sensor-strip__dock-volume" data-testid="dock-volume"
              :title="'Speaker volume (ALSA) — ' + hud().volumeLabel() + (hud().speakersMuted() ? ' · mute-all latched' : '')">
@@ -692,27 +712,18 @@
           <div class="puppet-layout__controls" data-testid="puppet-layout-controls">
             <div class="puppet-drawers" data-testid="puppet-drawers">
               <div class="puppet-drawers__tabs" role="tablist" aria-label="Puppet tools">
-                <button type="button" class="btn btn--icon" role="tab" data-testid="puppet-drawer-speak"
+                <button type="button" class="btn" role="tab" data-testid="puppet-drawer-speak"
                         :class="puppetDrawer==='speak' ? 'btn--primary' : ''"
                         :aria-selected="puppetDrawer==='speak' ? 'true' : 'false'"
-                        @click="setPuppetDrawer('speak')">
-                  <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
-                  Speak
-                </button>
-                <button type="button" class="btn btn--icon" role="tab" data-testid="puppet-drawer-motors"
+                        @click="setPuppetDrawer('speak')">Speak</button>
+                <button type="button" class="btn" role="tab" data-testid="puppet-drawer-motors"
                         :class="puppetDrawer==='motors' ? 'btn--primary' : ''"
                         :aria-selected="puppetDrawer==='motors' ? 'true' : 'false'"
-                        @click="setPuppetDrawer('motors')">
-                  <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/></svg>
-                  Motors
-                </button>
-                <button type="button" class="btn btn--icon" role="tab" data-testid="puppet-drawer-anim"
+                        @click="setPuppetDrawer('motors')">Motors</button>
+                <button type="button" class="btn" role="tab" data-testid="puppet-drawer-anim"
                         :class="puppetDrawer==='anim' ? 'btn--primary' : ''"
                         :aria-selected="puppetDrawer==='anim' ? 'true' : 'false'"
-                        @click="setPuppetDrawer('anim')">
-                  <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/></svg>
-                  Moves
-                </button>
+                        @click="setPuppetDrawer('anim')">Moves</button>
               </div>
 
               <div class="puppet-drawers__panel" x-show="puppetDrawer==='speak'" x-cloak role="tabpanel"
@@ -728,12 +739,9 @@
                        data-testid="puppet-tts-input" data-placeholder="Type text to speak…"
                        x-ref="puppetTtsInput" @blur="normalizeTtsField()"
                        @keydown.enter.prevent="playTts()"></div>
-                  <button type="button" class="btn btn--primary btn--icon" data-testid="puppet-tts-play"
+                  <button type="button" class="btn btn--primary" data-testid="puppet-tts-play"
                           :disabled="ttsBusy || busy || isPending() || speakersMutedNow()" @click="playTts()"
-                          title="Speak via announcement TTS">
-                    <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-                    Speak
-                  </button>
+                          title="Speak via announcement TTS">Speak</button>
                 </div>
                 <span class="text-meta" role="status" aria-live="polite" id="puppet-tts-result"
                       data-testid="puppet-tts-result" :class="ttsOk===false ? 't-danger' : 'muted'"
@@ -839,23 +847,32 @@
 
               <div class="puppet-drawers__panel" x-show="puppetDrawer==='anim'" role="tabpanel"
                    data-testid="puppet-anim">
+                <div class="meta text-meta" style="margin:6px 0" data-testid="express-audio-meta">
+                  SFX filter <strong x-text="pickFilter"></strong>
+                  · <span x-text="visible().length + ' shown'"></span>
+                </div>
                 <div data-testid="express-empty" x-show="degraded" x-cloak class="t-danger text-meta" style="margin:8px 0">
                   Catalog empty or degraded — emotion/dance libraries failed to load.
                 </div>
                 <div x-show="!degraded" class="stack-row">
                   <div class="btn-group" role="group" aria-label="Expression kind">
-                    <button type="button" class="btn btn-group__btn btn--icon" data-testid="express-kind-emotion"
+                    <button type="button" class="btn btn-group__btn" data-testid="express-kind-emotion"
                             :class="kind==='emotion' ? 'btn-group__btn--selected' : ''"
-                            @click="kind='emotion'">
-                      <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/></svg>
-                      Emotions
-                    </button>
-                    <button type="button" class="btn btn-group__btn btn--icon" data-testid="express-kind-dance"
+                            @click="kind='emotion'">Emotions</button>
+                    <button type="button" class="btn btn-group__btn" data-testid="express-kind-dance"
                             :class="kind==='dance' ? 'btn-group__btn--selected' : ''"
-                            @click="kind='dance'">
-                      <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-                      Dances
-                    </button>
+                            @click="kind='dance'">Dances</button>
+                  </div>
+                  <div class="btn-group" role="group" aria-label="SFX list filter">
+                    <button type="button" class="btn btn-group__btn" data-testid="express-filter-all"
+                            :class="listFilter==='all' ? 'btn-group__btn--selected' : ''"
+                            @click="listFilter='all'">All</button>
+                    <button type="button" class="btn btn-group__btn" data-testid="express-filter-silent"
+                            :class="listFilter==='silent' ? 'btn-group__btn--selected' : ''"
+                            @click="listFilter='silent'">Silent</button>
+                    <button type="button" class="btn btn-group__btn" data-testid="express-filter-sound"
+                            :class="listFilter==='sound' ? 'btn-group__btn--selected' : ''"
+                            @click="listFilter='sound'">With sound</button>
                   </div>
                 </div>
                 <div x-show="!degraded" class="catalog-search" contenteditable="plaintext-only"
@@ -868,11 +885,13 @@
                     <button type="button" class="btn"
                             data-testid="express-catalog-card"
                             :data-name="e.name"
+                            :data-has-sound="e.has_sound ? '1' : '0'"
+                            :data-plays-sound="e.plays_sound ? '1' : '0'"
                             :class="name===e.name ? 'btn--primary' : ''"
                             @click="pick(e)"
                             @dblclick="pick(e); play('fire')"
                             title="Click select · double-click Fire"
-                            x-text="e.name"></button>
+                            x-text="e.name + (e.plays_sound ? ' ♪' : (e.has_sound ? ' (sfx off)' : ''))"></button>
                   </template>
                   <span class="muted text-meta" x-show="!visible().length && !degraded"
                         data-testid="express-filter-empty">No primitives match this filter.</span>
@@ -883,22 +902,16 @@
                 <div class="banner banner--warn" data-testid="express-fire-blocked"
                      x-show="fireBlockReason()" x-cloak x-text="fireBlockReason()"></div>
                 <div class="stack-row">
-                  <button type="button" class="btn btn--icon" data-testid="express-fire-btn"
+                  <button type="button" class="btn" data-testid="express-fire-btn"
                           :disabled="fireBusy || motorsRestBlocked()"
                           :aria-busy="fireBusy ? 'true' : 'false'"
                           @click="play('fire')"
-                          title="Play on robot — queues if Guard/Active hold motors. Random if nothing selected. Blocked in Sleep / e-stop">
-                    <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
-                    Fire
-                  </button>
-                  <button type="button" class="btn btn--icon" data-testid="express-preview-btn"
+                          title="Play on robot — queues if Guard/Active hold motors. Random if nothing selected. Blocked in Sleep / e-stop">Fire</button>
+                  <button type="button" class="btn" data-testid="express-preview-btn"
                           :disabled="!name || previewBusy"
                           :aria-busy="previewBusy ? 'true' : 'false'"
                           @click="play('preview')"
-                          title="Preview on the avatar only — robot does not move">
-                    <svg class="hud-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-                    Preview
-                  </button>
+                          title="Preview on the avatar only — robot does not move">Preview</button>
                   <span class="muted text-meta" data-testid="express-selected"
                         x-text="name ? ('selected: ' + name) : 'Select a move first'"></span>
                   <span class="text-meta" role="status" aria-live="polite"
@@ -913,7 +926,6 @@
       </div>
   </div>
 </section>
-<script src="/static/kiosk_swipe.js"></script>
 <script src="/static/overlay_drag.js"></script>
 <script src="/static/sensor_strip.js"></script>
 <script type="module" src="/static/robot_3d.js"></script>

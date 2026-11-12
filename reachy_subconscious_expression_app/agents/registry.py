@@ -38,13 +38,13 @@ def _all_agents() -> dict[str, Agent]:
             name="hermes_core",
             url_env="HERMES_CORE_URL",
             key_env="HERMES_CORE_API_KEY",
-            description="Primary Hermes Core (10.0.0.30) with 10 MCP tools (OpenSwarm, Home Assistant, Notion, Asana, WordPress, VirusTotal, WolframAlpha, Brave search, Kanban, Notes).",
+            description="Primary Hermes Core (HERMES_CORE_URL) with 10 MCP tools (OpenSwarm, Home Assistant, Notion, Asana, WordPress, VirusTotal, WolframAlpha, Brave search, Kanban, Notes).",
         ),
         "hermes_secondary": HermesAgent(
             name="hermes_secondary",
             url_env="HERMES_SECONDARY_URL",
             key_env="HERMES_SECONDARY_API_KEY",
-            description="Secondary Hermes (10.0.0.36) for auxiliary processing, DevOps, and second opinions.",
+            description="Secondary Hermes (HERMES_SECONDARY_URL) for auxiliary processing, DevOps, and second opinions.",
         ),
     }
 

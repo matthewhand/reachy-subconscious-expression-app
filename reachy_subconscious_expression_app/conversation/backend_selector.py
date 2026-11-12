@@ -20,6 +20,16 @@ def get_realtime_handler(deps: Any, gradio_mode: bool = False, instance_path: Op
         )
         backend = "huggingface"
 
+    try:
+        from ..core.processing_scope import prefer_local_pipeline
+        if prefer_local_pipeline() and backend not in ("local", "local_pipeline"):
+            logger.info(
+                "processing_scope forces local pipeline (was %s)", backend,
+            )
+            backend = "local_pipeline"
+    except Exception:
+        pass
+
     if backend in ("local", "local_pipeline"):
         from .local_pipeline import LocalPipelineHandler
         logger.info("Using Local Pipeline backend")
@@ -56,6 +66,12 @@ def get_handler_module_class() -> tuple[str, str]:
     Used by conv_inject.py to know which realtime handler classes to wrap.
     """
     backend = (os.getenv("CONVERSATION_BACKEND") or "").lower().strip() or "huggingface"
+    try:
+        from ..core.processing_scope import prefer_local_pipeline
+        if prefer_local_pipeline() and backend not in ("local", "local_pipeline"):
+            backend = "local_pipeline"
+    except Exception:
+        pass
 
     if backend in ("local", "local_pipeline"):
         return (

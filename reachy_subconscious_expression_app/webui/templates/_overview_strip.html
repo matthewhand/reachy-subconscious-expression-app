@@ -33,6 +33,9 @@ function overviewStrip() {
   return {
     robotState: null,
     guardEngaged: false,
+    // Issue #69: the template reads these; they were never defined (Alpine threw
+    // "runningAgents is not defined" on every /glance load).
+    runningAgents: [],
     init() {
       if (window.__lastWsState) this.onWs(window.__lastWsState);
       else this.loadOnce();
@@ -46,6 +49,17 @@ function overviewStrip() {
       this.guardEngaged = !!(sig.guard_mode_engaged
         || (st.guard && st.guard.engaged)
         || (st.guardian && st.guardian.guard_mode_engaged));
+      const ag = (st.agents && st.agents.active_runs) || [];
+      this.runningAgents = Array.isArray(ag) ? ag : [];
+    },
+    runningAgentsLabel() {
+      const n = this.runningAgents.length;
+      const names = Array.from(new Set(this.runningAgents.map((r) => (r && r.agent) || 'agent')));
+      return n === 1 ? (names[0] + ' running') : (n + ' agents running');
+    },
+    runningAgentsTooltip() {
+      const names = Array.from(new Set(this.runningAgents.map((r) => (r && r.agent) || 'agent')));
+      return 'Running: ' + names.join(', ');
     },
     async loadOnce() {
       try {

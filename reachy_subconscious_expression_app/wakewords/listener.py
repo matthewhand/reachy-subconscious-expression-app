@@ -40,6 +40,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ..audio import ambient_noise
+from ..audio import mic_inject
+from . import gating as wake_gating
 from . import registry as wakeword_registry
 from .sensitivity import WakeSensitivitySchedule
 
@@ -103,6 +105,19 @@ class WakeWordListener:
         # Back-compat: callers (tests, log lines) still read .model_name.
         self.model_name = self.model_names[0]
         self.on_detected = on_detected
+        # Optional in-process taps, both called from the audio thread with the
+        # block just read (never stored, never written to disk):
+        #   noise_tap(rms: float)   - per-block RMS (noise-to-Statue, #63)
+        #   frame_tap(pcm: bytes)   - raw int16 PCM of the block; only set for
+        #                             the short voice-release window (#62)
+        # Both must be cheap and must never raise (exceptions are swallowed).
+        self.noise_tap: Optional[Callable[[float], None]] = None
+        self.frame_tap: Optional[Callable[[bytes], None]] = None
+        # #201: reads where the driver reported dropped input (the dsnoop
+        # capture buffer is only ~48-64 ms, so a stalled reader loses audio).
+        self.overflow_count = 0
+        self._overflow_unreported = 0
+        self._overflow_reported_at = float("-inf")
         self.models_dir = models_dir or wakeword_registry.MODELS_DIR
         self.sample_rate = sample_rate
         self.block_size = block_size
@@ -316,7 +331,46 @@ class WakeWordListener:
         """
         return self._sensitivity
 
+    def _realtime_exempt_names(self) -> frozenset[str]:
+        """Models that skip the post-sleep curve for this audio block.
+
+        Issue #88: one enabled+armed snapshot per block, then a cheap
+        per-model pipeline check only when the arm is live. Never opens
+        a session.
+        """
+        try:
+            from ..conversation import realtime_guard as rg
+            if not rg.realtime_test_live():
+                return frozenset()
+            return frozenset(
+                name for name in self.model_names
+                if rg.wants_realtime_chat(name)
+            )
+        except Exception:
+            return frozenset()
+
+    def _realtime_arm_exempt(self, name: str) -> bool:
+        """True when this model should ignore the post-sleep curve because a
+        realtime test is armed for it (hey_mycroft / openai pipeline)."""
+        return name in self._realtime_exempt_names()
+
     # ---- internal --------------------------------------------------------
+
+    OVERFLOW_REPORT_S = 5.0
+
+    def _note_overflow(self) -> None:
+        """Count and (rate-limited) log a read whose input was dropped."""
+        self.overflow_count += 1
+        self._overflow_unreported += 1
+        now = time.monotonic()
+        if now - self._overflow_reported_at >= self.OVERFLOW_REPORT_S:
+            log.warning(
+                "wake mic: input overflow, driver dropped audio "
+                "(%d overflowed read(s) since last report, %d total)",
+                self._overflow_unreported, self.overflow_count,
+            )
+            self._overflow_unreported = 0
+            self._overflow_reported_at = now
 
     def _run(self) -> None:
         try:
@@ -458,7 +512,7 @@ class WakeWordListener:
             ) as stream:
                 while not self._stop.is_set():
                     try:
-                        audio, _ = stream.read(self.block_size)
+                        audio, overflowed = stream.read(self.block_size)
                     except Exception:
                         # A transient mic/driver fault (PortAudioError) must not
                         # kill always-on detection. Back off briefly (no hot spin
@@ -468,6 +522,24 @@ class WakeWordListener:
                         if self._stop.wait(0.5):
                             break
                         continue
+                    if overflowed:
+                        self._note_overflow()
+                    # Test-only injection (off unless REACHY_TEST_MIC_INJECT_DIR).
+                    audio = mic_inject.mix("wake", audio.reshape(-1)).reshape(-1, 1)
+                    # Taps (#62/#63): fed from the same block, before anything
+                    # else can fail. Best-effort; never break detection.
+                    _ntap = self.noise_tap
+                    if _ntap is not None:
+                        try:
+                            _ntap(ambient_noise.compute_rms(audio.flatten()))
+                        except Exception:
+                            log.debug("noise tap raised", exc_info=True)
+                    _ftap = self.frame_tap
+                    if _ftap is not None:
+                        try:
+                            _ftap(audio.flatten().tobytes())
+                        except Exception:
+                            log.debug("frame tap raised", exc_info=True)
                     # M50.1 — compute + record RMS BEFORE feature extraction
                     # so even cheap-RMS failures cannot break wake detection.
                     if publisher is not None:
@@ -557,10 +629,15 @@ class WakeWordListener:
                     # which is what we were doing wrong by hand before.
                     pcm = audio.flatten().tobytes()
                     micro_frames = list(features_gen.process_streaming(pcm))
+                    # Issue #88 — one realtime-arm snapshot per audio block,
+                    # not once per model (and not once per feature frame).
+                    now = time.monotonic()
+                    exempt_names = self._realtime_exempt_names()
                     for name, detector, base_cutoff in detectors:
                         # Dispatch input by library: micro gets the feature frames
                         # (0..N per block), open gets the raw PCM block bytes.
                         inputs = [pcm] if name in open_names else micro_frames
+                        arm_exempt = name in exempt_names
                         for detector_input in inputs:
                             # M89 — sleep→wake sensitivity curve. When engaged we
                             # RAISE the detector's own probability_cutoff (the
@@ -569,13 +646,14 @@ class WakeWordListener:
                             # utterance no longer trips it; effective_threshold
                             # == base_cutoff while not engaged, so this restores
                             # the original value and the detector is byte-for-byte
-                            # unchanged on the default path. Read the clock once
-                            # per detector — same monotonic clock as the cooldown.
-                            now = time.monotonic()
+                            # unchanged on the default path. Clock + arm snapshot
+                            # are taken once per block — same monotonic clock as
+                            # the cooldown.
                             if base_cutoff is not None:
                                 try:
                                     detector.probability_cutoff = (
-                                        self._sensitivity.effective_threshold(
+                                        base_cutoff if arm_exempt
+                                        else self._sensitivity.effective_threshold(
                                             base_cutoff, now,
                                         )
                                     )
@@ -603,23 +681,36 @@ class WakeWordListener:
                             # already gated by its own cutoff, so it is
                             # untouched by _is_score_iterable returning False.
                             if base_cutoff is None and _is_score_iterable(detected):
-                                threshold = self._sensitivity.effective_threshold(
-                                    _DEFAULT_SCORE_BASE, now,
+                                threshold = (
+                                    _DEFAULT_SCORE_BASE if arm_exempt
+                                    else self._sensitivity.effective_threshold(
+                                        _DEFAULT_SCORE_BASE, now,
+                                    )
                                 )
                                 detected = any(s > threshold for s in detected)
                             if not detected:
                                 continue
+                            # Issue #85 — drop gated words (hey_mycroft unless
+                            # the realtime arm is live) before cooldown so a
+                            # false trigger cannot block a sibling word.
+                            if not wake_gating.accept_wake(name):
+                                log.info(
+                                    "WAKE ignored: %s (requires armed realtime test)",
+                                    name,
+                                )
+                                continue
                             # M89 — HARD LOCKOUT: inside the >=10s shut-out after
                             # sleep, drop the detection unconditionally regardless
-                            # of score. Re-read now is unnecessary; the cutoff
-                            # tick above used the same instant. Not engaged =>
-                            # is_locked is always False, so the default path is
-                            # untouched.
-                            if self._sensitivity.is_locked(now):
+                            # of score — except the armed realtime target
+                            # (hey_mycroft), which uses normal sensitivity for
+                            # the arm window only. Other models stay locked.
+                            if self._sensitivity.is_locked(now) and not arm_exempt:
                                 log.info(
                                     "WAKE suppressed (sleep lockout): %s", name,
                                 )
-                                # Lockout is global; no sibling can fire either.
+                                # This detector is locked; siblings still run so
+                                # an armed realtime model on the same frame can
+                                # fire.
                                 break
                             if now - self._last_detection_ts < COOLDOWN_S:
                                 # Another detector (or this one) just fired

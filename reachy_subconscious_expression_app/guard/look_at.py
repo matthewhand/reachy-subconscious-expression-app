@@ -277,6 +277,8 @@ def _load_world_model(*, wait: bool = False):
             return None
         from ultralytics import YOLO
         log.info("look_at: loading YOLO-World from %s", weights)
+        from ..core.cpu_budget import cap_torch_threads  # issue #56 (C8)
+        cap_torch_threads()
         model = YOLO(weights)
         with _world_sync():
             if not _vision_budget_allows():

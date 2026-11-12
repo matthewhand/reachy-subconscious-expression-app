@@ -475,6 +475,19 @@ def _raw_completion(client, jpeg: bytes, prompt: str) -> str:
     key = vl.resolve_env(vl.VISION_LLM_KEY_ENV)
     if not (url and model):
         return ""
+    try:
+        from ..core.processing_scope import vision_request_allowed
+        if not vision_request_allowed(url, model):
+            log.error(
+                "guard.vision_backfill: refuse model=%s under processing scope",
+                model,
+            )
+            return ""
+    except Exception:
+        log.error(
+            "guard.vision_backfill: scope check failed; fail-closed (no request)"
+        )
+        return ""
 
     payload = client.build_payload(jpeg, model=model)
     # Swap in the summary prompt (the first text part).

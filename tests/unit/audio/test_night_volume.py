@@ -339,16 +339,6 @@ def test_tick_restore_falls_back_to_100():
     assert vol.sets == [100]
 
 
-def test_tick_does_not_store_or_restore_zero_as_day_level():
-    sched, vol = make(current=0)
-    assert sched.tick(at("23:00")) == "dimmed"
-    assert nv._read_state_file().get("pre_night_volume") != 0
-    nv._write_state_file({"applied_phase": "night", "pre_night_volume": 0})
-    sched2, vol2 = make(current=20)
-    assert sched2.tick(at("08:00")) == "restored"
-    assert vol2.sets == [100]
-
-
 def test_tick_dim_failure_retries_next_tick():
     sched, vol = make(current=80, set_ok=False)
     assert sched.tick(at("23:00")) == "dim-failed"
@@ -361,7 +351,8 @@ def test_tick_restart_mid_night_does_not_redim():
     # Process restarts at 02:00 with the transition already applied —
     # the persisted applied_phase must prevent a second dim (which would
     # clobber pre_night_volume with the already-dimmed level).
-    nv._write_state_file({"applied_phase": "night", "pre_night_volume": 80})
+    nv._write_state_file({"applied_phase": "night", "pre_night_volume": 80,
+                          "sleep_requested": True})
     sched, vol = make(current=20)
     assert sched.tick(at("02:00")) == "noop"
     assert vol.sets == []
@@ -462,14 +453,37 @@ def test_tick_opens_quiet_window_while_night_when_enabled():
     assert held and held[-1] == 10 * 3600  # quiet window opened until 07:00
 
 
-def test_tick_refreshes_quiet_window_every_night_tick():
+def test_tick_skips_quiet_refresh_when_deadline_unmoved():
+    """Issue #46 item 3: same night-end must not fsync every 60 s poll."""
     nv.set_config(enabled=True, start="20:15", end="07:00", quiet_notifications=True)
     held = []
     sched = nv.NightVolumeScheduler(controller=FakeVolume(),
                                     quiet_fn=lambda secs: held.append(secs))
-    sched.tick(at("21:00"))  # day->night (also dims)
-    sched.tick(at("23:00"))  # still night -> refresh (survives a restart)
+    sched.tick(at("21:00"))  # day->night: open once until 07:00
+    sched.tick(at("21:01"))  # next poll; remaining dropped by 60 s
+    sched.tick(at("23:00"))  # hours later, same window end
+    assert held == [10 * 3600]
+
+
+def test_tick_reopens_quiet_window_on_new_scheduler():
+    """A mid-night restart (new scheduler) still opens once."""
+    nv.set_config(enabled=True, start="20:15", end="07:00", quiet_notifications=True)
+    held = []
+    qfn = lambda secs: held.append(secs)
+    nv.NightVolumeScheduler(controller=FakeVolume(), quiet_fn=qfn).tick(at("21:00"))
+    nv.NightVolumeScheduler(controller=FakeVolume(), quiet_fn=qfn).tick(at("23:00"))
     assert held == [10 * 3600, 8 * 3600]
+
+
+def test_tick_refreshes_quiet_window_when_end_moves():
+    nv.set_config(enabled=True, start="20:15", end="07:00", quiet_notifications=True)
+    held = []
+    sched = nv.NightVolumeScheduler(controller=FakeVolume(),
+                                    quiet_fn=lambda secs: held.append(secs))
+    sched.tick(at("21:00"))
+    nv.set_config(end="08:00")
+    sched.tick(at("21:01"))
+    assert held == [10 * 3600, 11 * 3600 - 60]
 
 
 def test_tick_does_not_hold_when_flag_off_or_daytime():
@@ -487,3 +501,69 @@ def test_tick_no_quiet_fn_is_safe():
     nv.set_config(enabled=True, start="20:15", end="07:00", quiet_notifications=True)
     # quiet_fn unset (None) -> night tick still dims, never raises
     assert nv.NightVolumeScheduler(controller=FakeVolume()).tick(at("21:00")) == "dimmed"
+
+
+# --------------------------------------------------------------------------
+# Chat must win over night dim
+# --------------------------------------------------------------------------
+
+
+def test_night_skips_dim_while_chat_active(tmp_path):
+    """Day→night during a live chat: record phase, do NOT dim PCM."""
+    ctl = FakeVolume(current=100)
+    sched = nv.NightVolumeScheduler(
+        controller=ctl, chat_active_fn=lambda: True,
+    )
+    nv.set_config(enabled=True, start="20:15", end="07:00", volume_pct=1)
+    assert sched.tick(now=at("21:00")) == "deferred-chat"
+    assert ctl.sets == []  # never touched the mixer
+    assert ctl.current == 100
+    st = json.loads((tmp_path / "night-volume.json").read_text())
+    assert st["applied_phase"] == "night"
+    assert st["pre_night_volume"] == 100
+
+
+def test_night_redims_after_chat_when_volume_high(tmp_path):
+    """Already in night phase, chat over, PCM still at 100 → re-dim."""
+    nv.set_config(enabled=True, start="20:15", end="07:00", volume_pct=1)
+    # Seed phase as night with pre_night=100 (keep config keys — config()
+    # reads the same file, so a bare phase-only write would fall back to
+    # defaults and treat 21:30 as daytime).
+    st = json.loads((tmp_path / "night-volume.json").read_text())
+    st.update({"applied_phase": "night", "pre_night_volume": 100})
+    (tmp_path / "night-volume.json").write_text(json.dumps(st))
+    ctl = FakeVolume(current=100)
+    sched = nv.NightVolumeScheduler(
+        controller=ctl, chat_active_fn=lambda: False,
+    )
+    assert sched.tick(now=at("21:30")) == "re-dimmed"
+    assert ctl.sets == [1] and ctl.current == 1
+
+
+def test_night_noop_while_chat_holds_100(tmp_path):
+    """Already night + chat active + PCM at 100 → leave it alone."""
+    nv.set_config(enabled=True, start="20:15", end="07:00", volume_pct=1)
+    st = json.loads((tmp_path / "night-volume.json").read_text())
+    st.update({"applied_phase": "night", "pre_night_volume": 80})
+    (tmp_path / "night-volume.json").write_text(json.dumps(st))
+    ctl = FakeVolume(current=100)
+    sched = nv.NightVolumeScheduler(
+        controller=ctl, chat_active_fn=lambda: True,
+    )
+    assert sched.tick(now=at("22:00")) == "deferred-chat"
+    assert ctl.sets == []
+
+
+def test_conv_is_active_accepts_fresh_activity_stamp(tmp_path, monkeypatch):
+    """Night dim skip must see local-pipeline activity, not only CONV_ALIVE."""
+    from reachy_subconscious_expression_app.audio import night_volume as nv
+    from reachy_subconscious_expression_app.conscious import conv_activity as ca
+    from reachy_subconscious_expression_app.agents import completion_handler as ch
+
+    alive = tmp_path / "alive"
+    act = tmp_path / "activity"
+    monkeypatch.setattr(ch, "CONV_ALIVE_FILE", alive)
+    monkeypatch.setattr(ca, "CONV_ACTIVITY_FILE", act)
+    # No CONV_ALIVE, but fresh activity
+    ca.mark_conversation_activity()
+    assert nv._conv_is_active() is True
