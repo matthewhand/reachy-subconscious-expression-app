@@ -3,6 +3,8 @@
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -23,7 +25,7 @@ def settings_browser(browser, monkeypatch):
     client = TestClient(server.app)
     contexts = []
 
-    def open_page(path, width=390, height=844, theme="dark"):
+    def open_page(path, width=390, height=844, theme="dark", pending=0):
         context = browser.new_context(viewport={"width": width, "height": height},
                                       color_scheme=theme, has_touch=width <= 700)
         contexts.append(context)
@@ -45,6 +47,10 @@ def settings_browser(browser, monkeypatch):
                 route.fulfill(json={"guardian": {"state": "IDLE", "motor_estop": False}})
             elif u.path == "/audio/volume":
                 route.fulfill(json={"volume_pct": 35})
+            elif u.path == "/diary/summary":
+                route.fulfill(json={"rows": []})
+            elif u.path == "/diary/data":
+                route.fulfill(json={"entries": [], "count": 0})
             elif u.path.startswith("/camera/"):
                 route.fulfill(json={"ok": False, "enabled": False})
             elif u.path in PAGES or u.path.startswith("/static/"):
@@ -55,7 +61,10 @@ def settings_browser(browser, monkeypatch):
                 route.fulfill(json={})
 
         context.route("**/*", intercept)
-        context.route_web_socket("**/*", lambda ws: ws.send('{"guardian":{"state":"IDLE"}}'))
+        context.route_web_socket("**/*", lambda ws: ws.send(json.dumps({
+            "guardian": {"state": "IDLE"},
+            "queue": {"pending": pending, "urgent_pending": 0},
+        })))
         page.goto(ORIGIN + path, wait_until="networkidle")
         assert not writes
         return page, errors, writes

@@ -256,9 +256,6 @@
         location.href = this._url('/settings');
         return;
       }
-      if ((level === 'simple' || level === 'operate') && document.body.getAttribute('data-in-settings') === 'true') {
-        location.href = this._url('/glance');
-      }
     },
     overlayOn: {
       avatar: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('avatar') : true,
@@ -1116,10 +1113,10 @@
          {% if page == 'glance' %}aria-current="page"{% endif %}>
         <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
       </a>
-      <div class="ui-density ui-density--hidden" data-testid="ui-density" role="group" aria-label="Simple or full features" hidden>
+      <div class="ui-density" data-testid="ui-density" role="group" aria-label="Interface density">
         <button type="button" class="ui-density__btn ui-density__btn--toggle ui-density__btn--on"
                 data-testid="ui-density-simple"
-                :aria-pressed="uiDensity === 'simple' ? 'true' : 'false'"
+                :aria-label="uiDensity === 'simple' ? 'Simple view. Switch to Full.' : 'Full view. Switch to Simple.'"
                 :title="uiDensity === 'simple' ? 'Simple — tap for full features' : 'Full — tap for simple'"
                 @click="setUiDensity(uiDensity === 'simple' ? 'operate' : 'simple')"
                 x-text="uiDensity === 'simple' ? 'Simple' : 'Full'">Simple</button>

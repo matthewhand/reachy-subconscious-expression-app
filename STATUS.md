@@ -23,7 +23,7 @@ Last updated: 2026-08-27
 | Surface | Reality |
 |---------|---------|
 | Home | `/glance` — Simple defaults to **kiosk** (`data-stage=kiosk` without `?stage=`) |
-| Spectrum | One header chip flips Simple ↔ Full in place (`reachy-ui-density`; Full is the old Operate HUD). Setup is the gear — no 3-segment popup |
+| Spectrum | One header chip flips Simple ↔ Full in place (`reachy-ui-density`; Full is the old Operate HUD). Settings is the gear. Diary, the notification bell and e-stop are visible at either density. |
 | Hero | Camera poster on Simple kiosk (fresh `/camera/latest.jpg` when there is one) **plus** a 3D pose HUD (right rail; drag off-rail to enlarge). Spectra + Volume strip under the stream (RMS/class bands — not FFT). Full 3D in Operate / Puppet-as-stage / faceplate |
 | Sleep | Sleep↔Active on the mode strip. No navbar wake toggle. Wake = physical wake words (if listening) or operator Active. Leaving Sleep stands Mini upright, looking ahead |
 | Simple Guard/Puppet | Mode strip is still Sleep / Active / Guard **plus a fourth Puppet tile** (`mode-puppet`). Puppet is also a left slideout + navbar marionette. Navbar wake toggle is gone; **`dock-wake-toggle` remains** in the kiosk sensor dock. Simple kiosk hides catalog / second stream / inject-sim. |

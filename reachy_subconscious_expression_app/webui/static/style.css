@@ -3005,11 +3005,7 @@ nav.subnav[data-testid="settings-subnav"] .nav-sep {
 
 /* ========== feat/webui-makeover — Simple / Operate / Setup density ========== */
 /* One chip. Label flips Simple ↔ Full in place — no 3-segment popup. */
-.ui-density,
-.ui-density--hidden {
-  display: none !important;
-}
-.ui-density-keep {
+.ui-density {
   display: inline-flex;
   align-items: center;
   flex: none;
@@ -3067,10 +3063,6 @@ html[data-ui-density="simple"] [data-testid="topbar-home"],
 html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="topbar-home"] {
   display: none !important;
 }
-html[data-ui-density="simple"] [data-testid="topbar-notifications"],
-html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="topbar-notifications"],
-html[data-ui-density="simple"] [data-testid="topbar-diary"],
-html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="topbar-diary"],
 html[data-ui-density="simple"] .topbar-cheatsheet,
 html:not([data-ui-density]) body[data-ui-density="simple"] .topbar-cheatsheet,
 html[data-ui-density="simple"] .topbar-thumb,
@@ -4445,11 +4437,6 @@ html:not([data-stage="kiosk"]) .sensor-strip__dock-volume { display: none; }
   vertical-align: middle;
   display: inline-block;
 }
-html[data-ui-density="simple"] .ui-density,
-html[data-ui-density="operate"] .ui-density,
-.ui-density--hidden {
-  display: none !important;
-}
 body:has([data-testid="operating-mode-page"]) footer.site-footer,
 body:has([data-testid="operating-mode-page"]) .overview-strip,
 body:has([data-testid="operating-mode-page"]) header.hud-bar .live-state {
@@ -4750,10 +4737,8 @@ nav.subnav::-webkit-scrollbar, .mode-tabs::-webkit-scrollbar { display: none; } 
   }
 }
 
-/* Issue #66 — phone header (<= 600px): two stacked rows (identity, then
-   controls) instead of squeezing the brand to 18px ("Reac") beside a 446px
-   island. Specificity matches the density rules above so it wins. */
-@media (max-width: 600px) {
+/* Stack the identity and safety controls on narrow screens so they do not overlap. */
+@media (max-width: 900px) {
   html[data-ui-density] header.hud-bar,
   html:not([data-ui-density]) body[data-ui-density] header.hud-bar {
     grid-template-columns: minmax(0, 1fr);
@@ -4776,6 +4761,8 @@ nav.subnav::-webkit-scrollbar, .mode-tabs::-webkit-scrollbar { display: none; } 
   }
   html[data-ui-density] header.hud-bar .brand,
   html[data-ui-density] header.hud-bar .brand h1 { min-width: 0; max-width: 100%; }
+}
+@media (max-width: 600px) {
   html .puppet-overlay.puppet-slideout,
   html [data-testid="panel-puppet"].puppet-slideout { top: 150px; }
 }

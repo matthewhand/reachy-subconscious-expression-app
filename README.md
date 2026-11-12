@@ -28,8 +28,9 @@ Host a **mocked demo** (no robot) with
 [`docs/DEMO.md`](docs/DEMO.md).
 
 **Operator home is `/glance`** (Sleep / Active / Guard + Puppet tools). Simple
-density is the kiosk default. There is no Overview tab and no 12 Live
-tabs. `POST /look_at {"query":"…"}` is a one-shot “look at that” (not
+density is the kiosk default. Tap **Simple** in the header to show the
+Full interface. Diary, notifications, Settings and e-stop are available
+in either view. `POST /look_at {"query":"…"}` is a one-shot “look at that” (not
 Guard lock-on). Live branch is **`fix/token-burn-27aug`**. Conversation is
 **not reliably speaking** yet (HF realtime session still flaky; see STATUS).
 Experimental operator surfaces live under `/lab` (Deck, Rhythm, Mood Pad,
