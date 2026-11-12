@@ -16,6 +16,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
+from .lab_catalog import EXPERIMENTS
+
 HERE = Path(__file__).resolve().parent
 POSTERS = HERE / "static" / "mode-poses"
 ACTIVE_MODES = ("statue", "animated", "chat")
@@ -145,7 +147,7 @@ def create_app() -> FastAPI:
     async def lab(request: Request, page: str = "index") -> HTMLResponse:
         if page not in LAB_PAGES:
             raise HTTPException(status_code=404)
-        return render(request, f"lab/{page}")
+        return render(request, f"lab/{page}", lab_experiments=EXPERIMENTS)
 
     @app.get("/state")
     async def state() -> dict:

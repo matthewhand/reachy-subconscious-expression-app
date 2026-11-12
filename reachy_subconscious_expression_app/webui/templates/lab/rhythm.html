@@ -87,6 +87,12 @@
     background:var(--bg3);border:1px solid var(--border);border-radius:6px;
     padding:3px 8px;font-family:var(--mono);font-size:11px;transition:opacity .1s}
   .rh-tip.show{opacity:1}
+  .rh-grad{margin:0 0 16px;padding:10px 14px;border-radius:10px;
+    border:1px solid color-mix(in srgb,var(--ok) 45%,var(--border));
+    background:color-mix(in srgb,var(--ok) 10%,var(--bg2));
+    font-size:13px;color:var(--muted)}
+  .rh-grad strong{color:var(--fg)}
+  .rh-grad a{font-family:var(--mono)}
 </style>
 {% endblock %}
 {% block content %}
@@ -96,6 +102,12 @@
   sleep, quiet hours and guard windows directly instead of filling scattered forms;
   the panel emits the config this schedule would produce — and the night-volume
   window can be applied to the live robot.</p>
+
+  <div class="rh-grad" data-testid="lab-rhythm-graduated" role="status">
+    <strong>Sandbox.</strong> This experiment graduated to
+    <a href="/schedule">/schedule</a> (topbar calendar). The timeline editor
+    below stays here for experimentation — operators should use the core page.
+  </div>
 
   <div class="rh-wrap">
     <section class="card" data-testid="lab-rhythm-timeline" aria-label="Daily rhythm timeline">
@@ -223,7 +235,7 @@
   }
   function syncChip() {
     if (!liveLoaded) { setSync('checking…', 'var(--muted)'); return; }
-    if (!liveNv) { setSync('offline', 'var(--muted)'); return; }
+    if (!liveNv) { setSync('sandbox', 'var(--muted)'); return; }
     var cur = curWindow();
     var same = (!cur && !liveNv.enabled) ||
       (cur && liveNv.enabled &&
@@ -239,6 +251,30 @@
       delete msgEl.dataset.mode;
     }
   }
+  function parseHHMM(text) {
+    var m = String(text || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return null;
+    var h = +m[1], mi = +m[2];
+    if (h > 23 || mi > 59) return null;
+    return h * 60 + mi;
+  }
+  function windowToSleep(startStr, endStr) {
+    var s = parseHHMM(startStr), e = parseHHMM(endStr);
+    if (s === null || e === null || s === e) return null;
+    if (s < e) return [{ start: s, end: e }];
+    return [{ start: s, end: DAY }, { start: 0, end: e }];
+  }
+  function seedSleepFromLive(nv) {
+    if (!nv || !nv.enabled) return false;
+    var segs = windowToSleep(nv.start, nv.end);
+    if (!segs) return false;
+    state.sleep = segs.map(function (s) {
+      return { id: 'k' + (++uid), start: s.start, end: s.end };
+    });
+    save();
+    renderAll();
+    return true;
+  }
   function loadLive() {
     window.labFetch('/night_volume').then(function (r) {
       if (!r.ok) throw 0;
@@ -248,6 +284,7 @@
       liveNv = { enabled: !!j.enabled,
                  start: String(j.start || ''), end: String(j.end || ''),
                  volume_pct: typeof j.volume_pct === 'number' ? j.volume_pct : 20 };
+      seedSleepFromLive(liveNv);
       var msgEl = document.getElementById('rh-apply-msg');
       if (msgEl && msgEl.dataset.mode !== 'applied') msgEl.textContent = '';
       syncChip();
