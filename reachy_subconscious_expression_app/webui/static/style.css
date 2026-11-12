@@ -1868,11 +1868,7 @@ select.setting-control {
   max-width: 100%;
 }
 .setting-radio input[type="radio"] {
-  margin-top: 4px;
-  width: 18px;
-  height: 18px;
-  flex: 0 0 18px;
-  accent-color: var(--accent, #3d6ea8);
+  align-self: center;
 }
 .setting-radio__body {
   display: flex;
@@ -2242,8 +2238,6 @@ header.hud-bar .topbar-actions {
 }
 
 .hud-bar .hud-island--id .topbar-icon-btn {
-  min-width: 36px;
-  min-height: 36px;
   padding: 4px;
   font-size: 15px;
   background: transparent;
@@ -2381,8 +2375,6 @@ header.hud-bar .topbar-actions {
 
 /* Safety: icon-only cluster + hardware kill */
 .hud-bar .hud-island--safety .topbar-icon-btn {
-  min-width: 36px;
-  min-height: 36px;
   padding: 4px;
   background: transparent;
   border-color: transparent;
@@ -4795,4 +4787,84 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
   scrollbar-width: thin;
   padding-bottom: 36px;
   scroll-padding-bottom: 36px;
+}
+
+/* Keep controls large enough to hit, even where the header uses icon-only chrome. */
+:root header.hud-bar :is(button, a[href], summary, input[type="range"]),
+body[data-in-settings="true"] main :is(button, summary, input:not([type="hidden"]), select, textarea) {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}
+
+body[data-in-settings="true"] main :is(input[type="checkbox"], input[type="radio"]) {
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  flex: 0 0 44px;
+  vertical-align: middle;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+
+body[data-in-settings="true"] main :is(input[type="checkbox"], input[type="radio"])::before {
+  content: "";
+  box-sizing: border-box;
+  inline-size: 18px;
+  block-size: 18px;
+  border: 2px solid currentColor;
+  color: var(--fg);
+  border-radius: 4px;
+}
+
+body[data-in-settings="true"] main input[type="radio"]::before {
+  border-radius: 50%;
+}
+
+body[data-in-settings="true"] main :is(input[type="checkbox"], input[type="radio"]):checked::before {
+  border-width: 5px;
+  border-color: var(--accent);
+}
+
+body[data-in-settings="true"] main input[type="checkbox"]:checked::before {
+  background: var(--accent);
+}
+
+body[data-in-settings="true"] main input[type="checkbox"]:checked::after {
+  content: "";
+  grid-area: 1 / 1;
+  inline-size: 5px;
+  block-size: 9px;
+  border: solid var(--bg);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+body[data-in-settings="true"] main input[type="checkbox"]::before {
+  grid-area: 1 / 1;
+}
+
+body[data-in-settings="true"] main :is(input[type="checkbox"], input[type="radio"]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+body[data-in-settings="true"] main :is(input[type="checkbox"], input[type="radio"]):disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (forced-colors: active) {
+  body[data-in-settings="true"] main :is(input[type="checkbox"], input[type="radio"]) {
+    appearance: auto;
+  }
+  body[data-in-settings="true"] main :is(input[type="checkbox"], input[type="radio"])::before,
+  body[data-in-settings="true"] main input[type="checkbox"]:checked::after {
+    content: none;
+  }
 }
