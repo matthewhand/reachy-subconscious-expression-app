@@ -373,15 +373,19 @@
   }
 
   var MAIN_VIEW_STORE = "reachy-main-view";
+  var phoneViewport = window.matchMedia("(max-width: 700px)");
+
+  function storedMainView() {
+    try {
+      return localStorage.getItem(MAIN_VIEW_STORE) === "avatar" ? "avatar" : "camera";
+    } catch (e) { return "camera"; }
+  }
 
   function readMainView() {
     var attr = "";
     try { attr = document.documentElement.getAttribute("data-main-view") || ""; } catch (e) {}
     if (attr === "avatar" || attr === "camera") return attr;
-    try {
-      if (localStorage.getItem(MAIN_VIEW_STORE) === "avatar") return "avatar";
-    } catch (e) {}
-    return "camera";
+    return storedMainView();
   }
 
   function writeMainView(name) {
@@ -425,7 +429,9 @@
   }
 
   function applyMainView() {
-    placeMainView(writeMainView(readMainView()));
+    var view = phoneViewport.matches && isKiosk() ? "camera" : storedMainView();
+    document.documentElement.setAttribute("data-main-view", view);
+    placeMainView(view);
   }
 
   function toggleMainView() {
@@ -470,6 +476,7 @@
     toggle: toggleMainView,
     apply: applyMainView,
   };
+  phoneViewport.addEventListener("change", applyMainView);
   applyMainView();
   bindSwapButtons();
   if (document.readyState === "loading") {

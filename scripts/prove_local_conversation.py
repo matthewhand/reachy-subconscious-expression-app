@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Prove and benchmark local conversation pipeline (STT -> LLM -> Breeze TTS).
 
-Probes:
-  a. Whisper STT on 10.0.0.32:9002 (fallback 10.0.0.30:8000)
-  b. LiteLLM chat completions on 10.0.0.30:8000 with qwen3.8-27b
-  c. Breeze TTS streaming on 10.0.0.36:18080/v1/audio/speech
+Probes (endpoints come from env; there are no hard-coded LAN defaults):
+  a. Whisper STT via LOCAL_STT_PRIMARY (fallback LOCAL_STT_FALLBACK)
+  b. LiteLLM chat completions via LOCAL_LLM_URL
+  c. Breeze TTS streaming via REACHY_TTS_NETWORK_URL
   d. Simulates a conversation turn: sends audio -> transcribes -> queries LLM -> synthesizes Breeze speech.
      Prints TTFB and total duration for each stage and end-to-end.
 """
@@ -25,13 +25,13 @@ from typing import Generator
 import httpx
 import numpy as np
 
-# Default service endpoints
-DEFAULT_STT_PRIMARY = os.environ.get("LOCAL_STT_PRIMARY", "http://10.0.0.32:9002/v1/audio/transcriptions")
-DEFAULT_STT_FALLBACK = os.environ.get("LOCAL_STT_FALLBACK", "http://10.0.0.30:8000/v1/audio/transcriptions")
-DEFAULT_LLM_URL = os.environ.get("LOCAL_LLM_URL", "http://10.0.0.30:8000/v1/chat/completions")
+# Service endpoints — env only; unset means that probe is skipped.
+DEFAULT_STT_PRIMARY = (os.environ.get("LOCAL_STT_PRIMARY") or os.environ.get("LOCAL_STT_URL") or "").strip()
+DEFAULT_STT_FALLBACK = (os.environ.get("LOCAL_STT_FALLBACK") or os.environ.get("LOCAL_STT_FALLBACK_URL") or "").strip()
+DEFAULT_LLM_URL = (os.environ.get("LOCAL_LLM_URL") or "").strip()
 DEFAULT_LLM_MODEL = os.environ.get("LOCAL_LLM_MODEL", "qwen3.8-27b")
-DEFAULT_TTS_URL = os.environ.get("REACHY_TTS_NETWORK_URL", "http://10.0.0.36:18080/v1/audio/speech")
-DEFAULT_TTS_MODEL = os.environ.get("REACHY_TTS_NETWORK_MODEL", "breeze-stream")
+DEFAULT_TTS_URL = (os.environ.get("REACHY_TTS_NETWORK_URL") or os.environ.get("LOCAL_TTS_URL") or "").strip()
+DEFAULT_TTS_MODEL = os.environ.get("REACHY_TTS_NETWORK_MODEL", "breeze")
 
 
 def create_synthetic_wav(duration_s: float = 1.0, sample_rate: int = 16000, freq: float = 440.0) -> bytes:
@@ -74,6 +74,9 @@ def probe_stt(client: httpx.Client, wav_bytes: bytes) -> tuple[bool, str, float]
     ]
 
     for label, url, model in targets:
+        if not url:
+            print(f"  {label} not configured; skip")
+            continue
         print(f"  Probing {label} at {url} (model={model})...")
         t0 = time.perf_counter()
         try:
@@ -101,7 +104,10 @@ def probe_llm(client: httpx.Client, prompt: str = "Hello robot! Please introduce
     print("\n------------------------------------------------------------")
     print(f"[Probe B] LiteLLM Chat Completions ({DEFAULT_LLM_MODEL})")
     print("------------------------------------------------------------")
-    print(f"  URL: {DEFAULT_LLM_URL}")
+    print(f"  URL: {DEFAULT_LLM_URL or '(unset — set LOCAL_LLM_URL)'}")
+    if not DEFAULT_LLM_URL:
+        print("  LOCAL_LLM_URL not configured; skip")
+        return False, "", 0.0, 0.0
     print(f"  Prompt: {prompt!r}")
     print("  Streaming response: ", end="", flush=True)
 
@@ -176,7 +182,10 @@ def probe_tts(client: httpx.Client, text: str = "Hello, I am Reachy, your roboti
     print("\n------------------------------------------------------------")
     print(f"[Probe C] Breeze TTS Streaming ({DEFAULT_TTS_MODEL})")
     print("------------------------------------------------------------")
-    print(f"  URL: {DEFAULT_TTS_URL}")
+    print(f"  URL: {DEFAULT_TTS_URL or '(unset — set REACHY_TTS_NETWORK_URL)'}")
+    if not DEFAULT_TTS_URL:
+        print("  REACHY_TTS_NETWORK_URL not configured; skip")
+        return False, 0, 0.0, 0.0
     print(f"  Input text: {text!r}")
 
     t0 = time.perf_counter()
@@ -188,13 +197,7 @@ def probe_tts(client: httpx.Client, text: str = "Hello, I am Reachy, your roboti
             "POST",
             DEFAULT_TTS_URL,
             headers={"Content-Type": "application/json"},
-            json={
-                "model": DEFAULT_TTS_MODEL,
-                "input": text,
-                "stream": True,
-                "stream_format": "audio",
-                "response_format": "pcm",
-            },
+            json={"model": DEFAULT_TTS_MODEL, "input": text},
             timeout=20.0,
         ) as r:
             if r.status_code != 200:
@@ -209,13 +212,9 @@ def probe_tts(client: httpx.Client, text: str = "Hello, I am Reachy, your roboti
 
         total_time = time.perf_counter() - t0
         header = parse_wav_header(bytes(received_bytes))
-        kind = "WAV" if header.get("valid") else "PCM/raw"
         print(f"  -> TTFB (first audio byte): {((ttfb or total_time)*1000):.1f}ms")
         print(f"  -> Total TTS time: {(total_time*1000):.1f}ms")
-        print(
-            f"  -> Received {len(received_bytes)} bytes | {kind} "
-            f"(sr={header.get('sample_rate')}, ch={header.get('channels')})"
-        )
+        print(f"  -> Received {len(received_bytes)} bytes | Valid WAV: {header.get('valid')} (sr={header.get('sample_rate')}, ch={header.get('channels')})")
         return True, len(received_bytes), (ttfb or total_time), total_time
     except Exception as e:
         total_time = time.perf_counter() - t0
@@ -322,13 +321,7 @@ def probe_e2e_turn(client: httpx.Client, user_audio_wav: bytes) -> dict:
             "POST",
             DEFAULT_TTS_URL,
             headers={"Content-Type": "application/json"},
-            json={
-                "model": DEFAULT_TTS_MODEL,
-                "input": first_sentence,
-                "stream": True,
-                "stream_format": "audio",
-                "response_format": "pcm",
-            },
+            json={"model": DEFAULT_TTS_MODEL, "input": first_sentence},
             timeout=httpx.Timeout(30.0, connect=10.0),
         ) as tts_resp:
             for tts_chunk in tts_resp.iter_bytes():
@@ -388,8 +381,19 @@ def main() -> int:
     args = parser.parse_args()
 
     print("============================================================")
-    print("    PROVING LOCAL CONVERSATION PIPELINE (Reachy 10.0.0.39)   ")
+    print("    PROVING LOCAL CONVERSATION PIPELINE                     ")
     print("============================================================")
+    missing = [
+        name for name, val in (
+            ("LOCAL_STT_PRIMARY or LOCAL_STT_URL", DEFAULT_STT_PRIMARY),
+            ("LOCAL_LLM_URL", DEFAULT_LLM_URL),
+            ("REACHY_TTS_NETWORK_URL or LOCAL_TTS_URL", DEFAULT_TTS_URL),
+        )
+        if not val
+    ]
+    if missing:
+        print("Missing env (no hard-coded LAN defaults): " + ", ".join(missing))
+        return 2
 
     sample_wav = create_synthetic_wav(1.0, 16000, 440.0)
 

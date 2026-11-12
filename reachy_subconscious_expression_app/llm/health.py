@@ -84,8 +84,8 @@ def configured() -> dict:
         ep = analysis_endpoint()
         is_local = bool(ep.get("is_local"))
         if is_local:
-            backend = "local"
             base_url = ep.get("base_url")
+            backend = "local" if base_url else "none"
             model = ep.get("model") or "large"
         elif ep.get("api_key"):
             backend = "hf-router"

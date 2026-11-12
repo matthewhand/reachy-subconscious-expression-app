@@ -27,9 +27,11 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
+
+from .auth import _current_mode, require_tier
 
 
 log = logging.getLogger("webui.landing")
@@ -72,8 +74,8 @@ class LandingDocs(BaseModel):
 
 
 class LandingAuth(BaseModel):
-    scheme: str = "none"
-    note: str = "bind to LAN only — see M49 phase 2 for token-based tiering"
+    scheme: str
+    note: str
 
 
 class LandingPersona(BaseModel):
@@ -191,23 +193,15 @@ def _build_intro_pool_mode() -> str | None:
 
 
 def _build_awake() -> bool | None:
-    """Best-effort `awake` flag — inverse of "subconscious is in SLEEPING".
+    """Read the fresh guardian lifecycle. Motor-state freshness only means liveness."""
+    from ..core.live_contracts import read_live_guardian_state
+    from ..subconscious.state_machine import State
 
-    The guardian's state machine is in-memory (no file contract yet — see
-    `_state_guardian` in server.py), so we use the motor-state file's
-    freshness as the proxy: a recently-written file means the body service
-    is alive, which (today) implies not-sleeping. Returns None if neither
-    the file nor an explicit sleep marker is reachable."""
-    from reachy_subconscious_expression_app.subconscious import motor_state as ms
-    path = ms.state_file()
-    if not path.exists():
-        return None
-    try:
-        # The same 60s freshness window /state uses for the alive flag.
-        age = time.time() - path.stat().st_mtime
-        return age <= 60.0
-    except OSError:
-        return None
+    snapshot = read_live_guardian_state() or {}
+    token = str(snapshot.get("state") or "").strip().upper()
+    if token in State.__members__:
+        return token != State.SLEEPING.name
+    return None
 
 
 def _safe(fn, *, default=None):
@@ -289,7 +283,8 @@ def register_landing(app: FastAPI, *, started_at: float) -> None:
     server-process start; the helper turns it into both the ISO-8601
     `started_at` field and the `uptime_s` counter on every request."""
 
-    @app.get("/api", response_model=LandingResponse, tags=["state"])
+    @app.get("/api", response_model=LandingResponse, tags=["state"],
+             dependencies=[Depends(require_tier("family"))])
     async def api_landing() -> LandingResponse:
         """Self-describing landing payload.
 
@@ -317,13 +312,18 @@ def register_landing(app: FastAPI, *, started_at: float) -> None:
             "intro_pool_mode": _safe(_build_intro_pool_mode),
         }
 
+        if _current_mode() == "off":
+            auth = LandingAuth(scheme="none", note="Auth mode is off; bind to a trusted LAN.")
+        else:
+            auth = LandingAuth(scheme="bearer", note="Use the configured family or admin token.")
+
         return LandingResponse(
             service=_SERVICE_NAME,
             version=_read_version(),
             started_at=started_iso,
             uptime_s=uptime,
             docs=LandingDocs(),
-            auth=LandingAuth(),
+            auth=auth,
             categories=_build_categories(app),
             status=LandingStatus(**status_payload),
             tip=("External agents: GET /notify/vocabulary before POSTing "

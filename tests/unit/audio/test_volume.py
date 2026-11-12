@@ -106,28 +106,51 @@ def test_set_percent_emits_sset_with_unmute():
     runner = FakeRunner()
     vc = VolumeController(runner=runner)
     assert vc.set_percent(50) is True
-    assert runner.calls == [["amixer", "sset", "PCM", "50%", "unmute"]]
+    assert runner.calls == [
+        ["amixer", "sset", "PCM", "50%", "unmute"],
+        ["amixer", "sset", "PCM,1", "50%", "unmute"],
+    ]
 
 
 def test_set_percent_clamps_high():
     runner = FakeRunner()
     vc = VolumeController(runner=runner)
     vc.set_percent(150)
-    assert runner.calls[-1] == ["amixer", "sset", "PCM", "100%", "unmute"]
+    assert ["amixer", "sset", "PCM", "100%", "unmute"] in runner.calls
+    assert ["amixer", "sset", "PCM,1", "100%", "unmute"] in runner.calls
 
 
 def test_set_percent_clamps_low():
     runner = FakeRunner()
     vc = VolumeController(runner=runner)
     vc.set_percent(-20)
-    assert runner.calls[-1] == ["amixer", "sset", "PCM", "0%", "unmute"]
+    assert ["amixer", "sset", "PCM", "0%", "unmute"] in runner.calls
+    assert ["amixer", "sset", "PCM,1", "0%", "unmute"] in runner.calls
 
 
 def test_set_percent_uses_configured_control():
     runner = FakeRunner()
     vc = VolumeController(runner=runner, control="Speaker")
     vc.set_percent(30)
-    assert runner.calls[-1] == ["amixer", "sset", "Speaker", "30%", "unmute"]
+    assert runner.calls == [
+        ["amixer", "sset", "Speaker", "30%", "unmute"],
+        ["amixer", "sset", "Speaker,1", "30%", "unmute"],
+    ]
+
+
+def test_set_percent_explicit_index_is_single():
+    runner = FakeRunner()
+    vc = VolumeController(runner=runner, control="PCM,0")
+    vc.set_percent(40)
+    assert runner.calls == [["amixer", "sset", "PCM,0", "40%", "unmute"]]
+
+
+def test_set_percent_dual_opt_out(monkeypatch):
+    monkeypatch.setenv("REACHY_VOLUME_DUAL", "0")
+    runner = FakeRunner()
+    vc = VolumeController(runner=runner)
+    vc.set_percent(50)
+    assert runner.calls == [["amixer", "sset", "PCM", "50%", "unmute"]]
 
 
 # --------------------------------------------------------------------------
@@ -139,7 +162,24 @@ def test_current_percent_parses_sample_output():
     runner = FakeRunner(sget_stdout=SAMPLE_SGET)
     vc = VolumeController(runner=runner)
     assert vc.current_percent() == 62
-    assert runner.calls == [["amixer", "sget", "PCM"]]
+    assert runner.calls[0] == ["amixer", "sget", "PCM"]
+    assert ["amixer", "sget", "PCM,1"] in runner.calls
+
+
+def test_current_percent_returns_min_across_dual():
+    """PCM,0 at 0% with PCM,1 at 100% must read as quiet (heard-path bug)."""
+    class SplitRunner:
+        def __init__(self):
+            self.calls = []
+        def __call__(self, argv):
+            self.calls.append(list(argv))
+            ctl = argv[2] if len(argv) > 2 else ""
+            pct = "0%" if ctl == "PCM" else "100%"
+            from types import SimpleNamespace
+            return SimpleNamespace(returncode=0, stdout=f"Front Left: Playback [{pct}]", stderr="")
+    runner = SplitRunner()
+    vc = VolumeController(runner=runner)
+    assert vc.current_percent() == 0
 
 
 def test_current_percent_none_when_no_percent_token():
@@ -153,11 +193,11 @@ def test_current_percent_none_when_no_percent_token():
 # --------------------------------------------------------------------------
 
 
-def _sset_levels(runner: FakeRunner) -> List[int]:
-    """Extract the integer percents from recorded `sset` calls, in order."""
+def _sset_levels(runner: FakeRunner, control: str = "PCM") -> List[int]:
+    """Extract the integer percents from recorded `sset` calls for one control."""
     out: List[int] = []
     for c in runner.calls:
-        if len(c) >= 4 and c[1] == "sset":
+        if len(c) >= 4 and c[1] == "sset" and c[2] == control:
             out.append(int(c[3].rstrip("%")))
     return out
 
@@ -303,7 +343,8 @@ def test_restore_full_sets_100_and_unmutes():
     runner = FakeRunner()
     vc = VolumeController(runner=runner)
     assert vc.restore_full() is True
-    assert runner.calls == [["amixer", "sset", "PCM", "100%", "unmute"]]
+    assert ["amixer", "sset", "PCM", "100%", "unmute"] in runner.calls
+    assert ["amixer", "sset", "PCM,1", "100%", "unmute"] in runner.calls
 
 
 # --------------------------------------------------------------------------
@@ -367,3 +408,27 @@ def test_real_default_runner_does_not_raise_on_missing_amixer(monkeypatch):
     vc = VolumeController()  # default subprocess runner
     assert vc.set_percent(50) is False
     assert vc.current_percent() is None
+
+
+# --------------------------------------------------------------------------
+# Chat silence-tool latch (Refs #53)
+# --------------------------------------------------------------------------
+
+
+def test_chat_user_muted_latch_roundtrip():
+    volume.set_chat_user_muted(False)
+    assert volume.chat_user_muted() is False
+    volume.set_chat_user_muted(True)
+    assert volume.chat_user_muted() is True
+    volume.set_chat_user_muted(False)
+    assert volume.chat_user_muted() is False
+
+
+def test_restore_full_clears_chat_user_muted():
+    volume.set_chat_user_muted(True)
+    runner = FakeRunner()
+    vc = VolumeController(runner=runner)
+    vc.restore_full()
+    assert volume.chat_user_muted() is False
+    assert ["amixer", "sset", "PCM", "100%", "unmute"] in runner.calls
+    assert ["amixer", "sset", "PCM,1", "100%", "unmute"] in runner.calls

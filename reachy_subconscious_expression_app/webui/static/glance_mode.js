@@ -4,7 +4,9 @@ function expressLive(cat) {
     catalog: cat,
     kind: 'all',
     name: '',
+    listFilter: 'all',
     catalogQuery: '',
+    pickFilter: cat.audio_pick_filter || 'all',
     degraded: !!(cat.degraded || (!(cat.dances||[]).length && !(cat.emotions||[]).length && !(cat.counts && cat.counts.library_total))),
     fireBusy: false,
     firePhase: '',
@@ -466,9 +468,12 @@ function expressLive(cat) {
       }
     },
     visible() {
-      // Name substring via catalogQuery (contenteditable; live pages forbid <input>).
-      // SFX on/off is the pad Sound Effects toggle, not a catalog split.
+      // Filter by asset presence (has_sound), not current plays_sound which
+      // collapses to all-silent when master SFX is muted. Optional name
+      // substring via catalogQuery (contenteditable filter; live pages forbid <input>).
       let all = this.pool();
+      if (this.listFilter === 'silent') all = all.filter(e => !e.has_sound);
+      else if (this.listFilter === 'sound') all = all.filter(e => e.has_sound);
       const q = (this.catalogQuery || '').trim().toLowerCase();
       if (q) all = all.filter(e => ((e && e.name) || '').toLowerCase().includes(q));
       return all;
@@ -763,7 +768,7 @@ function expressLive(cat) {
       try {
         if (window.Alpine && Alpine.$data(document.body).killPending) return true;
         const st = window.__lastWsState;
-        return !!(st && st.subconscious && st.subconscious.estop_pending);
+        return st?.guardian?.motor_estop === true;
       } catch (e) { return false; }
     },
     speakersMutedNow() {
@@ -838,29 +843,15 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     ...puppet,
     mode: start === 'puppet' ? (liveSeed || 'active') : start,
     puppetToolsOpen: start === 'puppet' || (typeof reachyOverlay !== 'undefined' && reachyOverlay.isOn('puppet')),
-    padView: (start === 'guard' ? 'guard'
-      : (start === 'puppet' ? 'puppet'
-        : (start === 'sleep' ? 'sleep' : 'statue'))),
+    padView: (start === 'guard' ? 'guard' : (start === 'puppet' ? 'puppet' : 'glance')),
     liveMode: liveSeed,
     desiredMode: null,
     modePinned: !!modePinned,
     busy: false,
     msg: null,
-    sfxEnabled: false,
+    sfxEnabled: true,
     wakewordEnabled: true,
-    objectDetectionEnabled: (function () {
-      try {
-        return document.documentElement.getAttribute('data-detect-overlay') !== 'off'
-          && localStorage.getItem('reachy-detect-overlay') !== 'off';
-      } catch (e) { return true; }
-    })(),
-    chatEnabled: true,
-    chatBusy: false,
-    cameraStreamOn: (function () {
-      try { return document.documentElement.getAttribute('data-camera-stream') !== 'off'; }
-      catch (e) { return true; }
-    })(),
-    cameraStreamBusy: false,
+    objectDetectionEnabled: true,
     robotState: null,
     activeAgentRuns: [],
     runningAgentsCount: 0,
@@ -872,6 +863,11 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     personaList: [],
     personaListErr: null,
     guardEngaged: false,
+    sleepLocked: false,
+    // Issue #59 follow-up: live guardian e-stop / wake-word-armed, so the
+    // Sleep panel never invites a wake word that cannot work.
+    estopLatchedLive: false,
+    wakeArmedLive: null,
     guardStreamKey: 0,
     guardStreamErr: false,
     guardLatest: null,
@@ -880,6 +876,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     _guardFrameId: null,
     lockedOn: false,
     trackedLabel: null,
+    labelBlacklist: [],
     panBusy: false,
     panMsg: null,
     patrolEnabled: true,
@@ -902,7 +899,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     wakeStopWord: 'stop',
     wakeRoutes: {},       // name -> {kind, label, short}
     wakeActionWords: {},  // {help, guard} model ids
-    wakeListening: true,
+    wakeListening: null,
     wakeBusy: false,
     _wakeLockedPrev: null,
     wakeMsg: null,
@@ -934,7 +931,6 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       this.loadPose();
       this.connectJointsWs();
       this.loadScheduleSummary();
-      this.loadPadToggles();
       if (this._schedTimer) clearInterval(this._schedTimer);
       this._schedTimer = setInterval(() => this.loadScheduleSummary(), 30000);
       // Dirty listening-set: warn on full page leave (mode tabs use selectMode confirm).
@@ -1001,9 +997,19 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         ov.set('puppet', true, { auto: true });
         return;
       }
-      if (m === 'sleep') ov.set('modes', true, { auto: true });
+      if (m === 'sleep') {
+        // Issue #66: leaving Active for Sleep must not leave the Puppet pane
+        // covering the Sleep panel (compact layout shows one exclusive pane).
+        if (this.puppetToolsOpen || ov.focus() === 'puppet') {
+          this.puppetToolsOpen = false;
+          ov.set('puppet', false, { auto: true });
+        }
+        ov.set('modes', true, { auto: true });
+      }
       else if (m === 'guard') ov.set('guard', true, { auto: true });
-      else if (m === 'active' && !dismiss) {
+      else if (m === 'active' && !dismiss
+          && document.documentElement.dataset.demo !== 'on'
+          && document.documentElement.dataset.stage !== 'kiosk') {
         this.puppetToolsOpen = true;
         ov.set('puppet', true, { auto: true });
       }
@@ -1072,7 +1078,6 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       return strip || tip || '';
     },
     _chatAllowed() {
-      if (this.chatEnabled === false) return false;
       try {
         const b = window.Alpine && Alpine.$data(document.body);
         if (b && b.chatEnabled === false) return false;
@@ -1086,15 +1091,14 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       return !!this.wakeListening && !this.wakeLockedByChat();
     },
     chatLive() {
-      // In-call only. conscious.alive is the conv-loop heartbeat (always on
-      // while Active+chat-gate). Do not treat that as a live turn — it locked
-      // the wake toggle and made Chat look stuck.
+      // In-call only. LISTENING is Active idle-listen, not a live conversation.
+      // conscious.alive / session_id is the conv-app heartbeat (Alpine wsState).
       try {
         const st = window.__lastWsState
           || (window.Alpine && Alpine.$data(document.body)
               && Alpine.$data(document.body).wsState);
         const c = st && st.conscious;
-        if (c && c.session_id) return true;
+        if (c && (c.alive || c.session_id)) return true;
       } catch (e) {}
       const s = (this.robotState || '').toLowerCase();
       return s === 'thinking' || s === 'speaking' || s === 'conversing' || s === 'muted';
@@ -1174,7 +1178,11 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         if (this.msg && this.msg.indexOf('Hang-up') === 0) this.msg = null;
       }, 4000);
     },
+    canHangUp() {
+      return this.hud().canHangUp?.() === true;
+    },
     async hangUpChat() {
+      if (!this.canHangUp()) return;
       try {
         const root = Alpine.$data(document.body);
         if (root && typeof root.hangUpChat === 'function') {
@@ -1227,9 +1235,12 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       };
     },
     selectView(v) {
-      if (v === 'chat') v = 'animated';
-      if (v !== 'glance' && v !== 'watch' && v !== 'guard' && v !== 'puppet'
-          && v !== 'statue' && v !== 'animated') return;
+      // Issue #54: statue / animated / chat are Active-mode pad views too.
+      // They were missing here, so the Animated + Chat buttons were ignored
+      // and selectMode('active') snapped padView back to 'statue' (posting
+      // wake:statue — which also hung up a live chat).
+      const views = ['glance', 'watch', 'guard', 'puppet', 'statue', 'animated', 'chat'];
+      if (!views.includes(v)) return;
       this.padView = v;
       try { document.documentElement.setAttribute('data-pad-view', v); } catch (e) {}
       if (v === 'glance' || v === 'watch') {
@@ -1327,6 +1338,16 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
               || (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'guard_mode_engaged')))) {
         this.guardEngaged = !!gFromState;
       }
+      // Sleep lock (docs/SLEEP_LOCK.md): asleep until a deliberate wake.
+      if (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'sleep_locked')) {
+        this.sleepLocked = !!st.guardian.sleep_locked;
+      }
+      if (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'motor_estop')) {
+        this.estopLatchedLive = !!st.guardian.motor_estop;
+      }
+      if (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'wake_word_armed')) {
+        this.wakeArmedLive = st.guardian.wake_word_armed;
+      }
       const live = this.modeFromLive(st);
       if (live === 'sleep') this.guardEngaged = false;
       if (!live) {
@@ -1336,6 +1357,9 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         return;
       }
       this.liveMode = live;
+      if (st.demo && !this.desiredMode && ['statue', 'animated', 'chat'].includes(st.mode)) {
+        this.selectView(st.mode);
+      }
       if (this.desiredMode && this.desiredMode === live) {
         this.desiredMode = null;
         this.modePinned = false;
@@ -1453,11 +1477,6 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       }
       const prev = this.mode;
       this.mode = m;
-      if (m === 'sleep') this.padView = 'sleep';
-      else if (m === 'guard') this.padView = 'guard';
-      else if (m === 'active' && this.padView !== 'statue' && this.padView !== 'animated') {
-        this.padView = (this.padView === 'chat') ? 'animated' : 'statue';
-      }
       if (pin) this.modePinned = true;
       if (pin) this._syncModeUrl(m);
       if (m !== 'active') this.closePersonaPicker();
@@ -1495,6 +1514,10 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       const a = (this.wakeArmed || []).length;
       const t = this.wakeModels().length;
       if (!t && !a) return this.wakeBusy ? ' · loading…' : '';
+      // Issue #66: never claim "listening" while the lock or the master
+      // switch means the words are ignored.
+      if (this.sleepLocked) return ' · ' + a + ' of ' + t + ' armed, ignored while locked';
+      if (this.wakeListening === false) return ' · ' + a + ' of ' + t + ' armed, listening is off';
       return ' · listening for ' + a + ' of ' + t;
     },
     wakeWordSpoken(n) {
@@ -1503,6 +1526,16 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     wakeArmedSpoken() {
       return (this.wakeArmed || []).map((n) => this.wakeWordSpoken(n));
     },
+    // Issue #59 follow-up: why a sleeping Reachy will NOT answer a wake word
+    // ('' when it will). E-stop wins, then the sleep lock, then a disarmed /
+    // switched-off listener — the Sleep panel shows this instead of
+    // "say okay nabu".
+    sleepWakeBlockedText() {
+      if (this.estopLatchedLive) return 'asleep — motors e-stopped; re-enable motors to clear';
+      if (this.sleepLocked) return 'asleep — locked';
+      if (!this.wakeListening || this.wakeArmedLive === false) return 'asleep — silent until Active';
+      return '';
+    },
     wakeArmedPhrase() {
       const w = this.wakeArmedSpoken();
       if (!w.length) return 'a wake word';
@@ -1510,8 +1543,21 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       if (w.length === 2) return w[0] + ' or ' + w[1];
       return w.slice(0, -1).join(', ') + ', or ' + w[w.length - 1];
     },
+    // Button text stays a short state label so the toggle matches its
+    // neighbours; the full armed phrase list lives in wakeListeningButtonTitle()
+    // (title tooltip + aria-label).
     wakeListeningButtonLabel() {
-      return 'Wake';
+      if (this.wakeListening === null) return 'Wake status';
+      return this.wakeListeningShown() ? 'Listening' : 'Wake words off';
+    },
+    wakeListeningButtonTitle() {
+      if (this.wakeLockedByChat()) return 'Wake words off while in chat';
+      if (this.wakeListening === null) return 'Wake-word status unavailable';
+      if (!this.wakeListeningShown()) return 'Wake words off — click to listen';
+      if (this.sleepLocked) return 'Wake words are on but ignored while sleep is locked — say a wake word, then \'unlock sleep\', or tap Active';
+      const w = this.wakeArmedSpoken();
+      if (!w.length) return 'Listening for wake words — click to stop';
+      return 'Listening for: ' + w.join(', ') + ' — click to stop';
     },
     _syncHudWakeArmed() {
       try {
@@ -1654,7 +1700,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       }
     },
     async setWakeListening(on) {
-      if (this.wakeLockedByChat()) return;
+      if (this.wakeLockedByChat() || this.wakeListening === null) return;
       if (this.wakeBusy) return;
       const prev = this.wakeListening;
       this.wakeListening = !!on;
@@ -1770,6 +1816,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         this.guardEngaged = eng;
         this.lockedOn = !!(s.locked_on);
         this.trackedLabel = s.tracked_label || null;
+        this.labelBlacklist = Array.isArray(s.label_blacklist) ? s.label_blacklist : [];
         if (s.patrol_enabled !== undefined && s.patrol_enabled !== null) {
           this.patrolEnabled = !!s.patrol_enabled;
         }
@@ -1819,7 +1866,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     async loadGuardCaptures() {
       try {
         const r = await this._fetch('/guard/latest_capture');
-        if (!r.ok) { this.guardLatest = null; }
+        if (r.status === 204 || !r.ok) { this.guardLatest = null; }
         else {
           const b = await r.json();
           this.guardLatest = (b && b.ok) ? b : null;
@@ -1827,7 +1874,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       } catch (e) { this.guardLatest = null; }
       try {
         const r = await this._fetch('/guard/latest_capture?prefer_detection=1');
-        if (!r.ok) { this.guardLatestDet = null; }
+        if (r.status === 204 || !r.ok) { this.guardLatestDet = null; }
         else {
           const b = await r.json();
           this.guardLatestDet = (b && b.ok && b.via_detection) ? b : null;
@@ -1878,142 +1925,12 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       }
       this.loadGuard();
     },
-    async loadPadToggles() {
-      try {
-        const r = await this._fetch('/control/conversation');
-        const j = await r.json().catch(() => ({}));
-        if (r.ok && j.enabled != null) this.chatEnabled = !!j.enabled;
-        try { const h = this.hud(); if (h) h.chatEnabled = this.chatEnabled; } catch (e) {}
-      } catch (e) {}
-      try {
-        const r = await this._fetch('/primitives/animation_audio');
-        const j = await r.json().catch(() => ({}));
-        if (r.ok && j.enabled != null) this.sfxEnabled = !!j.enabled;
-      } catch (e) {}
-      try {
-        const r = await this._fetch('/camera/stream');
-        const j = await r.json().catch(() => ({}));
-        if (r.ok && j.enabled != null) this.cameraStreamOn = !!j.enabled;
-      } catch (e) {
-        try {
-          this.cameraStreamOn = document.documentElement.getAttribute('data-camera-stream') !== 'off';
-        } catch (e2) {}
-      }
-      try {
-        const h = this.hud();
-        if (h) h.cameraStreamOn = this.cameraStreamOn;
-        const v = this.cameraStreamOn ? 'on' : 'off';
-        document.documentElement.setAttribute('data-camera-stream', v);
-        localStorage.setItem('reachy-camera-stream', v);
-      } catch (e) {}
-      try {
-        const raw = localStorage.getItem('reachy-detect-overlay');
-        if (raw === 'off') this.objectDetectionEnabled = false;
-        else if (raw === 'on') this.objectDetectionEnabled = true;
-      } catch (e) {}
-      this._applyDetectOverlay(false);
-    },
-    async togglePadChat() {
-      if (this.chatBusy) return;
-      this.chatBusy = true;
-      const next = !this.chatEnabled;
-      try {
-        const r = await this._fetch('/control/conversation', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ enabled: next }),
-        });
-        const j = await r.json().catch(() => ({}));
-        if (r.ok && j.ok !== false) {
-          this.chatEnabled = j.enabled != null ? !!j.enabled : next;
-          try {
-            const h = this.hud();
-            if (h) h.chatEnabled = this.chatEnabled;
-          } catch (e) {}
-          if (this.chatEnabled && (this.mode === 'active' || this.liveMode === 'active')) {
-            const params = new URLSearchParams({
-              conversation: 'true',
-              reason: 'chat-toggle',
-              pad_view: this.padView || 'animated',
-            });
-            await this._fetch('/wake', {
-              method: 'POST',
-              headers: { 'content-type': 'application/x-www-form-urlencoded' },
-              body: params.toString(),
-            });
-          }
-        }
-      } catch (e) {
-      } finally {
-        this.chatBusy = false;
-      }
-    },
-    async togglePadWebcam() {
-      if (this.cameraStreamBusy) return;
-      this.cameraStreamBusy = true;
-      const prev = this.cameraStreamOn;
-      const next = !prev;
-      this.cameraStreamOn = next;
-      const paint = (on) => {
-        const v = on ? 'on' : 'off';
-        try { document.documentElement.setAttribute('data-camera-stream', v); } catch (e) {}
-        try { localStorage.setItem('reachy-camera-stream', v); } catch (e) {}
-        try {
-          const h = this.hud();
-          if (h) h.cameraStreamOn = on;
-        } catch (e) {}
-        try {
-          if (typeof window.reachyApplyCameraStream === 'function') {
-            window.reachyApplyCameraStream();
-          }
-        } catch (e) {}
-      };
-      paint(next);
-      try {
-        const r = await this._fetch('/camera/stream', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ enabled: next }),
-        });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok || j.ok === false) {
-          this.cameraStreamOn = prev;
-          paint(prev);
-        } else if (j.enabled != null) {
-          this.cameraStreamOn = !!j.enabled;
-          paint(this.cameraStreamOn);
-        }
-      } catch (e) {
-        this.cameraStreamOn = prev;
-        paint(prev);
-      } finally {
-        this.cameraStreamBusy = false;
-      }
-    },
-    _applyDetectOverlay(persist) {
-      const on = !!this.objectDetectionEnabled;
-      if (persist !== false) {
-        try { localStorage.setItem('reachy-detect-overlay', on ? 'on' : 'off'); } catch (e) {}
-      }
-      try { document.documentElement.setAttribute('data-detect-overlay', on ? 'on' : 'off'); } catch (e) {}
-      try {
-        if (window.reachyDetectOverlay) window.reachyDetectOverlay.setEnabled(on);
-      } catch (e) {}
-    },
     async toggleSfx() {
-      const want = !!this.sfxEnabled;
-      try {
-        const r = await this._fetch('/primitives/animation_audio', {
-          method: 'PUT',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ enabled: want })
-        });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok || j.ok === false) this.sfxEnabled = !want;
-        else if (j.enabled != null) this.sfxEnabled = !!j.enabled;
-      } catch (e) {
-        this.sfxEnabled = !want;
-      }
+      await this._fetch('/primitives/animation_audio', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: this.sfxEnabled })
+      });
     },
     async toggleWakeword() {
       let body = this.wakewordEnabled ? { armed: ["hey reachy", "reachy"] } : { armed: [] };
@@ -2024,7 +1941,11 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       });
     },
     async toggleObjectDetection() {
-      this._applyDetectOverlay();
+      await this._fetch('/config/guard_express', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: this.objectDetectionEnabled })
+      });
     },
     modeStatusStrip() {
       const view = this.mode || '?';
@@ -2063,13 +1984,13 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       return this.mode === 'active' && this.padView === which;
     },
     async selectMode(m) {
-      if (m === 'sleep') this.padView = 'sleep';
+      if (m === 'sleep') this.padView = 'glance';
       else if (m === 'guard' || m === 'puppet') this.padView = m;
       else if (m === 'active'
           && this.padView !== 'statue'
-          && this.padView !== 'animated') {
-        if (this.padView === 'chat') this.padView = 'animated';
-        else this.padView = 'statue';
+          && this.padView !== 'animated'
+          && this.padView !== 'chat') {
+        this.padView = 'statue';
       }
       try { document.documentElement.setAttribute('data-pad-view', this.padView); } catch (e) {}
       if (m === 'puppet') {
@@ -2090,7 +2011,9 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       }
       this._modeGen = (this._modeGen || 0) + 1;
       const gen = this._modeGen;
-      if (m === this.liveMode && !this.isPending()) {
+      const demoState = window.__lastWsState;
+      const demoSubmodeChange = demoState?.demo && m === 'active' && demoState.mode !== this.padView;
+      if (m === this.liveMode && !this.isPending() && !demoSubmodeChange) {
         this.applyMode(m, true);
         this.desiredMode = null;
         this.msg = null;
@@ -2127,6 +2050,8 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
           if (!stillMine()) return;
         }
         let chat = this._chatAllowed();
+        if (this.padView === 'chat') chat = true;
+        else if (this.padView === 'animated' || this.padView === 'statue') chat = false;
         if (!(await this.requestTransition('/wake', 'Active', 'active', {
           conversation: chat, reason: 'active', pad_view: this.padView,
         }, true))) {

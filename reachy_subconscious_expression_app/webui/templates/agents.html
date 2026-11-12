@@ -10,7 +10,7 @@
   <h2>AI Agents</h2>
   <p class="muted">
     Pluggable multi-agent infrastructure for autonomous, heavy reasoning, tool-calling, and background jobs.
-    Voice conversation can delegate tasks synchronously or asynchronously to either <code>hermes_core</code> (10.0.0.30) or <code>hermes_secondary</code> (10.0.0.36).
+    Voice conversation can delegate tasks synchronously or asynchronously to either <code>hermes_core</code> or <code>hermes_secondary</code> (URLs from env).
   </p>
 </section>
 
@@ -121,7 +121,7 @@
           Primary production agent host for intelligent tool orchestration, smart home controls, knowledge bases, math, and live web research.
         </p>
         <div style="font-family:var(--mono);font-size:11px;background:var(--bg-3);padding:8px 10px;border-radius:6px;margin-bottom:10px">
-          <div><strong>Endpoint:</strong> <code>http://10.0.0.30:8642</code></div>
+          <div><strong>Endpoint:</strong> <code>{{ hermes_core_url or '(unset — set HERMES_CORE_URL)' }}</code></div>
           <div><strong>Key:</strong> <code>{{ '(configured)' if hermes_core_key_present or hermes_key_present else '(unset)' }}</code></div>
         </div>
         <div style="font-size:11px;line-height:1.6">
@@ -153,7 +153,7 @@
           Auxiliary instance for background computations, secondary consensus/validation, DevOps workflows, and fallback tasks.
         </p>
         <div style="font-family:var(--mono);font-size:11px;background:var(--bg-3);padding:8px 10px;border-radius:6px;margin-bottom:10px">
-          <div><strong>Endpoint:</strong> <code>http://10.0.0.36:8642</code></div>
+          <div><strong>Endpoint:</strong> <code>{{ hermes_secondary_url or '(unset — set HERMES_SECONDARY_URL)' }}</code></div>
           <div><strong>Key:</strong> <code>{{ '(configured)' if hermes_secondary_key_present else '(unset)' }}</code></div>
         </div>
         <div style="font-size:11px;line-height:1.6">
@@ -179,9 +179,9 @@
       <span class="muted" style="font-size:12px">(env vars — expand for details)</span></summary>
     <div style="font-family:var(--mono);font-size:12px;line-height:1.6;margin-top:8px">
       <div>Add to <code>{{ env_file }}</code>:</div>
-      <pre class="ascii" style="font-size:11px">{{ url_env }}=http://10.0.0.30:8642
+      <pre class="ascii" style="font-size:11px">{{ url_env }}=http://&lt;hermes-host&gt;:8642
 {{ key_env }}=YOUR_HERMES_CORE_KEY_HERE
-{{ sec_url_env }}=http://10.0.0.36:8642
+{{ sec_url_env }}=http://&lt;hermes-secondary-host&gt;:8642
 {{ sec_key_env }}=YOUR_HERMES_SECONDARY_KEY_HERE</pre>
       <div style="margin-top:6px">
         Current detected: <code>{{ url_env }}={{ hermes_url or '(unset)' }}</code> ·
@@ -214,9 +214,9 @@
             {% elif a.name == "hermes" %}
               External Hermes API server (default legacy alias).
             {% elif a.name == "hermes_core" %}
-              Core Hermes at 10.0.0.30:8642 with 10 MCP tools (Wolfram, HA, Brave, Notion, etc.).
+              Core Hermes (HERMES_CORE_URL) with 10 MCP tools (Wolfram, HA, Brave, Notion, etc.).
             {% elif a.name == "hermes_secondary" %}
-              Secondary Hermes at 10.0.0.36:8642 for DevOps and auxiliary tasks.
+              Secondary Hermes (HERMES_SECONDARY_URL) for DevOps and auxiliary tasks.
             {% else %}
               Custom agent backend.
             {% endif %}
@@ -288,8 +288,8 @@
   <div style="display:flex;gap:10px;margin-bottom:8px;align-items:center;flex-wrap:wrap">
     <label style="font-size:12px;font-weight:600">Target Agent:</label>
     <select x-model="targetAgent" style="background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:4px 8px;border-radius:4px;font-family:var(--mono);font-size:12px">
-      <option value="hermes_core">hermes_core (10.0.0.30:8642 · 10 MCP tools)</option>
-      <option value="hermes_secondary">hermes_secondary (10.0.0.36:8642 · DevOps)</option>
+      <option value="hermes_core">hermes_core (HERMES_CORE_URL · 10 MCP tools)</option>
+      <option value="hermes_secondary">hermes_secondary (HERMES_SECONDARY_URL · DevOps)</option>
       <option value="hermes">hermes (active selected)</option>
     </select>
 
@@ -360,8 +360,8 @@
   <div style="font-size:12px;line-height:1.5;margin-bottom:10px">
     <strong>Voice Tool Routing Architecture:</strong>
     <ul>
-      <li><code>delegate_to_hermes_core</code>: Routed to <strong>Hermes Core (10.0.0.30:8642)</strong> equipped with 10 MCP tools (Wolfram, HA, Notion, etc.).</li>
-      <li><code>delegate_to_hermes_secondary</code>: Routed to <strong>Hermes Secondary (10.0.0.36:8642)</strong> for DevOps & auxiliary jobs.</li>
+      <li><code>delegate_to_hermes_core</code>: Routed to <strong>Hermes Core (HERMES_CORE_URL)</strong> equipped with 10 MCP tools (Wolfram, HA, Notion, etc.).</li>
+      <li><code>delegate_to_hermes_secondary</code>: Routed to <strong>Hermes Secondary (HERMES_SECONDARY_URL)</strong> for DevOps & auxiliary jobs.</li>
       <li><code>delegate_to_agent</code>: Dynamically delegated to whichever agent is currently selected in the table above.</li>
       <li><code>submit_agent_task</code>: Fire-and-forget asynchronous task submission with vocal speech announcement upon completion.</li>
     </ul>

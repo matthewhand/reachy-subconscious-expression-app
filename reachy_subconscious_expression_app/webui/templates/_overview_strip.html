@@ -16,7 +16,7 @@
             x-text="stateLabel()"></span>
             <span class="chip chip--guard" x-show="guardEngaged" x-cloak
             data-testid="overview-guard-chip">guard</span>
-      <template x-if="runningAgentsCount > 0">
+      <template x-if="runningAgents && runningAgents.length > 0">
         <span class="chip" data-testid="overview-agents-chip"
               style="background:rgba(0,180,255,0.22);color:#00d4ff;border:1px solid #00d4ff;font-weight:600"
               :title="runningAgentsTooltip()"
@@ -33,8 +33,10 @@ function overviewStrip() {
   return {
     robotState: null,
     guardEngaged: false,
+    conversationAlive: false,
+    // Issue #69: the template reads these; they were never defined (Alpine threw
+    // "runningAgents is not defined" on every /glance load).
     runningAgents: [],
-    runningAgentsCount: 0,
     init() {
       if (window.__lastWsState) this.onWs(window.__lastWsState);
       else this.loadOnce();
@@ -48,26 +50,23 @@ function overviewStrip() {
       this.guardEngaged = !!(sig.guard_mode_engaged
         || (st.guard && st.guard.engaged)
         || (st.guardian && st.guardian.guard_mode_engaged));
-      if (st.agents) {
-        this.runningAgents = st.agents.active_runs || [];
-        this.runningAgentsCount = st.agents.running_count || 0;
-      } else {
-        this.runningAgents = [];
-        this.runningAgentsCount = 0;
-      }
+      this.conversationAlive = st.conscious?.alive === true;
+      const ag = (st.agents && st.agents.active_runs) || [];
+      this.runningAgents = Array.isArray(ag) ? ag : [];
     },
     runningAgentsLabel() {
-      const n = this.runningAgentsCount || 0;
-      return n + (n === 1 ? ' agent' : ' agents');
+      const n = this.runningAgents.length;
+      const names = Array.from(new Set(this.runningAgents.map((r) => (r && r.agent) || 'agent')));
+      return n === 1 ? (names[0] + ' running') : (n + ' agents running');
     },
     runningAgentsTooltip() {
-      const runs = this.runningAgents || [];
-      if (!runs.length) return '';
-      return runs.map(function (r) { return (r && (r.name || r.id)) || 'agent'; }).join(', ');
+      const names = Array.from(new Set(this.runningAgents.map((r) => (r && r.agent) || 'agent')));
+      return 'Running: ' + names.join(', ');
     },
     async loadOnce() {
       try {
         const j = await (await reachyFetch('/state')).json();
+        this.conversationAlive = j?.conscious?.alive === true;
         if (j && j.guardian && j.guardian.state) {
           this.robotState = String(j.guardian.state).toLowerCase();
         }
@@ -101,7 +100,9 @@ function overviewStrip() {
         return onHome ? 'Sleeping — wake word or Active tab' : 'Sleeping — wake word or Home → Active';
       }
       if (s === 'listening') return 'Listening — speak now';
-      if (s === 'conversing' || s === 'thinking') return 'In conversation — Hang up (H) to end chat';
+      if (s === 'conversing' || s === 'thinking') {
+        return this.conversationAlive ? 'In conversation — Hang up (H) to end chat' : 'Starting chat…';
+      }
       if (s === 'animating') return 'Moving — wait or STOP motors';
       if (s === 'idle') {
         return onHome ? 'Awake — mode tabs: chat, guard, or tools' : 'Awake — Home mode tabs for chat/guard/tools';

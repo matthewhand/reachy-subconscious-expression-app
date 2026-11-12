@@ -8,24 +8,18 @@ import json
 import wave
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from fastrtc import AdditionalOutputs
 import httpx
 import numpy as np
 import pytest
 
-from reachy_subconscious_expression_app.conversation import tool_catalog
+pytest.importorskip("fastrtc")
+
+from fastrtc import AdditionalOutputs
+
 from reachy_subconscious_expression_app.conversation.local_pipeline import (
     LocalPipelineHandler,
     SentenceChunker,
-    normalize_tts_model,
 )
-
-
-@pytest.fixture(autouse=True)
-def _reset_tool_catalog():
-    tool_catalog.reset()
-    yield
-    tool_catalog.reset()
 
 
 def _make_dummy_wav_bytes(sample_rate: int = 24000, n_samples: int = 480) -> bytes:
@@ -168,7 +162,10 @@ async def test_handler_receive_and_resampling():
 @pytest.mark.asyncio
 async def test_stt_primary_success():
     deps = DummyDeps()
-    handler = LocalPipelineHandler(deps=deps)
+    handler = LocalPipelineHandler(
+        deps=deps,
+        stt_url="http://stt.example/v1/audio/transcriptions",
+    )
 
     mock_client = MagicMock()
     mock_client.is_closed = False
@@ -189,7 +186,11 @@ async def test_stt_primary_success():
 @pytest.mark.asyncio
 async def test_stt_fallback_on_primary_failure():
     deps = DummyDeps()
-    handler = LocalPipelineHandler(deps=deps)
+    handler = LocalPipelineHandler(
+        deps=deps,
+        stt_url="http://stt.example/v1/audio/transcriptions",
+        stt_fallback_url="http://stt-fallback.example/v1/audio/transcriptions",
+    )
 
     mock_client = MagicMock()
     mock_client.is_closed = False
@@ -271,147 +272,6 @@ async def test_breeze_tts_chunk_ingestion_and_wav_parsing():
     assert pcm.dtype == np.int16
     assert pcm.shape[0] == 1  # (1, N) layout
     deps.head_wobbler.feed_pcm.assert_called()
-
-
-@pytest.mark.asyncio
-async def test_breeze_raw_pcm_stream_without_wav_header():
-    """stream_format=audio returns raw s16le PCM, not RIFF/WAV."""
-    deps = DummyDeps()
-    handler = LocalPipelineHandler(deps=deps)
-    pcm = (np.sin(np.linspace(0, 1, 480)) * 5000).astype(np.int16).tobytes()
-
-    class FakePCMStream:
-        status_code = 200
-        headers = {"content-type": "application/octet-stream"}
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-        async def aiter_bytes(self):
-            yield pcm[:40]
-            yield pcm[40:]
-
-    mock_client = MagicMock()
-    mock_client.stream.return_value = FakePCMStream()
-    mock_client.is_closed = False
-    handler._http_client = mock_client
-
-    await handler._stream_tts_sentence("Hello from PCM.")
-
-    frames = []
-    while not handler.output_queue.empty():
-        frames.append(await handler.output_queue.get())
-    assert frames
-    sr, arr = frames[0]
-    assert sr == 24000
-    assert arr.dtype == np.int16
-    assert arr.shape[0] == 1
-    total = sum(item[1].size for item in frames)
-    assert total == 480
-
-
-@pytest.mark.asyncio
-async def test_breeze_sse_speech_audio_delta():
-    deps = DummyDeps()
-    handler = LocalPipelineHandler(deps=deps)
-    pcm = (np.arange(32, dtype=np.int16)).tobytes()
-    b64 = __import__("base64").b64encode(pcm).decode("ascii")
-    lines = [
-        "data: " + json.dumps({"type": "speech.audio.delta", "audio": b64}),
-        "data: " + json.dumps({"type": "speech.audio.done", "timing": {"ttft_ms": 12}}),
-        "data: [DONE]",
-    ]
-
-    class FakeSSEStream:
-        status_code = 200
-        headers = {"content-type": "text/event-stream; charset=utf-8"}
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-        async def aiter_lines(self):
-            for line in lines:
-                yield line
-
-    mock_client = MagicMock()
-    mock_client.stream.return_value = FakeSSEStream()
-    mock_client.is_closed = False
-    handler._http_client = mock_client
-
-    await handler._stream_tts_sentence("Hello from SSE.")
-
-    frames = []
-    while not handler.output_queue.empty():
-        frames.append(await handler.output_queue.get())
-    assert frames
-    _, arr = frames[0]
-    assert arr.reshape(-1).tolist() == list(range(32))
-
-
-@pytest.mark.asyncio
-async def test_breeze_streaming_failure_falls_back_to_wav():
-    deps = DummyDeps()
-    handler = LocalPipelineHandler(deps=deps)
-    wav_bytes = _make_dummy_wav_bytes(24000, 480)
-    calls = {"n": 0}
-
-    class FakeFailStream:
-        status_code = 500
-        headers = {"content-type": "application/json"}
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-        async def aread(self):
-            return b'{"error":{"message":"speech streaming requires a model configured with mode=streaming"}}'
-
-    class FakeWavStream:
-        status_code = 200
-        headers = {"content-type": "audio/wav"}
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-        async def aiter_bytes(self):
-            yield wav_bytes
-
-    def mock_stream(method, url, **kwargs):
-        calls["n"] += 1
-        payload = kwargs.get("json") or {}
-        if payload.get("stream"):
-            return FakeFailStream()
-        return FakeWavStream()
-
-    mock_client = MagicMock()
-    mock_client.stream.side_effect = mock_stream
-    mock_client.is_closed = False
-    handler._http_client = mock_client
-
-    await handler._stream_tts_sentence("Fallback please.")
-    assert calls["n"] == 2
-    queued = []
-    while not handler.output_queue.empty():
-        queued.append(await handler.output_queue.get())
-    assert any(isinstance(item, tuple) for item in queued)
-
-
-def test_normalize_tts_model_aliases():
-    assert normalize_tts_model("breeze") == "breeze-stream"
-    assert normalize_tts_model("breeze-tts") == "breeze-stream"
-    assert normalize_tts_model("breeze-stream") == "breeze-stream"
-    assert normalize_tts_model("custom-voice") == "custom-voice"
 
 
 # =========================================================================
@@ -517,103 +377,6 @@ async def test_conv_inject_compatibility():
 
     assert any(msg["role"] == "user" and msg["content"] == "Injected user message" for msg in handler.conversation_history)
     assert handler._run_llm_and_tts.called
-
-
-class _PingTool:
-    name = "desk_ping"
-    description = "Ping."
-    parameters_schema = {"type": "object", "properties": {}}
-
-    def spec(self):
-        return {
-            "type": "function",
-            "name": self.name,
-            "description": self.description,
-            "parameters": self.parameters_schema,
-        }
-
-    async def __call__(self, deps, **kwargs):
-        return {"pong": True}
-
-
-@pytest.mark.asyncio
-async def test_local_pipeline_runs_catalog_tools_then_speaks():
-    tool_catalog.register(_PingTool())
-    deps = DummyDeps()
-    handler = LocalPipelineHandler(deps=deps)
-    wav_bytes = _make_dummy_wav_bytes(24000, 480)
-
-    tool_round = [
-        "data: " + json.dumps({
-            "choices": [{
-                "delta": {
-                    "tool_calls": [{
-                        "index": 0,
-                        "id": "call-1",
-                        "type": "function",
-                        "function": {"name": "desk_ping", "arguments": "{}"},
-                    }]
-                }
-            }]
-        }),
-        "data: [DONE]",
-    ]
-    speak_round = [
-        "data: " + json.dumps({"choices": [{"delta": {"content": "Pong!"}}]}),
-        "data: [DONE]",
-    ]
-    llm_calls = {"n": 0}
-
-    class FakeLLM:
-        def __init__(self, lines):
-            self.status_code = 200
-            self._lines = lines
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-        async def aiter_lines(self):
-            for line in self._lines:
-                yield line
-
-    class FakeTTS:
-        status_code = 200
-        headers = {"content-type": "audio/wav"}
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-        async def aiter_bytes(self):
-            yield wav_bytes
-
-    def mock_stream(method, url, **kwargs):
-        if "chat/completions" in url:
-            llm_calls["n"] += 1
-            payload = kwargs.get("json") or {}
-            assert payload.get("tools")
-            if llm_calls["n"] == 1:
-                return FakeLLM(tool_round)
-            return FakeLLM(speak_round)
-        return FakeTTS()
-
-    mock_client = MagicMock()
-    mock_client.stream.side_effect = mock_stream
-    mock_client.is_closed = False
-    handler._http_client = mock_client
-
-    await handler._run_llm_and_tts("ping the desk")
-    assert llm_calls["n"] == 2
-    assert any("Pong!" in msg["content"] for msg in handler.conversation_history)
-    queued = []
-    while not handler.output_queue.empty():
-        queued.append(await handler.output_queue.get())
-    assert any(isinstance(item, tuple) for item in queued)
 
 
 # =========================================================================
@@ -845,3 +608,44 @@ async def test_safe_run_llm_and_tts_handles_exceptions():
     assert len(queued) == 1
     assert isinstance(queued[0], AdditionalOutputs)
     assert "Simulated network crash" in queued[0].args[0]["content"]
+
+
+# --------------------------------------------------------------------------
+# Mic float32 must not be truncated to silence (live deaf-STT bug)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_receive_float32_stereo_is_scaled_not_zeroed(monkeypatch):
+    """media.get_audio_sample() returns float32 (N, 2) in [-1, 1]. Casting
+    that to int16 zeros every sample — VAD never fires. Scale instead."""
+    deps = type("D", (), {"head_wobbler": None, "movement_manager": None})()
+    handler = LocalPipelineHandler(deps=deps, vad_mode=2, silence_duration_s=0.1, rms_threshold=100.0)
+    handler.vad = None  # force RMS path so we can see energy
+
+    # Loud-ish float speech (~0.2 FS) for ~600 ms at 16 kHz stereo
+    n = int(0.6 * 16000)
+    t = np.linspace(0, 40 * np.pi, n, dtype=np.float32)
+    mono = (0.25 * np.sin(t)).astype(np.float32)
+    stereo = np.stack([mono, mono], axis=-1)  # (N, 2)
+
+    seen = []
+    real_detect = handler._detect_speech
+
+    def spy(chunk):
+        samples = np.frombuffer(chunk, dtype=np.int16)
+        seen.append(int(np.max(np.abs(samples))))
+        return real_detect(chunk)
+
+    monkeypatch.setattr(handler, "_detect_speech", spy)
+    await handler.receive((16000, stereo))
+    assert seen, "VAD never saw a chunk"
+    assert max(seen) > 1000, f"float mic was zeroed (peak={max(seen)}); scale fix missing"
+
+
+def test_to_pcm16_mono_scales_float_and_passes_int16():
+    f = (np.array([0.5, -0.5, 0.0], dtype=np.float32))
+    out = LocalPipelineHandler._to_pcm16_mono(f)
+    assert out.dtype == np.int16 and int(out[0]) == 16383 and int(out[1]) == -16383
+    i = np.array([1000, -2000], dtype=np.int16)
+    assert np.array_equal(LocalPipelineHandler._to_pcm16_mono(i), i)

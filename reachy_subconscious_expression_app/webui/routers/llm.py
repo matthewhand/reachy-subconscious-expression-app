@@ -13,8 +13,9 @@ from __future__ import annotations
 
 def register(app) -> None:
     from ...llm import health as _llm_health
+    from .. import server as S
 
-    @app.get("/llm/health", tags=["llm"])
+    @app.get("/llm/health", tags=["llm"], dependencies=S._FAMILY)
     async def llm_health() -> dict:
         """Overall + per-feature LLM health. Never 500s — a read failure
         degrades to an ``unknown`` snapshot."""

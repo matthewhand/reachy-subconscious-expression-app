@@ -222,13 +222,21 @@ def _selected_backend() -> str:
 
 def backends() -> list[Backend]:
     sel = _selected_backend()
+    try:
+        from ..conversation import remote_stt
+        local_label = f"Local Pipeline ({remote_stt.primary_label()} + LiteLLM + Breeze)"
+        local_notes = remote_stt.stack_notes()
+    except Exception:
+        local_label = "Local Pipeline (STT + LiteLLM + Breeze)"
+        local_notes = (
+            "100% local LAN stack: configurable STT, LiteLLM, and Breeze TTS. "
+            "Zero Hugging Face cloud dependency."
+        )
     return [
         Backend(
-            name="local", label="Local Pipeline (Whisper + LiteLLM + Breeze)",
+            name="local", label=local_label,
             needs_key=False, on_device=True, selected=(sel == "local"),
-            notes="100% local LAN stack: Whisper STT (10.0.0.32:9002), "
-                  "LiteLLM (10.0.0.30:8000), and Breeze TTS on audio.cpp-hub "
-                  "(10.0.0.36:18080). Zero Hugging Face cloud dependency."
+            notes=local_notes,
         ),
         Backend(
             name="huggingface", label="Hugging Face (deployed)",
@@ -298,9 +306,9 @@ def tools_by_thread() -> dict[str, list[Tool]]:
             Tool("sleep", "sleep(reason: str)", "🤖",
                  "Tear down conscious + subconscious; wake via wake-word."),
             Tool("delegate_to_hermes_core", "delegate_to_hermes_core(task: str) -> dict", "🔀",
-                 "Core Hermes (10.0.0.30:8642) with 10 MCP tools (OpenSwarm, Home Assistant, Notion, Asana, WordPress, VirusTotal, WolframAlpha, Brave search, Kanban, Notes)."),
+                 "Core Hermes (HERMES_CORE_URL) with 10 MCP tools (OpenSwarm, Home Assistant, Notion, Asana, WordPress, VirusTotal, WolframAlpha, Brave search, Kanban, Notes)."),
             Tool("delegate_to_hermes_secondary", "delegate_to_hermes_secondary(task: str) -> dict", "🔀",
-                 "Secondary Hermes (10.0.0.36:8642) for auxiliary / legacy DevOps automation."),
+                 "Secondary Hermes (HERMES_SECONDARY_URL) for auxiliary / legacy DevOps automation."),
             Tool("delegate_to_agent", "delegate_to_agent(task: str) -> dict", "🔀",
                  "Delegate to active background AI agent (synchronous await)."),
             Tool("submit_agent_task", "submit_agent_task(task: str) -> dict", "🔀",
@@ -434,13 +442,16 @@ def signals_snapshot() -> dict:
     # Match _state_guardian: missing/empty → "unknown" (never null), so WS
     # signals.current_state and GET /state guardian.state stay one truth.
     current_state: str | None = "unknown"
+    guard_mode_engaged = False
     try:
         from reachy_subconscious_expression_app.core.live_contracts import (
-            read_guardian_state,
+            read_live_guardian_state,
         )
-        gs = read_guardian_state()
+        # Issue #56 (C6): stale / stopped guardian → "unknown" (offline).
+        gs = read_live_guardian_state()
         if isinstance(gs, dict) and gs.get("state"):
             current_state = str(gs["state"])
+            guard_mode_engaged = gs.get("guard_mode_engaged") is True
         else:
             current_state = "unknown"
     except Exception:
@@ -519,6 +530,7 @@ def signals_snapshot() -> dict:
 
     return {
         "current_state": current_state,
+        "guard_mode_engaged": guard_mode_engaged,
         "current_motion": current_motion,
         "recent_desires": [],
         "recent_transitions": [],

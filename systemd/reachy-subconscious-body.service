@@ -1,11 +1,15 @@
 [Unit]
 Description=Reachy Subconscious — Body-control service (drains desires queue, drives motors)
-After=network.target reachy-mini-daemon.service
+After=network-online.target reachy-mini-daemon.service
+Wants=network-online.target
 Requires=reachy-mini-daemon.service
+# Issue #56 (C12): bound crash loops (see the guardian unit).
+StartLimitIntervalSec=300
+StartLimitBurst=5
 # M1.7: only one motor-owner may be active at a time. systemd Conflicts=
 # enforces this at the unit level so the in-process motor_lock isn't the
 # only thing standing between us and a 2026-05-16-style conflict.
-Conflicts=reachy-mini-conversation.service
+Conflicts=reachy-mini-conversation.service reachy-subconscious-guardian.service
 
 [Service]
 Type=simple

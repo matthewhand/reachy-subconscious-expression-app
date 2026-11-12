@@ -1,7 +1,7 @@
 """Background-agents admin routes (/agents*).
 
 Pluggable multi-agent backend management and live execution dashboard.
-Exposes hermes_core (10.0.0.30), hermes_secondary (10.0.0.36), and legacy aliases.
+Exposes hermes_core, hermes_secondary, and legacy aliases (URLs from env).
 """
 
 from __future__ import annotations

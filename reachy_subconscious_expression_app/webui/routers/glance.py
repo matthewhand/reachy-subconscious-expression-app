@@ -30,7 +30,8 @@ def resolve_live_mode() -> str | None:
     """
     try:
         from ...core import live_contracts
-        gs = live_contracts.read_guardian_state()
+        # Issue #56 (C6): a stale / stopped state file is not a live mode.
+        gs = live_contracts.read_live_guardian_state()
         if not isinstance(gs, dict):
             return None
         if gs.get("guard_mode_engaged"):
@@ -54,7 +55,8 @@ def register(app) -> None:
 
     _FAMILY = S._FAMILY
 
-    @app.get("/glance", response_class=HTMLResponse, tags=["webui"])
+    @app.get("/glance", response_class=HTMLResponse, tags=["webui"],
+             dependencies=_FAMILY)  # issue #56 (C3)
     async def glance(request: Request) -> HTMLResponse:
         # Explicit ?mode= wins (deep links from /motors, /express, /guard).
         # Otherwise open on the robot's current lifecycle mode when confirmed;

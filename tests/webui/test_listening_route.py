@@ -47,56 +47,38 @@ def test_post_reenable(client):
     assert client.get("/listening").json() == {"enabled": True}
 
 
-def test_listening_chip_is_short_label():
-    """HUD chip says 'listening' only — the word list overflowed the topbar."""
+def test_listening_chip_lists_spoken_wake_words():
+    """When the mic is live, the HUD lists the literal armed phrases."""
     base = BASE.read_text(encoding="utf-8")
     js = JS.read_text(encoding="utf-8")
     glance = GLANCE.read_text(encoding="utf-8")
     assert 'x-text="wakeListeningText()"' in base
-    assert "return 'listening';" in base
-    text_fn = base.split("wakeListeningText()")[1].split("wakeListeningTitle()")[0]
-    assert "words.join(', ')" not in text_fn
-    assert "return 'listening';" in text_fn
+    assert "replace(/_/g, ' ')" in base
+    assert "listening · " in base
     assert "wakeArmedPhrase()" in js
     assert "wakeListeningButtonLabel()" in js
-    assert ">Wake<" in glance or "\n          Wake\n" in glance
-    assert "tap Active" not in glance
-    assert "until Active" not in glance
-    assert "tap Statue" in glance
-    assert "wakeArmedPhrase()" not in glance.split("simple-primary-sleep")[1][:500]
+    assert "wakeArmedPhrase()" in glance
+    assert "wakeListeningButtonLabel()" in glance
 
 
-def test_phone_topbar_keeps_reachy_wordmark():
-    """Phone HUD must not clip the product name to 'Reac'."""
-    css = Path("reachy_subconscious_expression_app/webui/static/style.css").read_text(
-        encoding="utf-8"
-    )
-    assert "html[data-viewport=\"phone\"] .brand__product { flex-shrink: 0; }" in css
-    assert "html[data-viewport=\"phone\"] .hud-island--id" in css
-    assert 'overflow: hidden' not in css.split('html[data-viewport="phone"] .hud-island--id')[1][:180]
-    assert "html[data-viewport=\"phone\"] .hud-bar .btn-estop .estop-label-short" in css
-    short = css.split('html[data-viewport="phone"] .hud-bar .btn-estop .estop-label-short')[1][:120]
-    assert "display: inline" in short
+def test_wake_button_label_is_short_and_list_moves_to_tooltip():
+    """Glance wake toggle shows a short state label; armed phrases go to title/aria-label."""
+    import re
 
-
-def test_wake_status_badges_are_short():
-    """Status column used to clip 'broken — cannot listen' / 'stop-word (always on)'."""
-    html = Path("reachy_subconscious_expression_app/webui/templates/wake_words.html").read_text(
-        encoding="utf-8"
-    )
-    css = Path("reachy_subconscious_expression_app/webui/static/style.css").read_text(
-        encoding="utf-8"
-    )
-    assert "state_badge('error', 'err'" in html
-    assert "state_badge('active', 'stop'" in html
-    assert "state_badge('error', 'broken — cannot listen'" not in html
-    assert "state_badge('active', 'stop-word (always on)'" not in html
-    assert "table.wake-words { display: table; min-width: 860px; }" in css or "min-width: 960px; display: table" in css
-    assert "min-width: 7rem;" in css.split("table.wake-words td:last-child")[1][:240]
-
-
-def test_pad_view_defaults_to_a_real_mode():
-    """Active must highlight Statue or Animated — not a leftover 'glance' padView."""
     js = JS.read_text(encoding="utf-8")
-    assert "start === 'sleep' ? 'sleep' : 'statue'" in js
-    assert "padView: (start === 'guard' ? 'guard' : (start === 'puppet' ? 'puppet' : 'glance'))" not in js
+    glance = GLANCE.read_text(encoding="utf-8")
+    m = re.search(r"wakeListeningButtonLabel\(\) \{(.*?)\n    \},", js, re.S)
+    assert m, "wakeListeningButtonLabel() not found"
+    body = m.group(1)
+    # Label must not enumerate the armed wake words.
+    assert "wakeArmedSpoken" not in body and "join(" not in body
+    assert "'Listening'" in body and "'Wake words off'" in body
+    # Full list is still exposed via the tooltip / accessible name.
+    t = re.search(r"wakeListeningButtonTitle\(\) \{(.*?)\n    \},", js, re.S)
+    assert t and "wakeArmedSpoken()" in t.group(1) and "join(', ')" in t.group(1)
+    btn = re.search(r'<button[^>]*data-testid="toggle-wakeword".*?</button>', glance, re.S)
+    assert btn
+    assert ':title="wakeListeningButtonTitle()"' in btn.group(0)
+    assert ':aria-label="wakeListeningButtonTitle()"' in btn.group(0)
+    assert 'x-text="wakeListeningButtonLabel()"' in btn.group(0)
+    assert 'class="hud-icon"' in btn.group(0)

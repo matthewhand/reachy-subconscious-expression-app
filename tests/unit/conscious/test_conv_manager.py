@@ -254,6 +254,7 @@ def test_install_failure_triggers_full_teardown(monkeypatch):
         return lambda t: removed.append(label)
 
     monkeypatch.setattr(cm, "install_transcript_tap", _install("transcript_tap"))
+    monkeypatch.setattr(cm, "install_nonblocking_mic", _install("mic_pump"))
     monkeypatch.setattr(cm, "install_inject_reader", _install("inject_reader"))
     monkeypatch.setattr(cm, "strip_motion_tools", _install("motion_strip"))
     monkeypatch.setattr(cm, "install_sleep_tool", _install("sleep_tool", raises=True))
@@ -267,6 +268,7 @@ def test_install_failure_triggers_full_teardown(monkeypatch):
     monkeypatch.setattr(cm, "install_prompt_filter", _install("prompt_filter"))
 
     monkeypatch.setattr(cm, "remove_transcript_tap", _remove("transcript_tap"))
+    monkeypatch.setattr(cm, "remove_nonblocking_mic", _remove("mic_pump"))
     monkeypatch.setattr(cm, "remove_inject_reader", _remove("inject_reader"))
     monkeypatch.setattr(cm, "restore_motion_tools", _remove("motion_strip"))
     monkeypatch.setattr(cm, "remove_sleep_tool", _remove("sleep_tool"))
@@ -288,10 +290,11 @@ def test_install_failure_triggers_full_teardown(monkeypatch):
     except RuntimeError as e:
         assert "sleep_tool install failed" in str(e)
 
-    # Only the three installs before the failing one ran
-    assert installed == ["transcript_tap", "inject_reader", "motion_strip"]
-    # All three that were installed must be removed in the finally
+    # Only the installs before the failing one ran
+    assert installed == ["transcript_tap", "mic_pump", "inject_reader", "motion_strip"]
+    # Every one that was installed must be removed in the finally
     assert "transcript_tap" in removed
+    assert "mic_pump" in removed
     assert "inject_reader" in removed
     assert "motion_strip" in removed
 
@@ -726,3 +729,67 @@ def test_run_installs_and_removes_audio_tool_and_disables_sfx(monkeypatch):
 
     # Verify SFX was disabled (mute_volume=False) before conv and restored after
     assert sfx_calls == [(False, False), (True, False)]
+
+
+def test_run_swaps_in_nonblocking_mic_record_loop_for_the_session():
+    """The stock record loop blocks the conv asyncio loop on the GStreamer
+    mic pull, starving aiortc's UDP socket until the Pipecat server's ICE
+    consent checks time out (~32 s drop). run() must swap in the threaded
+    reader for the session and put the original back afterwards."""
+    from reachy_subconscious_expression_app.conscious import conv_mic_pump
+
+    async def stock_record_loop(self):  # pragma: no cover - identity only
+        return None
+
+    console = types.SimpleNamespace(
+        LocalStream=type("LocalStream", (), {"record_loop": stock_record_loop}))
+    moves, hw = _conv_doubles()
+    seen = {}
+
+    def fake_conv_run(args, robot=None, app_stop_event=None, **k):
+        seen["record_loop"] = console.LocalStream.record_loop
+
+    mgr = ConvManager(reachy=_fake_robot())
+    mgr._load_conv = lambda: (fake_conv_run, moves, hw)
+    mgr._load_handler_modules = lambda: []
+    mgr._load_console = lambda: console
+    mgr.run()
+
+    assert seen["record_loop"] is conv_mic_pump.nonblocking_record_loop
+    assert console.LocalStream.record_loop is stock_record_loop
+
+
+def test_conv_media_push_counts_written_reply_audio(monkeypatch):
+    """play_loop's push_audio_sample through the shared proxy is the speaker
+    hop the per-reply meter reports as ``written``."""
+    import numpy as np
+    from reachy_subconscious_expression_app.conversation import reply_audio_meter as ram
+
+    meter = ram.ReplyAudioMeter(gap_s=0.6)
+    monkeypatch.setattr(ram, "METER", meter)
+    robot = MagicMock()
+    robot.media.get_output_audio_samplerate.return_value = 16000
+    proxy = _SharedRobotProxy(robot)
+    meter.received(960, 48000, now=1.0)
+    frame = np.zeros((320, 2), dtype=np.float32)
+    proxy.media.push_audio_sample(frame)
+    robot.media.push_audio_sample.assert_called_once_with(frame)
+    assert meter._wr.frames == 1
+    assert abs(meter._wr.seconds - 0.02) < 1e-9
+
+
+def test_written_reply_audio_counts_time_samples_for_any_frame_layout(monkeypatch):
+    import numpy as np
+    from reachy_subconscious_expression_app.conversation import reply_audio_meter as ram
+
+    meter = ram.ReplyAudioMeter(gap_s=0.6)
+    monkeypatch.setattr(ram, "METER", meter)
+    robot = MagicMock()
+    robot.media.get_output_audio_samplerate.return_value = 16000
+    proxy = _SharedRobotProxy(robot)
+    meter.received(960, 48000, now=1.0)
+    for frame in (np.zeros(320, np.float32), np.zeros((320, 2), np.float32),
+                  np.zeros((1, 320), np.float32)):
+        proxy.media.push_audio_sample(frame)
+    assert meter._wr.frames == 3
+    assert abs(meter._wr.seconds - 0.06) < 1e-9

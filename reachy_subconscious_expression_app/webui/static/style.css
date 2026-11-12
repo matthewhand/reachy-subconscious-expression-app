@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg: #0f1115;
   --bg-2: #161922;
   --bg-3: #1e2230;
@@ -30,6 +31,26 @@
   --state-animating: #a78bfa;
   --state-blocked: var(--blocked);
   --state-error: var(--blocked);
+}
+:root[data-theme=light] {
+  color-scheme: light;
+  --bg: #f3f3f8;
+  --bg-2: #e9e9f1;
+  --bg-3: #ffffff;
+  --fg: #14151f;
+  --muted: #5a5e78;
+  --accent: #d9700f;
+  --accent-dim: #f3d4b0;
+  --ok: #15803d;
+  --ok-dim: #c7ebd0;
+  --warn: #b45309;
+  --wip: #b45309;
+  --todo: #8a8ea6;
+  --blocked: #d62645;
+  --blocked-dim: #f4c9cf;
+  --border: #d6d8e5;
+  --info: #1f5fd6;
+  --info-dim: #d5e3f8;
 }
 * { box-sizing: border-box; }
 html, body {
@@ -1090,65 +1111,22 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 }
 .modal-card--wide { max-width: 960px; }
 .schedule-modal-overlay { align-items: flex-start; padding: 24px 12px; }
+@media (max-width: 600px) {
+  .schedule-modal-overlay { padding: 8px 6px; }
+}
 .schedule-modal {
   max-width: min(1100px, 96vw);
   width: 96vw;
   max-height: 92vh;
+  overflow-x: hidden;
 }
 .schedule-modal .rh-wrap { margin-top: 8px; }
 .schedule-modal .rh-panel { position: static; }
-.btn--icon,
-[data-testid="toggle-wakeword"],
-[data-testid="toggle-chat"],
-[data-testid="toggle-sfx"],
-[data-testid="toggle-object-detection"],
-[data-testid="toggle-webcam"],
-[data-testid="express-fire-btn"],
-[data-testid="express-preview-btn"] {
+[data-testid="toggle-wakeword"] {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-.topbar-private-label {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-html[data-stage="kiosk"] .topbar-private-label {
-  font-size: 10px;
-}
-@media (max-width: 700px) {
-  .brand__listen,
-  .brand__persona { display: none !important; }
-  .topbar-private-label { display: none !important; }
-  .hud-bar .brand h1 { font-size: 14px; }
-  html[data-viewport="phone"] .btn-estop .estop-label-full { display: none !important; }
-}
-table.wake-words { min-width: 960px; display: table; table-layout: auto; }
-table.wake-words td:last-child,
-table.wake-words th:last-child {
-  white-space: nowrap;
-  overflow: visible;
-  min-width: 7rem;
-  width: 7rem;
-}
-table.wake-words td:last-child .badge {
-  white-space: nowrap;
-  font-size: 11px;
-}
-
-.btn--icon .hud-icon,
-[data-testid="toggle-wakeword"] .hud-icon,
-[data-testid="toggle-chat"] .hud-icon,
-[data-testid="toggle-sfx"] .hud-icon,
-[data-testid="toggle-object-detection"] .hud-icon,
-[data-testid="toggle-webcam"] .hud-icon,
-[data-testid="express-fire-btn"] .hud-icon,
-[data-testid="express-preview-btn"] .hud-icon {
-  width: 18px;
-  height: 18px;
-  flex: 0 0 auto;
+  gap: 8px;
+  white-space: nowrap; /* short state label only; full list is in title/aria-label */
 }
 .modal-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -1568,11 +1546,8 @@ html[data-detect-overlay="off"] .glance-detect-overlay { display: none; }
 .r3d-panel--poster .glance-stage__poster {
   display: block;
 }
-html[data-camera-stream="off"] .glance-stage__poster,
-html[data-camera-stream="off"] .glance-stage__poster.glance-stage__poster--on,
-html[data-ui-density="simple"][data-stage="kiosk"][data-camera-stream="off"] .glance-stage__poster {
+html[data-camera-stream="off"] .glance-stage__poster {
   display: none !important;
-  visibility: hidden !important;
 }
 .glance-camera {
   position: absolute;
@@ -1581,19 +1556,21 @@ html[data-ui-density="simple"][data-stage="kiosk"][data-camera-stream="off"] .gl
   overflow: hidden;
   background: #07080c;
 }
-html[data-camera-stream="off"] .glance-camera::after {
-  content: "Stream off";
+.glance-camera-status {
   position: absolute;
   inset: 0;
   z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 12px;
+  text-align: center;
   color: var(--muted);
   pointer-events: none;
+}
+.glance-camera-status[hidden],
+.glance-stage__poster[hidden] {
+  display: none !important;
 }
 .view-slot {
   position: relative;
@@ -1867,6 +1844,73 @@ select.setting-control {
   /* native select padding is uneven; keep height floor */
   min-height: 44px;
 }
+.setting-radios {
+  flex: 1 1 100%;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+.setting-radios legend {
+  padding: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.setting-radio {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 0;
+  cursor: pointer;
+  max-width: 100%;
+}
+.setting-radio input[type="radio"] {
+  margin-top: 4px;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  accent-color: var(--accent, #3d6ea8);
+}
+.setting-radio__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.setting-radio__label {
+  font-size: 14px;
+  color: var(--fg);
+}
+.setting-radio__help {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.setting-radio__cue {
+  border: 0;
+  margin: 6px 0 0;
+  padding: 0;
+  min-width: 0;
+}
+.setting-radio__cue legend {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 0;
+  margin: 0 0 2px;
+}
+.setting-radio__cue-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 10px 0 0;
+  font-size: 13px;
+}
 
 /* ---------- mobile breakpoint (M50 polish) ---------- */
 /* Single small-viewport rule. Desktop layout untouched.
@@ -1931,7 +1975,6 @@ select.setting-control {
   /* All tables inside main get horizontal scroll wrappers in templates
      via .scroll-x, but as a safety net any bare table also scrolls. */
   table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  table.wake-words { display: table; min-width: 860px; }
 
   /* mcp_bridges: base/aggregate two-up collapses to one column. */
   .grid-2col-md { grid-template-columns: 1fr !important; }
@@ -2044,52 +2087,6 @@ select.setting-control {
 }
 
 
-/* HTTP LAN is not a secure context: hide browser-mic controls, show HTTPS upgrade. */
-.https-upgrade,
-.https-upgrade-banner {
-  display: none;
-}
-html[data-insecure-http] .https-upgrade {
-  display: inline-flex;
-  align-items: center;
-  align-self: center;
-  margin-left: 6px;
-  padding: 4px 9px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--ok, #84d68a) 55%, var(--border));
-  background: rgba(132, 214, 138, 0.12);
-  color: var(--ok, #84d68a);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-decoration: none;
-  line-height: 1.2;
-}
-html[data-insecure-http] .https-upgrade:hover {
-  background: rgba(132, 214, 138, 0.22);
-}
-html[data-insecure-http] .https-upgrade[aria-disabled="true"] {
-  opacity: 0.5;
-  pointer-events: none;
-}
-html[data-insecure-http] .https-upgrade-banner {
-  display: block;
-  margin: 0;
-  padding: 7px 18px;
-  border-bottom: 1px solid color-mix(in srgb, var(--wip, #e6c07b) 35%, var(--border));
-  background: rgba(230, 192, 123, 0.12);
-  color: var(--wip, #e6c07b);
-  font-size: 12px;
-  line-height: 1.4;
-}
-.https-upgrade-banner__go {
-  color: inherit;
-  font-weight: 700;
-}
-html[data-insecure-http] [data-browser-mic] {
-  display: none !important;
-}
-
 /* ========== feat/webui-makeover spike 2 — HUD console navbar ==========
    Robot hardware chrome: one ~60px row, three islands.
    No Alpine/e-stop/testid contract changes. */
@@ -2178,6 +2175,19 @@ header.hud-bar .topbar-actions {
 .hud-bar .brand__product {
   color: var(--ember, var(--accent));
   letter-spacing: 0.04em;
+}
+.hud-bar .brand__scope {
+  display: inline-block;
+  margin-left: 0.3em;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  text-transform: lowercase;
+  vertical-align: 1px;
 }
 .hud-bar .brand__rest {
   font-size: 11px;
@@ -2618,9 +2628,6 @@ nav.subnav[data-testid="settings-subnav"] .nav-back {
   }
   .hud-bar .btn-estop .estop-label-full { display: none; }
   .hud-bar .btn-estop .estop-label-short { display: inline; }
-  html[data-viewport="phone"] .hud-bar .btn-estop .estop-label-full {
-    display: none !important;
-  }
   nav.subnav[data-testid="settings-subnav"] .nav-group-label { display: none; }
 }
 
@@ -4431,232 +4438,6 @@ html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlays
 html:not([data-stage="kiosk"]) .sensor-strip__dock-btns,
 html:not([data-stage="kiosk"]) .sensor-strip__dock-volume { display: none; }
 
-/* Viewport bands: phone / tablet / desktop (see data-viewport on <html>). */
-.kiosk-swipe-dots { display: none; }
-
-/* Phone kiosk: swipe full-bleed pages. No always-on pane-edge expanders. */
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
-  display: flex;
-  flex-direction: row;
-  align-items: stretch;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scroll-snap-type: x mandatory;
-  scroll-behavior: smooth;
-  -webkit-overflow-scrolling: touch;
-  grid-template-columns: none;
-  grid-template-rows: none;
-  grid-template-areas: none;
-  height: calc(100vh - 56px);
-  height: calc(100dvh - 56px);
-  min-height: calc(100vh - 56px);
-  min-height: calc(100dvh - 56px);
-  --kiosk-left: 0px;
-  --kiosk-right: 0px;
-  --kiosk-sensors: 0px;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .glance-stage,
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-card,
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
-  flex: 0 0 100%;
-  width: 100%;
-  min-width: 100%;
-  max-width: 100%;
-  height: 100%;
-  min-height: 100%;
-  scroll-snap-align: start;
-  scroll-snap-stop: always;
-  overflow-x: hidden;
-  overflow-y: auto;
-  grid-area: unset;
-  position: relative;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"][data-overlay-modes="off"] .mode-card {
-  display: flex !important;
-  visibility: visible !important;
-  pointer-events: auto !important;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"][data-overlay-sensors="off"] .sensor-strip {
-  display: grid !important;
-  visibility: visible !important;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .glance-stage { order: 1; }
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-card {
-  order: 2;
-  flex-direction: column;
-  padding: 10px 12px 56px;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
-  order: 3;
-  display: grid !important;
-  padding: 8px 10px 56px;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .pane-edge,
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .view-swap,
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlays"],
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] [data-testid="panel-puppet"],
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .puppet-overlay {
-  display: none !important;
-}
-
-/* Phone topbar: never clip "Reachy"; drop chrome that does not fit 390px. */
-html[data-viewport="phone"] .brand__product { flex-shrink: 0; }
-html[data-viewport="phone"] .hud-island--id {
-  overflow: visible;
-  min-width: auto;
-  max-width: none;
-}
-html[data-viewport="phone"] header.hud-bar {
-  grid-template-columns: auto minmax(0, 1fr);
-  column-gap: 8px;
-}
-html[data-viewport="phone"] .hud-island--safety {
-  min-width: 0;
-  max-width: 100%;
-  overflow: visible;
-  justify-self: end;
-}
-html[data-viewport="phone"] .topbar-cheatsheet,
-html[data-viewport="phone"] .hud-island--safety [data-testid="topbar-diary"],
-html[data-viewport="phone"] .hud-island--safety [data-testid="topbar-lab"],
-html[data-viewport="phone"] .hud-island--safety [data-testid="topbar-overlays"],
-html[data-viewport="phone"] .hud-island--safety [data-testid="topbar-chat"],
-html[data-viewport="phone"] .hud-island--safety [data-testid="topbar-camera-stream"],
-html[data-viewport="phone"] .hud-island--safety [data-testid="topbar-schedule"],
-html[data-viewport="phone"] .topbar-private-label {
-  display: none !important;
-}
-html[data-viewport="phone"] .hud-bar .btn-estop {
-  min-width: 40px;
-  padding: 6px 8px;
-  gap: 0;
-  letter-spacing: 0;
-  flex-shrink: 0;
-  display: inline-flex !important;
-}
-html[data-viewport="phone"] .hud-bar .btn-estop .estop-label-full {
-  display: none !important;
-}
-html[data-viewport="phone"] .hud-bar .btn-estop .estop-label-short {
-  display: inline !important;
-  font-size: 12px;
-  letter-spacing: 0.04em;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .kiosk-swipe-dots {
-  display: flex;
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 10px;
-  z-index: 30;
-  justify-content: center;
-  gap: 8px;
-  pointer-events: none;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .kiosk-swipe-dots__btn {
-  pointer-events: auto;
-  min-width: 44px;
-  min-height: 32px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: rgba(18, 21, 30, 0.82);
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .kiosk-swipe-dots__btn[aria-current="true"] {
-  color: var(--fg);
-  border-color: color-mix(in srgb, var(--ember, var(--accent)) 55%, var(--border));
-  background: color-mix(in srgb, var(--ember, var(--accent)) 18%, rgba(18, 21, 30, 0.9));
-}
-
-/* ---- Phone: bigger targets, fewer options (then tablet/desktop add chrome) ---- */
-html[data-viewport="phone"] .hud-bar .brand h1 { font-size: 15px; }
-html[data-viewport="phone"] .hud-bar .btn-estop {
-  flex: 0 0 auto;
-  order: 0;
-  min-width: 48px;
-  min-height: 48px;
-}
-html[data-viewport="phone"] .overview-strip,
-html[data-viewport="phone"] footer.site-footer { display: none !important; }
-
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-card,
-html[data-viewport="phone"][data-compact="on"][data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .mode-card,
-html[data-viewport="tablet"][data-compact="on"][data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .mode-card {
-  display: flex !important;
-  visibility: visible !important;
-  pointer-events: auto !important;
-  position: relative !important;
-  flex: 0 0 100% !important;
-  width: 100% !important;
-  min-width: 100% !important;
-  height: 100% !important;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-pad-grid .btn {
-  min-height: 52px;
-  font-size: 15px;
-  padding: 10px 8px;
-  gap: 8px;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-pad-toggles .btn {
-  min-height: 52px;
-  font-size: 14px;
-  padding: 10px 8px;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .kiosk-swipe-dots__btn {
-  min-width: 72px;
-  min-height: 44px;
-  font-size: 13px;
-  padding: 8px 14px;
-}
-/* Phone kiosk: keep Sleep/Statue/Animated/Guard + Chat/Wake/SFX/Webcam.
-   Drop schedule, wake table, 3D pip, pose, object-detection, essays. */
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-pad-blurb,
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] [data-testid="modes-schedule"],
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] [data-testid="sleep-wake-pad"],
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] [data-testid="puppet-pose-actions"],
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar,
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .stack-row:has([data-testid="toggle-object-detection"]) {
-  display: none !important;
-}
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-card > div:has([data-testid="toggle-sfx"]) .btn {
-  min-height: 52px;
-  font-size: 14px;
-  padding: 10px 8px;
-}
-
-/* Settings on phone: one column, thumb-sized controls, no group labels. */
-html[data-viewport="phone"] main { padding: 16px 14px 32px; }
-html[data-viewport="phone"] .setting-control,
-html[data-viewport="phone"] .btn,
-html[data-viewport="phone"] button.btn {
-  min-height: 48px;
-}
-html[data-viewport="phone"] nav.subnav[data-testid="settings-subnav"] .nav-group-label {
-  display: none !important;
-}
-html[data-viewport="phone"] .page-essay { display: none !important; }
-
-/* Tablet: bring back schedule / pose / object-detection / extra topbar. */
-html[data-viewport="tablet"][data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
-  --kiosk-rail: 280px;
-  --kiosk-sensors: 120px;
-}
-html[data-viewport="tablet"] .mode-pad-grid .btn,
-html[data-viewport="tablet"] .mode-pad-toggles .btn {
-  min-height: 44px;
-  font-size: 13px;
-}
-html[data-viewport="tablet"] .hud-island--safety [data-testid="topbar-lab"],
-html[data-viewport="tablet"] .hud-island--safety [data-testid="topbar-schedule"] {
-  display: inline-flex;
-}
-
-/* Desktop (>1100): full rails, essays, wake table, 3D pip — no extra rules. */
-
 /* ========== HUD agreed 27 Aug — Simple + Operate same chrome ========== */
 .brand__listen {
   font-family: var(--mono);
@@ -4779,7 +4560,7 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__pose {
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-card > div:has([data-testid="toggle-sfx"]) {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   margin-bottom: 6px !important;
 }
@@ -4895,3 +4676,123 @@ html[data-ui-density="simple"][data-stage="kiosk"] .r3d-overlay.r3d-failed {
   display: none;
 }
 nav.subnav::-webkit-scrollbar, .mode-tabs::-webkit-scrollbar { display: none; } nav.subnav, .mode-tabs { scrollbar-width: none; }
+
+/* Issue #66: a feature toggle (Chat gate, Webcam stream) must not look like the
+   selected lifecycle mode. Mode buttons keep ``btn--primary``; toggles show a
+   small on/off state instead. */
+.btn--toggle { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.btn--toggle .tog-state {
+  font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 1px 6px; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--muted);
+}
+.btn--toggle[aria-pressed="true"] .tog-state {
+  color: var(--ok, #6ee7a8); border-color: color-mix(in srgb, var(--ok, #6ee7a8) 55%, var(--border));
+}
+
+.glance-phone-views { display: none; }
+
+/* Phone kiosk: scroll one full-width pane at a time. */
+@media (max-width: 700px) {
+  html[data-ui-density="simple"][data-stage="kiosk"] .glance-phone-views {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    padding: 8px 10px;
+    background: var(--bg);
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .glance-phone-views .btn {
+    min-height: 44px;
+  }
+  .glance-phone-views [aria-current="true"] {
+    border-color: var(--accent);
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
+    grid-template-columns: repeat(3, 100%);
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "camera modes sensors";
+    gap: 0;
+    height: clamp(300px, 62dvh, 560px);
+    min-height: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage,
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card,
+  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
+    min-width: 0;
+    min-height: 0;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card,
+  html[data-compact="on"][data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .mode-card {
+    display: flex !important;
+    overflow: auto;
+    border: 0;
+    padding: 10px 10px 18px;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
+    display: grid !important;
+    overflow: auto;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card .btn {
+    min-width: 44px;
+    min-height: 44px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .glance-mode-pad .btn {
+    min-height: 52px;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage .pane-edge,
+  html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage .view-swap,
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar,
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-schedule,
+  html[data-ui-density="simple"][data-stage="kiosk"] .puppet-overlay,
+  html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="sleep-wake-pad"] {
+    display: none !important;
+  }
+}
+
+/* Issue #66 — phone header (<= 600px): two stacked rows (identity, then
+   controls) instead of squeezing the brand to 18px ("Reac") beside a 446px
+   island. Specificity matches the density rules above so it wins. */
+@media (max-width: 600px) {
+  html[data-ui-density] header.hud-bar,
+  html:not([data-ui-density]) body[data-ui-density] header.hud-bar {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    height: auto;
+    min-width: 0;
+  }
+  html[data-ui-density] header.hud-bar .hud-island--id,
+  html:not([data-ui-density]) body[data-ui-density] header.hud-bar .hud-island--id {
+    grid-column: 1; grid-row: 1; justify-self: stretch; min-width: 0; max-width: 100%;
+  }
+  html[data-ui-density] header.hud-bar .hud-island--safety,
+  html:not([data-ui-density]) body[data-ui-density] header.hud-bar .hud-island--safety {
+    grid-column: 1; grid-row: 2; justify-self: stretch;
+    flex-wrap: wrap; justify-content: space-between; min-width: 0; max-width: 100%;
+  }
+  html[data-ui-density] header.hud-bar .hud-island--sound,
+  html:not([data-ui-density]) body[data-ui-density] header.hud-bar .hud-island--sound {
+    grid-column: 1; grid-row: 3; justify-self: stretch;
+  }
+  html[data-ui-density] header.hud-bar .brand,
+  html[data-ui-density] header.hud-bar .brand h1 { min-width: 0; max-width: 100%; }
+  html .puppet-overlay.puppet-slideout,
+  html [data-testid="panel-puppet"].puppet-slideout { top: 150px; }
+}
+
+/* Issue #66 — the side panel is taller than the viewport on a laptop: keep a
+   visible thin scrollbar and bottom padding so the last line is never cut off
+   under the sensor strip without a hint that it scrolls. */
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
+  scrollbar-width: thin;
+  padding-bottom: 36px;
+  scroll-padding-bottom: 36px;
+}

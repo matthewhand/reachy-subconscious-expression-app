@@ -449,9 +449,8 @@ class _FakeHTTPResp:
 
 def _fake_urlopen(*, status_body=None, status_exc=None, acquire_exc=None,
                   calls=None):
-    """Build a fake urllib.request.urlopen. urlopen's first arg is a str URL
-    (the GET /status) or a Request (the POST /acquire); record each (method,
-    url) into ``calls`` and serve the configured body/exception."""
+    """Build a fake HTTP open(). First arg is a str URL (GET /status) or a
+    Request (POST /acquire); record each (method, url) into ``calls``."""
     import json as _json
 
     def _open(req, timeout=None):
@@ -473,12 +472,19 @@ def _fake_urlopen(*, status_body=None, status_exc=None, acquire_exc=None,
     return _open
 
 
+def _install_media_http(monkeypatch, **kw):
+    opener = type("O", (), {"open": staticmethod(_fake_urlopen(**kw))})()
+    monkeypatch.setattr(_svc, "_http_opener", lambda: opener)
+    _svc.reset_media_hold()
+
+
 def test_ensure_media_acquired_posts_when_released(monkeypatch):
     """Released daemon: must POST /api/media/acquire (status checked first)."""
     calls = []
-    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen(
+    _install_media_http(
+        monkeypatch,
         status_body={"available": False, "released": True, "no_media": False},
-        calls=calls))
+        calls=calls)
     _svc.ensure_media_acquired(timeout=0.1)
     # status checked first (GET), then acquire POSTed.
     assert calls[0][0] == "GET" and calls[0][1].endswith("/api/media/status")
@@ -489,9 +495,10 @@ def test_ensure_media_acquired_posts_when_released(monkeypatch):
 def test_ensure_media_acquired_skips_when_held(monkeypatch):
     """Healthy daemon (media held): must NOT POST acquire — no needless write."""
     calls = []
-    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen(
+    _install_media_http(
+        monkeypatch,
         status_body={"available": True, "released": False, "no_media": False},
-        calls=calls))
+        calls=calls)
     _svc.ensure_media_acquired(timeout=0.1)
     assert all(not url.endswith("/acquire") for _, url in calls)
 
@@ -501,8 +508,8 @@ def test_ensure_media_acquired_acquires_defensively_when_status_unreadable(
     """Status GET fails → can't tell if released → acquire anyway (idempotent),
     never guess that it's fine."""
     calls = []
-    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen(
-        status_exc=OSError("status boom"), calls=calls))
+    _install_media_http(
+        monkeypatch, status_exc=OSError("status boom"), calls=calls)
     _svc.ensure_media_acquired(timeout=0.1)
     assert any(m == "POST" and u.endswith("/api/media/acquire")
                for m, u in calls)
@@ -510,8 +517,9 @@ def test_ensure_media_acquired_acquires_defensively_when_status_unreadable(
 
 def test_ensure_media_acquired_swallows_acquire_failure(monkeypatch):
     """Acquire POST failing is logged but must NOT raise — boot must proceed."""
-    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen(
-        status_body={"released": True}, acquire_exc=OSError("refused")))
+    _install_media_http(
+        monkeypatch,
+        status_body={"released": True}, acquire_exc=OSError("refused"))
     _svc.ensure_media_acquired(timeout=0.1)  # must not raise
 
 

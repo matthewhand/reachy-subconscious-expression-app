@@ -41,10 +41,19 @@ fi
 
 # PCM is the playback control on this card (verified via `amixer scontrols`
 # during the M22.x sweep). Don't hard-code 'Master' — it doesn't exist here.
+# Touch both PCM indices — this card has PCM,0 and PCM,1; setting only
+# the bare name left the heard path untouched when the other index was muted.
+ok=0
 if amixer -q sset PCM 100% 2>/dev/null; then
     echo "[maybe-max-pcm] PCM set to 100%."
-else
-    echo "[maybe-max-pcm] amixer sset PCM 100% failed — continuing anyway."
+    ok=1
+fi
+if amixer -q sset PCM,1 100% 2>/dev/null; then
+    echo "[maybe-max-pcm] PCM,1 set to 100%."
+    ok=1
+fi
+if [ "$ok" -eq 0 ]; then
+    echo "[maybe-max-pcm] amixer sset PCM / PCM,1 failed — continuing anyway."
 fi
 
 exit 0

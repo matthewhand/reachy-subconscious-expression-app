@@ -39,6 +39,12 @@
     flex-wrap: wrap;
     min-width: 0;
   }
+  .setting-row__controls:has(.setting-radios) {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+    flex-direction: column;
+    align-items: flex-start;
+  }
   /* Status badges + readouts read better as their own line above the inputs
      when a card carries both (night volume, power, quiet mode). */
   .setting-row__status {
@@ -51,6 +57,7 @@
   }
   @media (max-width: 620px) {
     .setting-row__controls { justify-content: flex-start; }
+    .setting-row__text { min-width: 0; }
   }
 </style>
 
@@ -158,7 +165,8 @@
     <div class="settings-section__body">
       <template x-for="s in inSection('{{ sec_id }}')" :key="s.key">
         <div class="settings-card setting-row" :data-testid="'setting-' + s.key">
-          <div class="setting-row__text">
+          <div class="setting-row__text"
+               x-show="!(s.fields || []).some(f => f.type === 'radio')">
             <h3 x-text="s.label"></h3>
             <p class="muted" style="font-size:11px" x-text="s.help"></p>
           </div>
@@ -195,6 +203,46 @@
                     </template>
                   </select>
                 </label>
+                <fieldset x-show="f.type === 'radio'" class="setting-radios"
+                          :data-testid="s.key + '-radios'">
+                  <legend x-text="f.label || s.label"></legend>
+                  <template x-for="o in (f.options || [])" :key="o">
+                    <label class="setting-radio">
+                      <input type="radio"
+                             :name="s.key + '-' + f.name"
+                             :value="o"
+                             x-model="s.value[f.name]"
+                             @change="s.auto_save && save(s)"
+                             :data-testid="s.key + '-' + o">
+                      <span class="setting-radio__body">
+                        <span class="setting-radio__label"
+                              x-text="(f.option_labels && f.option_labels[o]) || o"></span>
+                        <span class="setting-radio__help"
+                              x-show="f.option_help && f.option_help[o]"
+                              x-text="f.option_help && f.option_help[o]"></span>
+                        <fieldset class="setting-radio__cue"
+                                  x-show="s.key === 'processing_scope'"
+                                  role="radiogroup"
+                                  :aria-label="'Thinking cue, ' + o"
+                                  :data-testid="'think-cue-' + o"
+                                  @click.stop>
+                          <legend>Thinking cue</legend>
+                          <template x-for="cue in ['off', 'motion', 'motion+sound']" :key="cue">
+                            <label class="setting-radio__cue-opt">
+                              <input type="radio"
+                                     :name="'think_cue_' + o"
+                                     :value="cue"
+                                     x-model="s.value['think_cue_' + o]"
+                                     @change="s.auto_save && save(s)"
+                                     :data-testid="'think-cue-' + o + '-' + cue">
+                              <span x-text="cue"></span>
+                            </label>
+                          </template>
+                        </fieldset>
+                      </span>
+                    </label>
+                  </template>
+                </fieldset>
               </div>
             </template>
             <button type="button" class="btn" x-show="!s.auto_save" :disabled="s._busy"
@@ -357,13 +405,13 @@
     }" x-init="load(true); poll = setInterval(() => load(false), 5000)"
      data-testid="night-volume-panel">
     <div class="setting-row__text">
-      <h3>Night-time volume</h3>
+      <h3>Sleep (quiet)</h3>
       <p class="muted" style="font-size:11px">
-        Dims the speaker to a low level during the night window (default
-        22:00 → 07:00 at 20 %) so late announcements don't wake the house,
-        then restores the pre-night day level in the morning. The window may
-        wrap midnight. Edits apply within a minute — no restart. On by
-        default.
+        One night window (default 22:00 → 07:00). When it starts, Reachy
+        goes to Sleep with the scheduled lock — silent, after chat or idle.
+        Speaker stays capped at the night level. When it ends the lock
+        clears; Reachy stays asleep until a normal wake. Same store as
+        Schedule. Edits apply within a minute.
       </p>
     </div>
     <div class="setting-row__controls">
@@ -377,7 +425,7 @@
       </div>
       <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
         <input type="checkbox" x-model="enabled" data-testid="night-volume-enabled">
-        <span>Night-time volume</span>
+        <span>Sleep (quiet)</span>
       </label>
       <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)"
              :style="!enabled ? 'opacity:0.5' : ''">

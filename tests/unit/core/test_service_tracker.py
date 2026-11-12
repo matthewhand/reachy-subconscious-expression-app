@@ -15,7 +15,19 @@ from reachy_subconscious_expression_app.core.service_tracker import (
 
 
 @pytest.fixture
-def tracker():
+def configured_env(monkeypatch):
+    monkeypatch.setenv("REACHY_TTS_NETWORK_URL", "http://tts.example:18080/v1")
+    monkeypatch.setenv("LOCAL_STT_URL", "http://stt.example:9002/v1")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://llm.example:8000/v1")
+    monkeypatch.setenv("VISION_LLM_URL", "http://vision.example:8000/v1")
+    monkeypatch.setenv("HA_URL", "http://ha.example:8123")
+    monkeypatch.setenv("HERMES_CORE_URL", "http://hermes.example:8642")
+    monkeypatch.setenv("HERMES_SECONDARY_URL", "http://hermes-sec.example:8642")
+    monkeypatch.setenv("REACHY_AUDIOHUB_URL", "http://audiohub.example:18080/v1")
+
+
+@pytest.fixture
+def tracker(configured_env):
     t = ServiceTracker.get()
     t.reset_status()
     return t
@@ -42,6 +54,21 @@ def test_service_status_update_time_since():
     s.last_attempt_ts = now - 7200
     s.update_time_since(now)
     assert s.time_since == '2h ago'
+
+
+def test_unconfigured_lists_only_daemon(monkeypatch):
+    for name in (
+        "REACHY_TTS_NETWORK_URL", "LOCAL_TTS_URL", "LOCAL_STT_URL",
+        "LOCAL_STT_PRIMARY", "OPENAI_BASE_URL", "LOCAL_LLM_URL",
+        "REACHY_LAN_BASE_URL", "REACHY_LAN_PROXY_URL", "REACHY_LAN_LLM_URL",
+        "VISION_LLM_URL", "HA_URL", "HERMES_CORE_URL", "HERMES_URL",
+        "HERMES_SECONDARY_URL", "REACHY_AUDIOHUB_URL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    t = ServiceTracker.get()
+    t.reset_status()
+    ids = {s.id for s in t.get_all()}
+    assert ids == {"reachy_daemon"}
 
 
 def test_default_services_registered(tracker):
@@ -117,6 +144,61 @@ def test_get_summary_detects_battery(tracker, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_probe_local_stt_sends_lan_stt_headers(tracker, monkeypatch):
+    monkeypatch.setenv("LOCAL_STT_KEY", "lan-stt-token")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-must-not-leave")
+    seen = []
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_client = AsyncMock()
+    mock_client.__aenter__.return_value = mock_client
+
+    async def _get(url, headers=None):
+        seen.append(dict(headers or {}))
+        return mock_resp
+
+    mock_client.get.side_effect = _get
+    with patch("httpx.AsyncClient", return_value=mock_client):
+        res = await tracker.probe("local_stt")
+    assert res.status == "successful"
+    assert seen
+    assert seen[0].get("Authorization") == "Bearer lan-stt-token"
+    assert "sk-must-not-leave" not in str(seen)
+
+
+@pytest.mark.asyncio
+async def test_probe_vision_cloud_url_blocked_under_lan(tracker, monkeypatch, tmp_path):
+    from reachy_subconscious_expression_app.core import processing_scope as ps
+    from reachy_subconscious_expression_app.core import user_settings as us
+
+    monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    monkeypatch.setenv("VISION_LLM_URL", "https://api.openai.com/v1")
+    monkeypatch.setenv("VISION_LLM_MODEL", "gpt-4o-mini")
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    ps.set_scope("lan")
+    tracker.reload_definitions()
+    seen = []
+
+    mock_client = AsyncMock()
+    mock_client.__aenter__.return_value = mock_client
+
+    async def _get(*a, **k):
+        seen.append(a)
+        raise AssertionError("lan scope must not probe a cloud vision URL")
+
+    mock_client.get.side_effect = _get
+    with patch("httpx.AsyncClient", return_value=mock_client):
+        res = await tracker.probe("vision_llm")
+    assert seen == []
+    assert res.status == "failed"
+    assert "scope" in (res.error or "").lower()
+    us._cache["key"] = None
+    us._cache["data"] = {}
+
+
+@pytest.mark.asyncio
 async def test_probe_http_service_success(tracker):
     mock_resp = MagicMock()
     mock_resp.status_code = 200
@@ -146,11 +228,13 @@ async def test_probe_http_service_failure(tracker):
 
 @pytest.mark.asyncio
 async def test_probe_systemd_daemon(tracker):
-    mock_proc = MagicMock()
-    mock_proc.returncode = 0
-    mock_proc.communicate = AsyncMock(return_value=(b'active', b''))
-
-    with patch('asyncio.create_subprocess_exec', return_value=mock_proc):
+    # Production calls check_output(..., text=True), so the return is str
+    # (then .strip() / == "active"). A bytes mock would make out == "active"
+    # fail even when systemctl reported active.
+    with patch(
+        "reachy_subconscious_expression_app.core.service_tracker.subprocess.check_output",
+        return_value="active\n",
+    ):
         res = await tracker.probe('reachy_daemon')
         assert res.status == 'successful'
 

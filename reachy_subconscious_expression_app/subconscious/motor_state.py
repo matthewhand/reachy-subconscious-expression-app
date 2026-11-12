@@ -22,7 +22,15 @@ Schema (all keys present; nullable where noted):
         "queue_depth":        int    - desires waiting after current
         "completed_count":    int    - lifetime counter, bumps after each finish
         "last_completed_at":  float | None - wall ts when last primitive finished
+        "pid":                int | None - writer process id (issue #54)
+        "boot_id":            str | None - kernel boot id of the write (issue #54)
     }
+
+Staleness (issue #54): the file lives in /tmp and outlives the writer, so a
+record left by a previous guardian process (or a previous boot) must not be
+read as the live torque state. ``read_state(same_process=True)`` returns None
+for any record not written by THIS process in THIS boot; readers inside the
+folded guardian (boot waits, the conv awake-posture wait) use it.
 
 Best-effort writes — failures are swallowed; nothing here should ever crash
 a motion execution path.
@@ -63,11 +71,46 @@ def _empty_state() -> dict[str, Any]:
         "queue_depth": 0,
         "completed_count": 0,
         "last_completed_at": None,
+        "pid": None,
+        "boot_id": None,
     }
 
 
-def read_state(path: Path | None = None) -> dict[str, Any] | None:
-    """Best-effort read. Returns None on missing or corrupt file."""
+def _boot_id() -> str | None:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip() or None
+    except OSError:
+        return None
+
+
+_BOOT_ID = _boot_id()
+
+
+def is_stale(state: dict[str, Any] | None, *, same_process: bool = True) -> bool:
+    """True when ``state`` cannot describe this process's live motors.
+
+    A record from another boot is always stale. With ``same_process`` (the
+    default) a record from another PID — e.g. a guardian that crashed and was
+    restarted — is stale too. Legacy records without pid/boot_id are stale.
+    """
+    if not isinstance(state, dict):
+        return True
+    bid = state.get("boot_id")
+    if _BOOT_ID is not None and bid != _BOOT_ID:
+        return True
+    if same_process and state.get("pid") != os.getpid():
+        return True
+    return False
+
+
+def read_state(
+    path: Path | None = None, *, same_process: bool = False,
+) -> dict[str, Any] | None:
+    """Best-effort read. Returns None on missing or corrupt file.
+
+    ``same_process=True`` also returns None for a stale record (see
+    :func:`is_stale`) so a leftover file never reads as the live state.
+    """
     p = path or state_file()
     try:
         if not p.exists():
@@ -80,6 +123,8 @@ def read_state(path: Path | None = None) -> dict[str, Any] | None:
         # schema.
         base = _empty_state()
         base.update({k: v for k, v in data.items() if k in base})
+        if same_process and is_stale(base, same_process=True):
+            return None
         return base
     except (OSError, ValueError, json.JSONDecodeError):
         log.debug("read_state: failed for %s", p, exc_info=True)
@@ -132,6 +177,8 @@ def write_state(payload: dict[str, Any], path: Path | None = None) -> bool:
         base = _empty_state()
         base.update(payload)
         base["ts"] = time.time()
+        base["pid"] = os.getpid()
+        base["boot_id"] = _BOOT_ID
         _atomic_write(p, base)
         return True
     except Exception:

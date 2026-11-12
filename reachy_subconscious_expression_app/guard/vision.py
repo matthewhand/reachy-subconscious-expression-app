@@ -250,6 +250,8 @@ def _default_yolo_loader() -> Callable[[np.ndarray], list[Detection]]:
 
     weights = _resolve_yolo_weights()
     log.info("guard.vision: loading YOLO weights from %s", weights)
+    from ..core.cpu_budget import cap_torch_threads  # issue #56 (C8)
+    cap_torch_threads()
     model = YOLO(weights)
 
     def _infer(frame_bgr: np.ndarray) -> list[Detection]:

@@ -65,6 +65,10 @@ def register(app) -> None:
         Also pushes a small ``header`` block (persona / voice engine /
         quiet-mode) so the global header chips can stay live without a
         second polling loop. Each sub-block is isolated via `_safe()`."""
+        # Issue #56 (C3): live state / joints are family-tier (cookie, bearer
+        # header or ?token= on the handshake).
+        if not await S._auth.authorize_websocket(ws, "family"):
+            return
         await ws.accept()
         log.info("ws client connected")
         try:
@@ -79,9 +83,12 @@ def register(app) -> None:
                         "quiet_mode": S._safe(S._state_quiet),
                         "audio": S._safe(S._state_audio),
                         "camera_stream": S._safe(S._state_camera_stream),
+                        "processing_scope": S._safe(S._state_processing_scope),
+                        "think_cue": S._safe(S._state_think_cue),
                     },
                     # Motor rest / e-stop proxy for top-bar latch chip (also on GET /state).
                     "subconscious": S._safe(S._state_subconscious),
+                    "conscious": S._safe(S._state_conscious),
                     # M75 — global top-bar noise ticker reads this off the same
                     # 1 Hz socket (no second polling loop). `_safe` so a missing
                     # ambient file never breaks the feed.
@@ -114,21 +121,31 @@ def register(app) -> None:
         without starving live head motion. Missing/offline joints →
         ``joint_positions: null`` (widget keeps last pose / neutral).
         """
+        # Issue #56 (C3): live state / joints are family-tier (cookie, bearer
+        # header or ?token= on the handshake).
+        if not await S._auth.authorize_websocket(ws, "family"):
+            return
         await ws.accept()
         log.info("ws joints client connected")
         interval = _joints_ws_interval_s()
         try:
             while True:
                 jp = None
+                motors_off = False
                 try:
-                    from ...subconscious.motor_state import read_joint_positions
+                    from ...subconscious.motor_state import (
+                        read_joint_positions,
+                        read_state,
+                    )
                     jp = read_joint_positions()
+                    st = read_state()
+                    motors_off = bool(st and st.get("motors_at_rest"))
                 except Exception:
                     jp = None
                 await ws.send_json({
                     "ts": time.time(),
                     "joint_positions": jp,
                 })
-                await asyncio.sleep(interval)
+                await asyncio.sleep(1.0 if motors_off else interval)
         except WebSocketDisconnect:
             log.info("ws joints client disconnected")

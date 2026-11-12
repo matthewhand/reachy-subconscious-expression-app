@@ -23,51 +23,18 @@ mic + speaker + motors + LLM** — but with a handful of key differences
 that make conversations feel snappier and richer, let the robot stand
 watch, and keep it easy to extend.
 
-## Operator UI
+Host a **mocked demo** (no robot) with
+`python -m reachy_subconscious_expression_app.webui --demo` — see
+[`docs/DEMO.md`](docs/DEMO.md).
 
-Glance is the kiosk home: camera, **Sleep / Statue / Animated / Guard**,
-and pad toggles (Chat, SFX, Wake, Object Detection, Webcam). Phone
-swipes Cam → Modes → Audio instead of always-open side panes. Phone is
-the baseline (big tiles, fewer options); tablet then desktop add chrome —
-see [`docs/VIEWPORTS.md`](docs/VIEWPORTS.md).
-
-![Glance](docs/ui/glance.png)
-
-Stills are UI chrome only — no live webcam of a room, no `/home/<user>` paths.
-
-**Phone** — Cam → Modes → Audio. Wordmark stays “Reachy”.
-
-![Phone](docs/ui/phone-swipe.gif)
-
-**Puppet** — left pane is emotions / dances / Fire / Preview (SFX is the pad toggle).
-
-![Puppet](docs/ui/puppet.gif)
-
-**Wake words** — armed set, personas, routing. Status is On / Off / broken / stop.
-
-![Wake words](docs/ui/wake_words.png)
-
-**Settings** (core audio) and **Signals** (ambient + motor):
-
-![Settings](docs/ui/settings.png)
-![Signals](docs/ui/signals.png)
-
-**Operator home is `/glance`**. Simple density is the kiosk default. There is
-no Overview tab and no 12 Live tabs. `POST /look_at {"query":"…"}` is a
-one-shot “look at that” (not Guard lock-on). Live branch is **`master`**.
-Conversation backend is **local** (Whisper + LiteLLM + streaming Breeze TTS);
-Hugging Face realtime is still available via `CONVERSATION_BACKEND`. See
-[`STATUS.md`](STATUS.md). Experimental operator surfaces live under `/lab`
-(Deck, Rhythm, Mood Pad, Copilot — flask icon in the topbar). Rhythm already
-graduated to `/schedule` (calendar icon); Deck / Mood Pad / Copilot are
-**partially** live-wired (some controls still simulated). How a lab page becomes core UI:
-[`docs/LAB.md`](docs/LAB.md). WebUI is **HTTP `:8082` and HTTPS `:8083`**
-(self-signed cert under `~/.config/reachy/webui-tls/`). Use HTTPS from
-another machine if you need the **browser** microphone; talking to Reachy
-still uses the robot's own mic on either scheme. `:8443` is the Reachy Mini
-daemon — do not steal it. Disable TLS with `WEBUI_TLS_PORT=0`. The topbar
-**Private** toggle is on-device inference vs network services off this robot
-(LAN or cloud).
+**Operator home is `/glance`** (Sleep / Active / Guard + Puppet tools). Simple
+density is the kiosk default. There is no Overview tab and no 12 Live
+tabs. `POST /look_at {"query":"…"}` is a one-shot “look at that” (not
+Guard lock-on). Live branch is **`fix/token-burn-27aug`**. Conversation is
+**not reliably speaking** yet (HF realtime session still flaky; see STATUS).
+Experimental operator surfaces live under `/lab` (Deck, Rhythm, Mood Pad,
+Copilot — flask icon in the topbar; simulated except Rhythm's night-volume
+apply).
 
 ## What's different vs. the stock conversation app
 
@@ -228,7 +195,7 @@ the separate `MicroExpressionEmitter`, not the expression LLM.
 For the full interactive visual architecture diagram covering all threads,
 audio paths, vision pipelines, hardware actuators, and motor exclusivity rules,
 see [docs/ARCHITECTURE.html](docs/ARCHITECTURE.html) (or view live in the WebUI
-at [`/static/architecture.html`](http://10.0.0.39:8082/static/architecture.html)).
+at [`/static/architecture.html`](/static/architecture.html)).
 
 ## What's tested
 
@@ -236,8 +203,8 @@ at [`/static/architecture.html`](http://10.0.0.39:8082/static/architecture.html)
 Green is an **on-device** claim; a fresh off-robot venv is not hermetic
 (vendor conv tree, wakeword ONNX, cv2, meshes). The WebUI is real
 (open in Chrome and click around). The MCP / Home Assistant / Hermes
-paths have been live-verified end-to-end against a real HA at
-10.0.0.111. HF router / LiteLLM classify need the on-device tokens.
+paths have been live-verified end-to-end against a real Home Assistant.
+HF router / LiteLLM classify need the on-device tokens.
 
 For the **system architecture** (complete SVG topology of guardian, conscious,
 subconscious, and guard patrol threads, dual audio stacks, tools, and hardware

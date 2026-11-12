@@ -45,11 +45,14 @@ returns a `Request` -> None coroutine; on insufficient auth it raises
 
 from __future__ import annotations
 
+import hmac
 import logging
 import os
+import re
 from typing import Callable, Literal
 
 from fastapi import HTTPException, Request
+from starlette.requests import HTTPConnection
 
 
 log = logging.getLogger("webui.auth")
@@ -76,6 +79,72 @@ DEFAULT_MODE: AuthMode = "enforce"
 # the IPv4-mapped form (`::ffff:127.0.0.1`) when uvicorn is dual-stack
 # bound, so we accept that too.
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"}
+
+# Issue #56 (C4): browsers authenticate with an HttpOnly, SameSite=Strict
+# cookie after the first ``?token=`` load (the server strips the token from
+# the URL with a redirect), so the secret no longer rides on every request
+# URL — where it landed in access logs, Referer headers and history.
+COOKIE_NAME = "reachy_token"
+COOKIE_MAX_AGE_S = 365 * 24 * 3600
+
+# Headers a reverse proxy adds. A loopback peer that forwards for someone
+# else is NOT an on-box client (issue #56, C5).
+_PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip")
+
+
+def tokens_equal(presented: str | None, expected: str | None) -> bool:
+    """Constant-time token comparison (issue #56, C5)."""
+    if not presented or not expected:
+        return False
+    return hmac.compare_digest(presented.encode("utf-8"),
+                               expected.encode("utf-8"))
+
+
+_TOKEN_QS_RE = re.compile(r"((?:^|[?&;\s])token=)[^&\s\"']*", re.IGNORECASE)
+
+
+def redact_token(text: str) -> str:
+    """Replace any ``token=<value>`` query value with ``token=***``."""
+    if not text or "token=" not in text.lower():
+        return text
+    return _TOKEN_QS_RE.sub(r"\1***", text)
+
+
+class TokenRedactFilter(logging.Filter):
+    """Logging filter that scrubs ``token=`` query values from a record
+    (message + args). Attached to ``uvicorn.access`` / ``uvicorn.error`` so
+    a request URL carrying the token is never written to the journal."""
+
+    def filter(self, record: logging.LogRecord) -> bool:  # noqa: A003
+        try:
+            if isinstance(record.msg, str):
+                record.msg = redact_token(record.msg)
+            if isinstance(record.args, tuple):
+                record.args = tuple(
+                    redact_token(a) if isinstance(a, str) else a
+                    for a in record.args)
+            elif isinstance(record.args, dict):
+                record.args = {
+                    k: (redact_token(v) if isinstance(v, str) else v)
+                    for k, v in record.args.items()}
+        except Exception:
+            pass
+        return True
+
+
+_REDACT_LOGGERS = ("uvicorn.access", "uvicorn.error", "uvicorn", "fastapi")
+
+
+def install_log_redaction() -> None:
+    """Idempotently attach :class:`TokenRedactFilter` to the uvicorn loggers
+    (and their handlers, which also covers propagated records)."""
+    for name in _REDACT_LOGGERS:
+        lg = logging.getLogger(name)
+        if not any(isinstance(f, TokenRedactFilter) for f in lg.filters):
+            lg.addFilter(TokenRedactFilter())
+        for h in lg.handlers:
+            if not any(isinstance(f, TokenRedactFilter) for f in h.filters):
+                h.addFilter(TokenRedactFilter())
 
 
 # ---------- helpers -------------------------------------------------------
@@ -109,7 +178,7 @@ def _admin_token() -> str | None:
     return os.environ.get(ADMIN_TOKEN_ENV) or _family_token()
 
 
-def _extract_token(request: Request) -> str | None:
+def _extract_token(request: HTTPConnection) -> str | None:
     """Pull the bearer token from the request, trying header first then
     query string. Returns None if neither is present.
 
@@ -126,10 +195,22 @@ def _extract_token(request: Request) -> str | None:
     qtok = request.query_params.get("token")
     if qtok:
         return qtok.strip() or None
+    try:
+        ctok = request.cookies.get(COOKIE_NAME)
+    except Exception:
+        ctok = None
+    if ctok:
+        return ctok.strip() or None
     return None
 
 
-def _client_host(request: Request) -> str:
+def token_valid(presented: str | None) -> bool:
+    """True iff ``presented`` matches the family or admin token."""
+    return (tokens_equal(presented, _family_token())
+            or tokens_equal(presented, _admin_token()))
+
+
+def _client_host(request: HTTPConnection) -> str:
     """Best-effort client host. Uvicorn populates `request.client.host`;
     the TestClient sets it to `"testclient"`. We treat `testclient` as
     loopback so in-process tests don't need to set `REACHY_TOKEN`."""
@@ -138,7 +219,7 @@ def _client_host(request: Request) -> str:
     return request.client.host or ""
 
 
-def is_loopback(request: Request) -> bool:
+def is_loopback(request: HTTPConnection) -> bool:
     """True if the request originated on-box. Loopback clients always pass
     auth (regardless of tier) — that's the on-box curl bypass the spec
     requires. `testclient` is the TestClient's host string; treating it as
@@ -150,13 +231,22 @@ def is_loopback(request: Request) -> bool:
         return False
     if host == "testclient":
         return True
-    return host in LOOPBACK_HOSTS
+    if host not in LOOPBACK_HOSTS:
+        return False
+    # Issue #56 (C5): a local reverse proxy connects from loopback on behalf
+    # of an off-box client — that must not inherit the on-box bypass.
+    try:
+        if any(request.headers.get(h) for h in _PROXY_HEADERS):
+            return False
+    except Exception:
+        return False
+    return True
 
 
 # ---------- the core check ------------------------------------------------
 
 
-def _check_auth(request: Request, tier: Tier) -> tuple[bool, str]:
+def _check_auth(request: HTTPConnection, tier: Tier) -> tuple[bool, str]:
     """Return (allowed, reason). `reason` is the string we log in warn
     mode so operators can grep `AUTH_WARN: ... reason=missing-token` and
     triage clients during migration.
@@ -180,9 +270,9 @@ def _check_auth(request: Request, tier: Tier) -> tuple[bool, str]:
     admin = _admin_token()
     if tier == "family":
         # Either token grants family access (admin is a superset).
-        if family and presented == family:
+        if tokens_equal(presented, family):
             return True, "valid-family"
-        if admin and presented == admin:
+        if tokens_equal(presented, admin):
             return True, "valid-family"
         return False, "wrong-token"
     if tier == "admin":
@@ -190,9 +280,9 @@ def _check_auth(request: Request, tier: Tier) -> tuple[bool, str]:
         # REACHY_ADMIN_TOKEN is unset, _admin_token() returns the family
         # token, so a single-token deployment still works — that's the
         # "one shared token, two roles" default.
-        if admin and presented == admin:
+        if tokens_equal(presented, admin):
             return True, "valid-admin"
-        if family and presented == family:
+        if tokens_equal(presented, family):
             # Family token presented for admin route while a *separate*
             # admin token is configured. Distinct reason so operators
             # spot the tier escalation attempt in the logs.
@@ -266,6 +356,30 @@ def require_tier(tier: Tier) -> Callable:
     # OpenAPI schema's `security` block (if we ever wire one up).
     _dep.__name__ = f"require_tier_{tier}"
     return _dep
+
+
+async def authorize_websocket(ws, tier: Tier = "family") -> bool:
+    """Issue #56 (C3): auth for WebSocket routes (FastAPI's ``Request``
+    dependency does not apply to ``@app.websocket``). Call BEFORE
+    ``ws.accept()``; on failure in enforce mode the handshake is closed with
+    1008 (policy violation) and False is returned. Browsers send the auth
+    cookie on a same-origin WS handshake; scripts may pass ``?token=`` or a
+    bearer header."""
+    mode = _current_mode()
+    if mode == "off":
+        return True
+    allowed, reason = _check_auth(ws, tier)
+    if allowed:
+        return True
+    if mode == "warn":
+        log.warning("AUTH_WARN: would_have_blocked %s WS %s tier=%s reason=%s",
+                    _client_host(ws) or "?", ws.url.path, tier, reason)
+        return True
+    try:
+        await ws.close(code=1008)
+    except Exception:
+        pass
+    return False
 
 
 # ---------- startup safety: refuse to start if exposed + no token --------

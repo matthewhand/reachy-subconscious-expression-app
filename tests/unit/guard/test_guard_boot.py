@@ -1,6 +1,7 @@
-"""On-boot mode — tri-state (sleep/awake/guard), persistent single-word file.
+"""On-boot mode — disabled/sleep/statue/awake/guard, persistent single-word
+file.
 
-Default ``awake``. Legacy boolean on/off files migrate transparently on read.
+Default ``statue`` (issue #48). Legacy boolean on/off files migrate transparently on read.
 ``enabled()``/``set_enabled()`` are kept as a guard-only back-compat shim.
 """
 
@@ -18,12 +19,15 @@ def _isolate(tmp_path, monkeypatch):
 
 # ---- tri-state mode() / set_mode() -----------------------------------------
 
-def test_default_mode_is_disabled_when_missing():
-    # Safe default: a fresh boot is silent + deaf until the operator chooses.
-    assert boot.mode() == "disabled"
+def test_default_mode_is_statue_when_missing():
+    # Issue #48: a fresh boot stands still and waits for a wave / wake-word
+    # (no auto chat).
+    assert boot.mode() == "statue"
+    assert boot.DEFAULT_MODE == "statue"
+    assert "statue" in boot.VALID_MODES
 
 
-@pytest.mark.parametrize("m", ["disabled", "sleep", "awake", "guard"])
+@pytest.mark.parametrize("m", ["disabled", "sleep", "statue", "awake", "guard"])
 def test_set_mode_roundtrip(m):
     boot.set_mode(m)
     assert boot.mode() == m
@@ -40,8 +44,13 @@ def test_set_mode_rejects_unknown():
         boot.set_mode("banana")
 
 
-def test_garbage_file_is_default_disabled():
+def test_garbage_file_is_default_statue():
     boot.GUARD_ON_BOOT_FILE.write_text("banana")
+    assert boot.mode() == "statue"
+
+
+def test_explicit_disabled_stays_disabled():
+    boot.GUARD_ON_BOOT_FILE.write_text("disabled")
     assert boot.mode() == "disabled"
 
 
@@ -74,16 +83,23 @@ def test_default_enabled_off_when_missing():
 def test_enabled_is_guard_mode():
     boot.set_mode("guard")
     assert boot.enabled() is True
-    for m in ("awake", "sleep", "disabled"):
+    for m in ("awake", "sleep", "statue", "disabled"):
         boot.set_mode(m)
         assert boot.enabled() is False
 
 
-def test_set_enabled_maps_to_guard_and_awake():
+def test_set_enabled_maps_to_guard_and_default():
+    """Issue #56 (C14): off returns to the default (statue), not awake."""
     boot.set_enabled(True)
     assert boot.mode() == "guard"
     assert boot.GUARD_ON_BOOT_FILE.read_text().strip() == "guard"
     boot.set_enabled(False)
-    assert boot.mode() == "awake"
-    assert boot.GUARD_ON_BOOT_FILE.read_text().strip() == "awake"
+    assert boot.mode() == boot.DEFAULT_MODE == "statue"
+    assert boot.GUARD_ON_BOOT_FILE.read_text().strip() == "statue"
     assert boot.enabled() is False
+
+
+def test_set_enabled_false_keeps_a_non_guard_mode():
+    boot.set_mode("sleep")
+    boot.set_enabled(False)
+    assert boot.mode() == "sleep"

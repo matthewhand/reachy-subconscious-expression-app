@@ -827,3 +827,146 @@ def test_simulate_wake_proceeds_when_lock_probe_raises(tmp_path, monkeypatch):
                            arg="okay_nabu")
 
     assert called == [("okay_nabu", 1.0)]
+
+
+# ---- 8. armed realtime test: hey_mycroft at normal sensitivity ----------
+#
+# The button/arm path still sleeps and waits for hey_mycroft. The post-sleep
+# low-sensitivity window (and the 10 s lockout) made that model undetectable.
+# While the one-shot arm is live, hey_mycroft uses the base cutoff; other
+# models keep the curve. After disarm / expiry the curve is restored.
+
+
+@pytest.fixture
+def armed_realtime_env(tmp_path, monkeypatch):
+    from reachy_subconscious_expression_app.conversation import realtime_guard as rg
+    monkeypatch.setenv("REACHY_RT_LEDGER_FILE", str(tmp_path / "budget.json"))
+    monkeypatch.setenv("REACHY_RT_ARM_FILE", str(tmp_path / "arm.json"))
+    pf = tmp_path / "pipes.json"
+    pf.write_text('{"hey_mycroft": {"conversation": "openai", '
+                  '"realtime_model": "gpt-realtime-mini"}}')
+    monkeypatch.setenv("REACHY_WAKE_PIPELINE_FILE", str(pf))
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    monkeypatch.setenv("REACHY_OPENAI_REALTIME_KEY", "sk-test-realtime")
+    rg._reset_for_tests()
+    yield rg
+    rg._reset_for_tests()
+
+
+def test_hey_mycroft_fires_at_base_cutoff_in_plateau_while_armed(
+        monkeypatch, frozen_clock, armed_realtime_env):
+    """Near-threshold hey_mycroft (fires at base, not at raised cutoff) must
+    wake during the post-sleep plateau while the realtime test is armed."""
+    rg = armed_realtime_env
+    rg.arm(source="webui")
+    fired: list[tuple[str, float]] = []
+    listener = WakeWordListener(
+        ["okay_nabu", "hey_mycroft"],
+        on_detected=lambda name, score: fired.append((name, score)),
+    )
+    nabu = _FakeMicroDetector(prob=NEAR_THRESHOLD_PROB, probability_cutoff=BASE_CUTOFF)
+    myc = _FakeMicroDetector(prob=NEAR_THRESHOLD_PROB, probability_cutoff=BASE_CUTOFF)
+    listener.on_sleep(now=T0)
+    frozen_clock[0] = LOCKOUT_END + DEFAULT_LOWSENS_S / 2.0
+    _run_loop_with_fake_audio(
+        listener, {"okay_nabu": nabu, "hey_mycroft": myc}, monkeypatch, n_frames=4,
+    )
+    assert any(name == "hey_mycroft" for name, _ in fired), (
+        f"armed hey_mycroft must fire at normal sensitivity in the plateau, got {fired}"
+    )
+    assert all(name != "okay_nabu" for name, _ in fired), (
+        f"okay_nabu must keep the raised cutoff while armed, got {fired}"
+    )
+    assert myc.probability_cutoff == pytest.approx(BASE_CUTOFF)
+    assert nabu.probability_cutoff > NEAR_THRESHOLD_PROB
+
+
+def test_hey_mycroft_still_suppressed_in_plateau_when_not_armed(
+        monkeypatch, frozen_clock, armed_realtime_env):
+    fired: list[tuple[str, float]] = []
+    listener = WakeWordListener(
+        "hey_mycroft",
+        on_detected=lambda name, score: fired.append((name, score)),
+    )
+    myc = _FakeMicroDetector(prob=NEAR_THRESHOLD_PROB, probability_cutoff=BASE_CUTOFF)
+    listener.on_sleep(now=T0)
+    frozen_clock[0] = LOCKOUT_END + DEFAULT_LOWSENS_S / 2.0
+    _run_loop_with_fake_audio(
+        listener, {"hey_mycroft": myc}, monkeypatch, n_frames=4,
+    )
+    assert fired == [], (
+        f"unarmed hey_mycroft must keep the post-sleep raised cutoff, got {fired}"
+    )
+
+
+def test_hey_mycroft_lockout_lifted_only_while_armed(
+        monkeypatch, frozen_clock, armed_realtime_env):
+    """The 10 s hard lockout is also lifted for hey_mycroft during the arm
+    window so the button path is startable immediately after sleep."""
+    rg = armed_realtime_env
+    rg.arm(source="webui")
+    fired: list[tuple[str, float]] = []
+    listener = WakeWordListener(
+        ["okay_nabu", "hey_mycroft"],
+        on_detected=lambda name, score: fired.append((name, score)),
+    )
+    nabu = _FakeMicroDetector(prob=0.99, probability_cutoff=BASE_CUTOFF)
+    myc = _FakeMicroDetector(prob=0.99, probability_cutoff=BASE_CUTOFF)
+    listener.on_sleep(now=T0)
+    frozen_clock[0] = T0 + 5.0  # inside lockout
+    _run_loop_with_fake_audio(
+        listener, {"okay_nabu": nabu, "hey_mycroft": myc}, monkeypatch, n_frames=4,
+    )
+    assert any(name == "hey_mycroft" for name, _ in fired), (
+        f"armed hey_mycroft must be detectable during lockout, got {fired}"
+    )
+    assert all(name != "okay_nabu" for name, _ in fired), (
+        f"okay_nabu must stay lockout-suppressed, got {fired}"
+    )
+
+
+def test_hey_mycroft_curve_restored_after_disarm(
+        monkeypatch, frozen_clock, armed_realtime_env):
+    rg = armed_realtime_env
+    rg.arm(source="webui")
+    rg.disarm()
+    fired: list[tuple[str, float]] = []
+    listener = WakeWordListener(
+        "hey_mycroft",
+        on_detected=lambda name, score: fired.append((name, score)),
+    )
+    myc = _FakeMicroDetector(prob=NEAR_THRESHOLD_PROB, probability_cutoff=BASE_CUTOFF)
+    listener.on_sleep(now=T0)
+    frozen_clock[0] = LOCKOUT_END + DEFAULT_LOWSENS_S / 2.0
+    _run_loop_with_fake_audio(
+        listener, {"hey_mycroft": myc}, monkeypatch, n_frames=4,
+    )
+    assert fired == [], (
+        f"after disarm hey_mycroft must use the raised cutoff again, got {fired}"
+    )
+
+
+def test_simulate_wake_hey_mycroft_proceeds_during_lockout_when_armed(
+        tmp_path, monkeypatch, armed_realtime_env):
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+    from reachy_subconscious_expression_app.core.queue import DesiresQueue
+    from reachy_subconscious_expression_app.subconscious.state_machine import (
+        State, StateMachine,
+    )
+    rg = armed_realtime_env
+    rg.arm(source="webui")
+    g = Guardian(
+        state=StateMachine(initial=State.SLEEPING),
+        queue=DesiresQueue(path=tmp_path / "d.jsonl"),
+        conscious=_RecordingHook(),
+    )
+    g._stop_subconscious = lambda: None
+    g._spawn_subconscious = lambda: None
+    g._listener = _FakeListener(wake_locked=True)
+    called: list[tuple[str, float]] = []
+    monkeypatch.setattr(
+        g, "_on_wake_event", lambda name, score: called.append((name, score)),
+    )
+    g._handle_request_verb(live_contracts.VERB_SIMULATE_WAKE, "ui",
+                           arg="hey_mycroft")
+    assert called == [("hey_mycroft", 1.0)]

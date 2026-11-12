@@ -133,18 +133,25 @@ def test_llm_health_route_returns_snapshot(monkeypatch):
 
 def test_configured_probes_local_endpoint(monkeypatch):
     monkeypatch.setenv("CONVERSATION_BACKEND", "local")
-    monkeypatch.setenv("LOCAL_LLM_URL", "http://10.0.0.30:8000/v1")
+    monkeypatch.setenv("LOCAL_LLM_URL", "http://llm.example:8000/v1")
     monkeypatch.setenv("LOCAL_LLM_MODEL", "qwen3.8-27b")
 
     cfg = _ORIGINAL_CONFIGURED()
     assert cfg["configured"] is True
     assert cfg["is_local"] is True
     assert cfg["backend"] == "local"
-    assert cfg["base_url"] == "http://10.0.0.30:8000/v1"
+    assert cfg["base_url"] == "http://llm.example:8000/v1"
     assert cfg["model"] == "qwen3.8-27b"
 
 
-def test_configured_probes_cloud_endpoint(monkeypatch):
+def test_configured_probes_cloud_endpoint(monkeypatch, tmp_path):
+    from reachy_subconscious_expression_app.core import processing_scope as ps
+    from reachy_subconscious_expression_app.core import user_settings as us
+    monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    ps.set_scope("cloud")
     monkeypatch.delenv("CONVERSATION_BACKEND", raising=False)
     monkeypatch.delenv("LOCAL_LLM_URL", raising=False)
     monkeypatch.delenv("OPENAI_BASE_URL", raising=False)

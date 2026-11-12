@@ -381,14 +381,13 @@ def test_wake_tab_select_follows_the_live_map(client):
 
 # ---- the alexa-arming verdict (M61 worker's audit finding) ------------------
 
-def test_alexa_is_deliberately_armed_as_the_guard_action_word():
-    """VERDICT (M64): arming IS intended — M86 deliberately added alexa to
-    DEFAULT_WAKE_MODELS as the guard-toggle ACTION word (commit 26bf2be),
-    the live robot runs on these defaults (no armed-set file, no env
-    override) and guard mode is in real use. The stale claim was the
-    OVERVIEW copy, written at M26.1 when alexa really was left out."""
+def test_alexa_is_not_in_the_idle_cpu_default_set():
+    """Issue #111: default armed set is okay_nabu only. Guard (alexa) stays
+    selectable via the Wake Words tab, wake_words user setting, or
+    REACHY_WAKE_WORDS — it is no longer loaded on every Statue idle."""
     assert GUARD_WAKE_MODEL == "alexa"
-    assert GUARD_WAKE_MODEL in DEFAULT_WAKE_MODELS
+    assert GUARD_WAKE_MODEL not in DEFAULT_WAKE_MODELS
+    assert DEFAULT_WAKE_MODELS == ["okay_nabu"]
 
 
 def test_overview_copy_matches_the_alexa_reality(client, monkeypatch):

@@ -123,9 +123,11 @@ def test_antennas_only_goto_kwargs_omits_head_and_body():
     pose["head_yaw"] = 9.0
     pose["body_yaw"] = 15.0
     kw = antennas_only_goto_kwargs(pose, duration=0.4)
-    assert set(kw.keys()) == {"antennas", "duration"}
+    # Issue #54: body_yaw=None is explicit (SDK default 0.0 re-centres the
+    # torso); still no head.
+    assert set(kw.keys()) == {"antennas", "duration", "body_yaw"}
+    assert kw["body_yaw"] is None
     assert "head" not in kw
-    assert "body_yaw" not in kw
     assert kw["duration"] == 0.4
     assert len(kw["antennas"]) == 2
 

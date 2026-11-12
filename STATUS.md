@@ -1,24 +1,22 @@
 # STATUS
 
-Last updated: 2026-09-16
+Last updated: 2026-08-27
 
 ## Live deploy
 
 | Service | Role |
 |---------|------|
 | `reachy-subconscious-guardian` | Folded app: motors, conv, wake, lifecycle |
-| `reachy-subconscious-webui` | Sidecar dashboard HTTP `:8082` + HTTPS `:8083` (self-signed; browser mic needs HTTPS). `:8443` is the Reachy Mini daemon. |
+| `reachy-subconscious-webui` | Sidecar dashboard `:8082` |
 
 | Git | State |
 |-----|--------|
-| Branch | **`master`** (in sync with `github/master`). |
+| Branch | **`fix/token-burn-27aug`** (cut from master). Token-burn tip `f2c9f88` plus local ports (hf_token refuse-sk-, catalog honesty). |
 | Remote | `github` → private `matthewhand/reachy-subconscious-expression-app` |
 | Auth | Working (`gh` HTTPS credential helper) |
-| Conversation | **`CONVERSATION_BACKEND=local`** — Whisper STT + LiteLLM `qwen3.8-27b` + Breeze streaming TTS (`breeze-stream` on audio.cpp-hub `:18080`). |
-| TTS hub | One instance: `breeze-stream` (`mode=streaming`). Offline `breeze` was stopped (two copies OOM a GTX 1080). Alias `breeze`/`breeze-tts` → `breeze-stream`. |
-| Tools | Vendor `core_tools.ALL_TOOLS` is the one registry. `conversation.tool_catalog` snapshots it for both HF realtime and the local chat-completions loop. |
-| Open PR | `#9` `fix/token-burn-27aug` still open and **diverged** from master (detect overlay / antenna / puppet / wakeword-off-while-chat). Do not merge unless asked. |
-| Docs | This file is the live snapshot. `fix/token-burn-27aug` is **not** the live branch. |
+| Tip (committed) | `37c127b` LiteLLM base_url required; `f2c9f88` HF realtime uses HF_TOKEN only. Suite ~3,798 collected — green is **on-device only**, not hermetic off-robot. |
+| Working tree | Honesty + reject-sk- ports on this branch (do not merge GitHub PR #2/#3; they were review/port sources). |
+| GitHub | `github/fix/token-burn-27aug` was `f2c9f88`. `github/master` is a different line. Do not merge PRs unless asked. |
 
 ## Operator WebUI (truthful IA)
 
@@ -38,10 +36,11 @@ Last updated: 2026-09-16
 
 ## Recent milestones
 
-### 2026-09-16 — Streaming Breeze + shared tool catalog
-- Local pipeline TTS prefers `stream_format=audio` PCM, then SSE `speech.audio.delta`, then complete WAV.
-- Hub model id is `breeze-stream`. Chat and announce aliases map legacy `breeze` names.
-- `tool_catalog` + `chat_tools` restored: one snapshot of `ALL_TOOLS` for realtime specs, chat-completions specs, and dispatch. ConvManager snapshots after session install; local pipeline runs tool-call rounds then speaks.
+### 2026-10-05 — Wave to chat + boot into Statue (issue #48)
+- **Boots into Statue** (new default boot mode `statue`): motors up and still, **no chat on boot**, no idle animations or idle→sleep. Camera wave detector running and wake-word armed. A wave or a wake-word greets and starts chat; when the chat ends (hang-up or the conv stops) Mini goes back to Statue. `awake` keeps the old auto-chat boot (`GET/POST /boot_mode`). The WebUI Statue pad also enters this waiting Statue.
+- A person waving at the camera (wrist above shoulder, swinging side to side) while Mini is awake-idle (Statue or after a hang-up) makes Mini wave back with its greeting and start a chat — like a wake-word summon. Never in Sleep / Guard / e-stop / mid-chat.
+- Settings → Behaviour → **Wave to chat** (default ON; cooldown 30 s, also after a chat ends so a goodbye wave doesn't restart it; "waves needed" 2). Read live.
+- Pose pass is `yolov8n-pose` at imgsz 256 (~0.5 s/frame on the CM4): one sample every 1.5 s, back-to-back only while a hand is raised. **Needs `yolov8n-pose.pt` on disk** (`$REACHY_POSE_WEIGHTS`, repo root, `~/reachy-boot`, or `~/.cache/ultralytics`); without it the feature logs once and stays inert — no runtime download.
 
 ### 2026-08-14 — Leave Sleep looking ahead
 - Exiting Sleep (Active / Guard / Puppet) stands Mini upright, facing forward (SDK home, yaw 0). Not the chin-down cradle, not the 20° wake-up roll. Avatar rises the same way.
@@ -117,16 +116,16 @@ Last updated: 2026-09-16
 | Item | Status |
 |------|--------|
 | Voice Phase 3 (chat/announce parity) | **WIP banner stays** |
-| Local conversation on-robot | Backend is local; guardian must be running the current tree (`breeze-stream` + PCM client). Confirm `/transcript` after a real spoken turn. |
-| Vision LLM deep-pass | Look-at uses YOLO-World on disk if present. Vision LLM URL may be set in env; do not claim deep-pass is product-on. |
+| Conversation actually speaking | HF realtime session.update has been aborting startup; hook now retries/restarts. LiteLLM classify is **401** (invalid proxy token). Transcript stays empty until a session is live |
+| Vision LLM deep-pass | **OFF** — look-at does not require it |
 | `wake_word_armed` while LISTENING | **By design** — wake-word is Sleep-only. Not a leftover deaf-toggle bug |
 | `/guard/latest_capture` | Gallery; can be hours stale. Not “now” |
-| PR #9 token-burn HUD/motor fixes | Open, diverged from master |
+| WebUI makeover publish | **Not pushed.** Don’t wow-publish yet |
 | USER_GUIDE full prose rewrite | Banner + glance-first sweep done 2026-08-13 |
 
 ## Blocked
 
-Nothing git-blocked on master (matches `github/master`). Do not merge PR #9 / draft Cursor PRs unless asked.
+GitHub still behind. **Not pushed** (Matthew did not ask).
 
 ## Docs operators should trust first
 

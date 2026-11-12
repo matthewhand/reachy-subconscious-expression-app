@@ -29,23 +29,6 @@ def test_root_redirects_to_operating_mode(client):
 
 # ---- M75 — global top-bar quick actions (live on EVERY page via base.html) --
 
-@pytest.mark.parametrize("path", ["/glance", "/signals", "/settings"])
-def test_http_pages_offer_https_upgrade_and_mic_gate(client, path):
-    """LAN HTTP is not a secure context. Markup always ships the HTTPS nav
-    chip + banner + getUserMedia stub; CSS/JS reveal them only when
-    !window.isSecureContext (localhost HTTP stays quiet)."""
-    r = client.get(path)
-    assert r.status_code == 200
-    assert 'data-testid="https-upgrade-link"' in r.text
-    assert 'data-testid="https-upgrade-banner"' in r.text
-    assert "self-signed certificate" in r.text
-    assert "data-https-port=" in r.text
-    assert "reachyBrowserMicAllowed" in r.text
-    assert "getUserMedia = blockGum" in r.text
-    assert "Browser microphone is" in r.text
-    assert ":8083/" in r.text or "data-https-port=\"8083\"" in r.text
-
-
 @pytest.mark.parametrize("path", ["/glance", "/signals", "/voice", "/wake_words"])
 def test_topbar_terminate_motors_present_on_every_page(client, path):
     """The e-stop must be one click away no matter which tab you're on — it
@@ -1064,7 +1047,7 @@ def test_simulate_text_system_role(client, _sim_inject_isolation):
     """role=system is honoured (passive note path preserved)."""
     import json
     r = client.post("/simulate/text",
-                    data={"text": "ambient note", "role": "system"})
+                    data={"text": "ambient note here", "role": "system"})
     assert r.status_code == 200
     assert r.json()["role"] == "system"
     obj = json.loads(_sim_inject_isolation.read_text().splitlines()[0])
@@ -1698,9 +1681,7 @@ def test_simple_kiosk_refined(client):
     assert 'data-testid="dock-wake-toggle"' not in glance
     assert 'data-testid="dock-announce-toggle"' in glance
     assert 'data-testid="dock-volume-slider"' in glance
-    assert 'data-testid="dock-sfx-toggle"' not in glance
-    assert 'data-testid="dock-sfx-menu"' not in glance
-    assert 'data-testid="toggle-sfx"' in glance
+    assert 'data-testid="dock-sfx-toggle"' in glance
     assert 'data-testid="sensor-spec"' in glance
     assert 'data-testid="sensor-vol"' in glance
     assert 'data-testid="sleep-wakeup-toggle"' not in glance
@@ -1747,8 +1728,7 @@ def test_simple_kiosk_refined(client):
     assert ".r3d-panel--poster:not(.r3d-panel--hud) canvas#reachy-3d" in css
 
     chat = gm[gm.find("chatLive()"): gm.find("lifecycleConfirmed()")]
-    assert "c.session_id" in chat
-    assert "c.alive" not in chat
+    assert "c.alive" in chat
     assert "session_id" in chat
     assert "s === 'listening'" not in chat
     assert 'data-testid="simple-primary-active"' in glance
@@ -1816,13 +1796,6 @@ def test_simple_kiosk_refined(client):
     assert 'html[data-overlay-wakeup="off"]' not in css
     assert 'html[data-overlay-puppet="off"]' in css
     assert 'html[data-compact="on"]' in css
-    assert 'data-viewport' in base
-    assert 'MQ_PHONE' in base
-    assert 'html[data-viewport="phone"]' in css
-    assert "scroll-snap-type: x mandatory" in css
-    assert 'data-testid="kiosk-swipe-dots"' in glance
-    assert "kiosk_swipe.js" in glance
-    assert 'data-viewport="phone"]' in css and ".pane-edge" in css
     assert 'data-overlay-focus="wakeup"' not in css
     assert 'data-overlay-focus="puppet"' in css
     assert 'data-overlay-focus="guard"' in css
