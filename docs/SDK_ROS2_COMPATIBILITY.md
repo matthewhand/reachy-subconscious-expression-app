@@ -33,8 +33,9 @@ The test host was x86-64 with Python 3.12. Both runs used NumPy 2.5.4,
 SciPy 1.18.1, aiohttp 3.14.5, websockets 15.0.1 and host PyGObject 3.48.2.
 The 1.8.4 baseline passed with FastAPI 0.127.1 and Starlette 0.50.0,
 within the wheel's Starlette range. The 1.14.0 run used FastAPI 0.139.0,
-Starlette 1.3.1 and ONNX Runtime 1.27.0. This was a targeted import and
-test matrix. Both wheels declare PyGObject at most 3.46.
+Starlette 1.3.1 and ONNX Runtime 1.27.0. These targeted import and test runs used Ubuntu-Max's system
+PyGObject, which exceeds both wheels' 3.46 upper bound. The runs do not
+validate a supported dependency installation.
 
 The actual ARM64 dependency solve, native GStreamer/ALSA/WebRTC media,
 physical joint calibration and daemon LAN authentication still need
