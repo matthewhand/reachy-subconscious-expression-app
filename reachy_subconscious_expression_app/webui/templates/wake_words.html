@@ -4,22 +4,18 @@
 
 <section>
   <h2>Wake words</h2>
-  <p class="muted">Bundled on-device wake-word models (engine configurable via selector above: pymicro_wakeword TFLite or pyopen_wakeword ONNX). The guardian's listener loads every Listening model simultaneously and any of them can wake the robot.</p>
-  <p class="muted">
-    Toggle Listening on/off per word, pick default, choose engine. Per-model detection thresholds are
-    shown for reference only — they are display-only estimates (higher = stricter/less sensitive) and are
-    not editable or stored yet; the model defaults apply.
-    The saveable control is the armed listening set: saves persist to the file-backed set (<code>~/.local/state/reachy/wake-armed.json</code>) and the running guardian reloads the
-    listener live (typically &lt;2&nbsp;s, no restart).
-    Precedence for the listening set: this page's saved set
-    &gt; the <code>REACHY_WAKE_MODELS</code> env var &gt; the built-in default set.
-    Library pref saved with it. Current listening source: <code data-testid="wake-armed-source">{{ armed_source }}</code>.
-    <code>stop</code> is always loaded as the stop-word, never toggleable.
-  </p>
-  <p class="muted" style="font-size:12px" data-testid="wake-route-legend">
-    Not every word opens chat. Some words are actions (Guard toggle, Help announce), not chat —
-    others route to a chat persona (or HA assist). Full per-word routing is in the table below.
-  </p>
+  <details class="wake-help">
+    <summary>How listening and routing work</summary>
+    <p class="muted" data-testid="wake-route-legend">
+      Listening words are loaded together. Each word can open a chat persona
+      or run an action such as Guard or Help. The stop word is always loaded.
+    </p>
+    <p class="muted">
+      Saving the listening set replaces the environment and built-in defaults.
+      The guardian applies it on its next poll. Thresholds use model defaults.
+      Current source <code data-testid="wake-armed-source">{{ armed_source }}</code>.
+    </p>
+  </details>
 </section>
 
 <!-- M67 — interactive listening-set editor. State lives in this Alpine component
@@ -116,8 +112,8 @@
 
   <!-- Library / backend choice (configurable) -->
   <div style="margin: 8px 0; font-size:12px">
-    <label style="margin-right:8px">Wakeword engine:</label>
-    <select :value="library" @change="changeLibrary($event)"
+    <label for="wake-engine" style="margin-right:8px">Wakeword engine:</label>
+    <select id="wake-engine" :value="library" @change="changeLibrary($event)"
             title="pymicro (TFLite, efficient) vs pyopen (ONNX, higher accuracy)">
       {% for lib in supported_libraries %}
       <option value="{{ lib }}" {% if lib == current_library %}selected{% endif %}>{{ lib }} ({{ 'default, Pi-friendly' if lib == 'microWakeWord' else 'higher accuracy, more CPU' }})</option>
@@ -126,16 +122,16 @@
     <span class="muted" style="font-size:10px">Affects which models can be used (per-model type in JSON must match or be compatible).</span>
   </div>
 
-  <div class="scroll-x">
-  <table class="wake-words">
-    <thead>
-      <tr><th>Listening?</th><th>Default</th><th>Wake word</th><th>Persona</th><th>What it does</th><th>Library</th><th>Threshold</th><th>Status</th></tr>
+  <div class="scroll-x wake-words-scroll">
+  <table class="wake-words" role="table" aria-label="Wake word models">
+    <thead role="rowgroup">
+      <tr role="row"><th scope="col">Listening?</th><th scope="col">Default</th><th scope="col">Wake word</th><th scope="col">Persona</th><th scope="col">What it does</th><th scope="col">Library</th><th scope="col">Threshold</th><th scope="col">Status</th></tr>
     </thead>
-    <tbody>
+    <tbody role="rowgroup">
       {% for w in words %}
-        <tr :class="isArmed('{{ w.name }}') ? 'selected' : ''"
+        <tr role="row" :class="isArmed('{{ w.name }}') ? 'selected' : ''"
             class="{{ 'stop-word' if w.is_stop else '' }}">
-          <td>
+          <td role="cell" class="wake-word-arm"><span class="wake-card-label">Listening</span>
             {% if w.is_stop or w.broken %}
               <input type="checkbox" disabled data-testid="wake-toggle-{{ w.name }}"
                      aria-label="Arm {{ w.name }}">
@@ -146,7 +142,7 @@
                      aria-label="Arm {{ w.name }}">
             {% endif %}
           </td>
-          <td>
+          <td role="cell" class="wake-word-default"><span class="wake-card-label">Default</span>
             {% if w.is_stop or w.broken %}
               <input type="radio" name="default_wake" disabled
                      data-testid="wake-default-{{ w.name }}"
@@ -160,8 +156,8 @@
                      aria-label="Make {{ w.name }} default">
             {% endif %}
           </td>
-          <td><code>{{ w.name }}</code></td>
-          <td data-testid="wake-persona-{{ w.name }}">
+          <td role="cell" class="wake-word-name"><strong><code>{{ w.name }}</code></strong></td>
+          <td role="cell" data-testid="wake-persona-{{ w.name }}"><span class="wake-card-label">Persona</span>
             {% set persona = wake_to_persona.get(w.name) %}
             {% if persona %}
               <span>{{ persona.name }}</span>{% if persona.archived %}
@@ -171,8 +167,9 @@
               <span class="muted">—</span>
             {% endif %}
           </td>
-          <td class="muted" style="font-size:12px"
+          <td role="cell" class="muted" style="font-size:12px"
               x-data="{modeMsg: '', modeOk: null}">
+            <span class="wake-card-label">Route</span>
             {% if w.name in modes %}
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <select data-testid="wake-mode-{{ w.name }}"
@@ -208,14 +205,16 @@
               {{ w.mode }}
             {% endif %}
           </td>
-          <td>{{ w.library }}</td>
-          <td>
+          <td role="cell"><span class="wake-card-label">Engine</span>{{ w.library }}</td>
+          <td role="cell">
+            <span class="wake-card-label">Threshold</span>
             {# Read-only until armed_set persists thresholds into the listener. #}
             <code class="muted" data-testid="wake-threshold-{{ w.name }}"
                   title="Not editable yet — model default / sleep curve only. Save does not store thresholds.">0.98</code>
             <div class="muted" style="font-size:10px">not stored</div>
           </td>
-          <td>
+          <td role="cell">
+            <span class="wake-card-label">Status</span>
             {% if w.broken %}
               {{ state_badge('error', 'broken — cannot listen', testid='wake-broken-badge') }}
             {% elif w.is_stop %}
@@ -227,7 +226,7 @@
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="8" class="muted">No wake-word models found in <code>reachy_subconscious_expression_app/wakewords/models/</code>. Check that the bundle shipped with the install.</td></tr>
+        <tr role="row"><td role="cell" colspan="8" class="muted">No wake-word models found in <code>reachy_subconscious_expression_app/wakewords/models/</code>. Check that the bundle shipped with the install.</td></tr>
       {% endfor %}
     </tbody>
   </table>

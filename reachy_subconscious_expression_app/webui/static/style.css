@@ -4868,3 +4868,65 @@ body[data-in-settings="true"] main :is(input[type="checkbox"], input[type="radio
     content: none;
   }
 }
+
+.wake-card-label {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  body[data-in-settings="true"] .page-essay {
+    display: none;
+  }
+  .wake-words-scroll {
+    overflow: visible;
+  }
+  .wake-words {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    overflow: visible;
+  }
+  .wake-words thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .wake-words tbody {
+    display: grid;
+    gap: 12px;
+  }
+  .wake-words tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .wake-words tbody td {
+    display: block;
+    grid-column: 1 / -1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .wake-words tbody .wake-word-name {
+    grid-row: 1;
+  }
+  .wake-words tbody :is(.wake-word-arm, .wake-word-default) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    grid-column: auto;
+  }
+  #wake-engine,
+  .wake-words select {
+    max-width: 100%;
+  }
+  .wake-card-label {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+}

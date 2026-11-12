@@ -16,7 +16,7 @@ is disabled.
 
 The header buttons, links and slider use hit areas of at least 44 × 44 CSS
 pixels. Settings form controls, including the checkbox and radio inputs,
-also use at least 44 × 44 CSS pixels.
+also use at least 44 × 44 CSS pixels. On phones, Wake Words uses cards\nwith listening, default, route and status controls. The Save listening set\nbutton applies to the whole list. Wider screens use the same form in a table.
 
 Run the Glance viewport and touch checks with Playwright and Chromium.
 
