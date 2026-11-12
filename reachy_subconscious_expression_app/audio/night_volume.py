@@ -42,6 +42,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from ..core import mode_history
 from ..core.state_paths import persistent_path as _persistent_path
 from .volume import VolumeController
 
@@ -449,6 +450,7 @@ class NightVolumeScheduler:
                 return "dim-failed"   # retry next tick; don't record phase
             state["applied_phase"] = "night"
             _write_state_file(state)
+            mode_history.policy("cap", True, volume_pct=cfg["volume_pct"])
             log.info("night-volume: dimmed to %d%% (day level was %s)",
                      cfg["volume_pct"], state.get("pre_night_volume"))
             self._maybe_request_sleep(state)
@@ -467,7 +469,8 @@ class NightVolumeScheduler:
             restore = day_restore_percent(state.get("pre_night_volume"))
             if self._sfx_master_muted():
                 # Keep speakers at 0%; rewrite mute-all latch so unmute → day %.
-                self._rewrite_sfx_latch(restore)
+                if self._rewrite_sfx_latch(restore):
+                    mode_history.policy("cap", False)
                 state["applied_phase"] = "day"
                 _write_state_file(state)
                 log.info(
@@ -480,6 +483,7 @@ class NightVolumeScheduler:
                 return "restore-failed"
             state["applied_phase"] = "day"
             _write_state_file(state)
+            mode_history.policy("cap", False)
             log.info("night-volume: restored day level %d%%", restore)
             return "restored"
 
@@ -497,6 +501,7 @@ class NightVolumeScheduler:
                     return slept or "noop"
                 ok = self._ctl.set_percent(target)
                 if ok:
+                    mode_history.policy("cap", True, volume_pct=target)
                     log.info(
                         "night-volume: re-dimmed to %d%% (was %s, chat not active)",
                         target, cur,

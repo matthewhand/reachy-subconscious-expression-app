@@ -4917,3 +4917,25 @@ body[data-in-settings="true"] main :is(input[type="checkbox"], input[type="radio
     font-size: 12px;
   }
 }
+
+/* Glance operating mode history */
+.mode-history { margin: 12px 0; min-width: 0; }
+.mode-history summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 12px 8px;
+  font-weight: 600;
+  box-sizing: border-box;
+}
+.mode-history p,
+.mode-history ol { margin: 8px; }
+.mode-history ol { padding-inline-start: 24px; font-size: 0.875rem; }
+.mode-history svg { display: block; width: 100%; min-width: 0; }
+.mode-history__axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.75rem;
+  padding: 0 8px;
+}
+.mode-history__lane { margin: 6px 8px; font-size: 0.8125rem; }
+.mode-history__lane svg { height: 12px; margin-block-start: 4px; }

@@ -159,72 +159,42 @@ function expressLive(cat) {
       if (el) el.innerText = text;
       await this.playTts();
     },
-    _schedFmt(m) {
-      const n = ((Number(m) % 1440) + 1440) % 1440;
-      const h = Math.floor(n / 60);
-      const min = n % 60;
-      return (h < 10 ? '0' : '') + h + ':' + (min < 10 ? '0' : '') + min;
-    },
-    _schedLabel(k) {
-      if (k === 'sleep') return 'Sleep';
-      if (k === 'quiet') return 'Quiet';
-      if (k === 'guard') return 'Guard';
-      return k || '';
-    },
-    loadScheduleSummary() {
-      const DAY = 1440;
-      let raw = null;
+    async loadScheduleSummary() {
+      if (document.hidden) return;
       try {
-        raw = JSON.parse(localStorage.getItem('reachy-schedule.v1')
-          || localStorage.getItem('lab.rhythm.v1') || 'null');
-      } catch (e) { raw = null; }
-      const src = (raw && typeof raw === 'object') ? raw : {
-        sleep: [{ start: 1320, end: 1440 }, { start: 0, end: 420 }],
-        quiet: [{ start: 780, end: 840 }],
-        guard: [],
-      };
-      const bands = [];
-      ['sleep', 'quiet', 'guard'].forEach((k) => {
-        (Array.isArray(src[k]) ? src[k] : []).forEach((s, i) => {
-          const a = Number(s && s.start);
-          const b = Number(s && s.end);
-          if (!isFinite(a) || !isFinite(b) || b <= a) return;
-          bands.push({
-            id: k + '-' + i + '-' + a,
-            key: k, start: a, end: b,
-            left: (a / DAY) * 100,
-            width: ((b - a) / DAY) * 100,
-          });
-        });
-      });
-      this.scheduleBands = bands;
-      const d = new Date();
-      const now = d.getHours() * 60 + d.getMinutes();
-      this.scheduleNowPct = (now / DAY) * 100;
-      let cur = null;
-      ['guard', 'quiet', 'sleep'].forEach((k) => {
-        if (cur) return;
-        bands.forEach((b) => {
-          if (!cur && b.key === k && b.start <= now && now < b.end) cur = b;
-        });
-      });
-      this.scheduleNow = cur
-        ? ('Now: ' + this._schedLabel(cur.key) + ' until ' + this._schedFmt(cur.end))
-        : 'Now: no window';
-      let next = null;
-      bands.forEach((b) => {
-        if (b.start > now && (!next || b.start < next.start)) next = b;
-      });
-      if (!next) {
-        bands.forEach((b) => {
-          if (!next || b.start < next.start) next = b;
-        });
-        this.scheduleNext = next
-          ? ('Next: ' + this._schedLabel(next.key) + ' ' + this._schedFmt(next.start) + ' (tomorrow)')
-          : '';
-      } else {
-        this.scheduleNext = 'Next: ' + this._schedLabel(next.key)
-          + ' at ' + this._schedFmt(next.start);
+        const response = await this._fetch('/night_volume');
+        if (!response.ok) throw new Error('Schedule unavailable');
+        const schedule = await response.json();
+        const minutes = text => {
+          if (typeof text !== 'string' || !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(text)) return NaN;
+          const [hour, minute] = text.split(':').map(Number);
+          return hour * 60 + minute;
+        };
+        const start = minutes(schedule.start);
+        const end = minutes(schedule.end);
+        const d = new Date();
+        const now = d.getHours() * 60 + d.getMinutes();
+        this.scheduleNowPct = now / 14.4;
+        if (!schedule.enabled || start === end) {
+          this.scheduleBands = [];
+          this.scheduleNow = schedule.enabled ? 'No quiet-hours window' : 'Quiet-hours schedule is off';
+          this.scheduleNext = '';
+          return;
+        }
+        if (!Number.isFinite(start) || !Number.isFinite(end)) throw new Error('Invalid schedule');
+        const windows = start < end ? [[start, end]] : [[start, 1440], [0, end]];
+        this.scheduleBands = windows.filter(([a, b]) => b > a).map(([a, b]) => ({
+          id: 'quiet-' + a, key: 'quiet', left: a / 14.4, width: (b - a) / 14.4,
+        }));
+        const isQuiet = schedule.phase ? schedule.phase === 'night'
+          : windows.some(([a, b]) => a <= now && now < b);
+        this.scheduleNow = isQuiet ? 'Sleep (quiet) scheduled until ' + schedule.end
+          : 'Sleep (quiet) scheduled from ' + schedule.start;
+        this.scheduleNext = 'Night volume cap ' + schedule.volume_pct + '%';
+      } catch (_) {
+        this.scheduleBands = [];
+        this.scheduleNow = 'Quiet-hours schedule unavailable';
+        this.scheduleNext = '';
       }
     },
     jointGroupStart(j, idx) {
@@ -933,7 +903,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       this.connectJointsWs();
       this.loadScheduleSummary();
       if (this._schedTimer) clearInterval(this._schedTimer);
-      this._schedTimer = setInterval(() => this.loadScheduleSummary(), 30000);
+      this._schedTimer = setInterval(() => this.loadScheduleSummary(), 60000);
       // Dirty listening-set: warn on full page leave (mode tabs use selectMode confirm).
       this._wakeBeforeUnload = (e) => {
         if (!this.wakeDirty) return;

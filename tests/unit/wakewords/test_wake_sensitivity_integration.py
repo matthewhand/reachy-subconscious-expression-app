@@ -636,9 +636,13 @@ class _FakeListener:
 
 
 @pytest.fixture
-def fake_guardian(tmp_path):
+def fake_guardian(tmp_path, monkeypatch):
     """A Guardian with subconscious spawn/stop stubbed and a fake listener
     injected, so sleep()/wake() run their real bodies without a robot."""
+    from reachy_subconscious_expression_app.behaviours import listening
+    monkeypatch.setattr(listening, "LISTENING_FILE", tmp_path / "listening")
+    monkeypatch.setattr(listening, "suspend_for_conversation", lambda: None)
+    monkeypatch.setattr(listening, "restore_after_conversation", lambda: None)
     g = Guardian(
         state=StateMachine(initial=State.IDLE),
         queue=DesiresQueue(path=tmp_path / "desires.jsonl"),
@@ -740,7 +744,7 @@ def test_simulate_wake_suppressed_during_hard_lockout(tmp_path, monkeypatch, cap
 
     called: list[tuple[str, float]] = []
     monkeypatch.setattr(
-        g, "_on_wake_event", lambda name, score: called.append((name, score)),
+        g, "_on_wake_event", lambda name, score, **kwargs: called.append((name, score)),
     )
 
     with caplog.at_level("INFO"):
@@ -766,7 +770,7 @@ def test_simulate_wake_proceeds_when_not_locked(tmp_path, monkeypatch):
 
     called: list[tuple[str, float]] = []
     monkeypatch.setattr(
-        g, "_on_wake_event", lambda name, score: called.append((name, score)),
+        g, "_on_wake_event", lambda name, score, **kwargs: called.append((name, score)),
     )
 
     g._handle_request_verb(live_contracts.VERB_SIMULATE_WAKE, "ui",
@@ -792,7 +796,7 @@ def test_simulate_wake_proceeds_when_no_listener(tmp_path, monkeypatch):
 
     called: list[tuple[str, float]] = []
     monkeypatch.setattr(
-        g, "_on_wake_event", lambda name, score: called.append((name, score)),
+        g, "_on_wake_event", lambda name, score, **kwargs: called.append((name, score)),
     )
 
     g._handle_request_verb(live_contracts.VERB_SIMULATE_WAKE, "ui",
@@ -820,7 +824,7 @@ def test_simulate_wake_proceeds_when_lock_probe_raises(tmp_path, monkeypatch):
 
     called: list[tuple[str, float]] = []
     monkeypatch.setattr(
-        g, "_on_wake_event", lambda name, score: called.append((name, score)),
+        g, "_on_wake_event", lambda name, score, **kwargs: called.append((name, score)),
     )
 
     g._handle_request_verb(live_contracts.VERB_SIMULATE_WAKE, "ui",
@@ -965,7 +969,7 @@ def test_simulate_wake_hey_mycroft_proceeds_during_lockout_when_armed(
     g._listener = _FakeListener(wake_locked=True)
     called: list[tuple[str, float]] = []
     monkeypatch.setattr(
-        g, "_on_wake_event", lambda name, score: called.append((name, score)),
+        g, "_on_wake_event", lambda name, score, **kwargs: called.append((name, score)),
     )
     g._handle_request_verb(live_contracts.VERB_SIMULATE_WAKE, "ui",
                            arg="hey_mycroft")
