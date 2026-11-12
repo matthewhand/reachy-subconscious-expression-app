@@ -49,7 +49,10 @@ def register(app) -> None:
         since_s: int = Query(mode_history.WINDOW_S, ge=1, le=mode_history.WINDOW_S),
         limit: int = Query(mode_history.MAX_EVENTS, ge=1, le=mode_history.MAX_EVENTS),
     ) -> JSONResponse:
-        """Recorded operating modes, quiet lock, volume cap and wake detections."""
+        """Recorded operating modes, quiet lock, volume cap and wake detections.
+
+        FastAPI runs this synchronous read in its worker pool.
+        """
         status = night_volume.status()
         payload = mode_history.read(since_s=since_s, limit=limit)
         payload["schedule"] = {key: status[key] for key in ("enabled", "start", "end", "volume_pct")}

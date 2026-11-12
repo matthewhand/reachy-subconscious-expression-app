@@ -85,13 +85,14 @@ def _read(file: Path) -> list[dict]:
 
 
 def _record(kind: str, fields: dict, *, ts: float | None = None) -> bool:
-    ts = time.time() if ts is None else ts
-    if not _valid_number(ts):
+    now = time.time()
+    ts = now if ts is None else ts
+    if not _valid_number(ts) or not now - RETENTION_S <= ts <= now:
         return False
     try:
         file = path()
         with live_contracts._flock_ctx(file):
-            rows = [row for row in _read(file) if row["ts"] >= ts - RETENTION_S]
+            rows = [row for row in _read(file) if now - RETENTION_S <= row["ts"] <= now]
             if kind != "wake":
                 previous = next((row for row in reversed(rows)
                                  if row["kind"] == kind and row["ts"] <= ts), {})
@@ -140,6 +141,8 @@ def policy(kind: str, active: bool, *, volume_pct: int | None = None, ts: float 
 def read(*, now: float | None = None, since_s: int = WINDOW_S, limit: int = MAX_EVENTS) -> dict:
     now = time.time() if now is None else now
     since = now - since_s
+    # Writers replace the whole file atomically. An open descriptor sees
+    # a complete old or new snapshot and does not wait for the writer lock.
     try:
         rows = _read(path())
     except OSError:

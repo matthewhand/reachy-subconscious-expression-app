@@ -1,9 +1,19 @@
 """The Glance history keeps validated observations inside its disk and time bounds."""
 import json
 
+import pytest
+
 from reachy_subconscious_expression_app.core import mode_history as history
 
 NOW = 1_800_000_000
+
+
+
+@pytest.fixture(autouse=True)
+def history_clock(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(history, "time", SimpleNamespace(time=lambda: NOW + 6))
 
 
 def test_unchanged_mode_and_policy_do_not_append():
@@ -55,3 +65,8 @@ def test_future_and_private_fields_are_not_returned():
     assert history.read(now=NOW, since_s=100)["events"] == [
         {"kind": "wake", "source": "wake_word", "ts": NOW},
     ]
+
+
+def test_very_old_event_cannot_extend_retention():
+    assert not history.mode("sleep", "boot", ts=NOW - history.RETENTION_S - 1)
+    assert not history.path().exists()

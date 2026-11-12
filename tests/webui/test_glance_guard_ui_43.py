@@ -104,7 +104,7 @@ def test_glance_guard_blacklist_chip(browser, glance_url, w, h):
         pg.wait_for_function(
             """() => {
               const e = document.querySelector('[data-testid=guard-label-blacklist]');
-              return e && /suppressed:\\s*\\w/.test((e.textContent||'').toLowerCase());
+              return e && /suppressed:.*\\bcat\\b/.test((e.textContent||'').toLowerCase());
             }""",
             timeout=4000)
         assert "suppressed:" in chip.inner_text().lower()
