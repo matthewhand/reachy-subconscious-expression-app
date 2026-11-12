@@ -14,10 +14,14 @@ Cam shows **Waiting for a camera frame…** for missing, stale or unreadable
 frames and refreshes automatically. **Stream off** appears when the webcam
 is disabled.
 
+The header buttons, links and slider use hit areas of at least 44 × 44 CSS
+pixels. Settings form controls, including the checkbox and radio inputs,
+also use at least 44 × 44 CSS pixels.
+
 Run the Glance viewport and touch checks with Playwright and Chromium.
 
 ```bash
-python -m pytest tests/webui/test_glance_phone.py
+python -m pytest tests/webui/test_glance_phone.py tests/webui/test_settings_touch.py
 ```
 
 The test server uses synthetic state and bundled images. Physical browser
