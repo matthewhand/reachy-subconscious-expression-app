@@ -733,6 +733,7 @@ class _StateGuardian(BaseModel):
     updated_at: float | None = None
     guard_mode_engaged: bool = False
     sleep_locked: bool = False
+    timed_sleep_remaining_s: int | None = None
     motor_estop: bool = False
     # How the robot last left SLEEPING (noise / wake_word / wave / web_ui /
     # schedule / boot). None when never woken this run or the file is old.
@@ -1037,6 +1038,10 @@ def _state_guardian() -> dict:
         return out
     state = snap.get("state")
     armed = snap.get("wake_word_armed")
+    timed_remaining = None
+    if state == "SLEEPING" and snap.get("sleep_locked") is True:
+        from ..behaviours import timed_sleep
+        timed_remaining = timed_sleep.remaining_seconds()
     return {
         "online": True,
         "liveness": liveness,
@@ -1048,6 +1053,7 @@ def _state_guardian() -> dict:
         "guard_mode_engaged": bool(snap.get("guard_mode_engaged") is True),
         # Sleep lock (docs/SLEEP_LOCK.md): asleep until a deliberate wake.
         "sleep_locked": bool(snap.get("sleep_locked") is True),
+        "timed_sleep_remaining_s": timed_remaining,
         # Issue #54: operator e-stop latch (cleared only by enable_motors).
         "motor_estop": bool(snap.get("motor_estop") is True),
         "wake_origin": (str(snap["wake_origin"])

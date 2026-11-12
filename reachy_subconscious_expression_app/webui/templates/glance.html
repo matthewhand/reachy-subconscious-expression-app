@@ -179,6 +179,8 @@
         <p class="meta text-meta" data-testid="sleep-locked-badge" x-show="sleepLocked" x-cloak
            title="Wake words and waves won't wake it while locked. Say a wake word, then 'unlock sleep', or tap Active.">
           &#128274; Sleep locked — say a wake word, then 'unlock sleep', or tap Active</p>
+        <p class="meta text-meta" data-testid="timed-sleep-remaining"
+           x-show="timedSleepRemaining !== null" x-cloak x-text="timedSleepLabel()"></p>
         <p class="simple-primary" data-testid="simple-primary-sleep"
            x-text="sleepWakeBlockedText() || ('asleep — say ' + wakeArmedPhrase() + ' or tap Active')">asleep — say a wake word or tap Active</p>
 

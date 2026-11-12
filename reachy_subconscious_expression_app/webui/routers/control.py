@@ -26,15 +26,21 @@ from pathlib import Path
 
 from fastapi import Form, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # NOTE: three dots — live_contracts is a top-level module of the app package
 # (reachy_subconscious_expression_app.live_contracts), the SAME module object
 # server.py imports as ``from ..core import live_contracts``. Routers live one
 # package deeper (webui.routers), hence ``...``.
 
-from ...behaviours import camera_stream
+from ...behaviours import camera_stream, sleep_lock, timed_sleep
 from ...core import live_contracts
+
+class _TimedSleepBody(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    duration_s: int = Field(strict=True, ge=1, le=timed_sleep.MAX_DURATION_S)
+
 
 # Glance webcam overlay ? Haar-only detector (no YOLO in the WebUI process).
 _overlay_det_lock = threading.Lock()
@@ -280,6 +286,18 @@ def register(app) -> None:
         except Exception as e:
             log.exception("sleep request failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+    @app.post("/sleep/timed", tags=["control"], dependencies=_FAMILY, status_code=202)
+    async def request_timed_sleep(body: _TimedSleepBody) -> JSONResponse:
+        """Queue a validated timed sleep for the guardian to apply."""
+        seconds = body.duration_s
+        if not sleep_lock.enabled():
+            return JSONResponse({"ok": False, "error": "sleep locking is disabled"}, status_code=409)
+        if not live_contracts.write_guardian_request(live_contracts.VERB_SLEEP_FOR, arg=str(seconds)):
+            return JSONResponse({"ok": False, "error": "guardian request could not be queued"}, status_code=500)
+        return JSONResponse({
+            "ok": True, "action": "sleep_for", "status": "queued", "duration_s": seconds,
+        }, status_code=202)
 
     # ---------- M59.4 / M59.5 — e-stop control verbs -------------------------
     #

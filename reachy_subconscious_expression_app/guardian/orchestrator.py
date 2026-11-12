@@ -54,7 +54,7 @@ from ..subconscious.state_machine import State, StateMachine
 from ..tts import wake_cache as _wake_cache
 from ..audio.volume import VolumeController
 from ..audio.sleep_amp import SleepAmp
-from ..behaviours import estop_latch, sleep_lock
+from ..behaviours import estop_latch, sleep_lock, timed_sleep
 from ..core import daemon_motors
 from ..wakewords import armed_set as wake_armed_set
 from ..wakewords import gating as wake_gating
@@ -1207,7 +1207,9 @@ class Guardian:
         """Deliberate wake / unlock: clear the lock. Returns True iff a lock
         was removed (callers republish state + re-arm when still asleep)."""
         try:
-            return bool(sleep_lock.unlock(reason=reason))
+            regular = sleep_lock.unlock(reason=reason)
+            timed = timed_sleep.clear()
+            return bool(regular or timed)
         except Exception:
             log.debug("sleep-lock clear failed (non-fatal)", exc_info=True)
             return False
@@ -1242,24 +1244,50 @@ class Guardian:
         Cheap: an env read + a stat per tick. Best-effort; never raises into
         the supervisor loop.
         """
-        if self._stop.is_set():
+        if self._stop.is_set() or not sleep_lock.is_regular_locked():
             return
-        try:
-            if sleep_lock.scope() != sleep_lock.SCOPE_SCHEDULED:
-                return
-            if not sleep_lock.is_locked() or sleep_lock.scheduler_locks():
-                return
-        except Exception:
-            log.debug("scheduled sleep-lock probe failed (non-fatal)",
-                      exc_info=True)
-            return
-        log.info("sleep lock: quiet window ended — releasing (wake words "
-                 "work again)")
         with self._lifecycle_lock:
-            self._clear_sleep_lock("schedule:window-ended")
-        if self.state.current == State.SLEEPING:
-            self._arm_wake_word()
-            self._publish_state()
+            if (sleep_lock.scope() != sleep_lock.SCOPE_SCHEDULED
+                    or sleep_lock.scheduler_locks()
+                    or not sleep_lock.unlock("schedule:window-ended")):
+                return
+            if self.state.current == State.SLEEPING:
+                self._arm_wake_word()
+                self._publish_state()
+
+    def _preserve_quiet_sleep_lock(self) -> bool:
+        """Apply the quiet lock before releasing a timed lease in its window."""
+        from ..audio import night_volume
+        return (self.state.current != State.SLEEPING
+                or sleep_lock.is_regular_locked()
+                or sleep_lock.scope() != sleep_lock.SCOPE_SCHEDULED
+                or not night_volume.should_sleep_locked_now()
+                or sleep_lock.lock("schedule:timed-sleep-expired"))
+
+    def _reconcile_timed_sleep(self) -> None:
+        if self._stop.is_set() or not sleep_lock.enabled() or not timed_sleep.is_armed():
+            return
+        with self._lifecycle_lock:
+            if timed_sleep.reconcile(self._preserve_quiet_sleep_lock):
+                if self.state.current == State.SLEEPING:
+                    self._arm_wake_word()
+                self._publish_state()
+
+    def _sleep_for(self, seconds: int) -> bool:
+        with self._lifecycle_lock:
+            if not sleep_lock.enabled() or not timed_sleep.arm(seconds):
+                return False
+            # Persist before teardown so a crash during sleep still boots safe.
+            # Drop the timer on a handled failure that leaves the guardian awake.
+            try:
+                if not self.sleep(reason="request:timed", lock=False):
+                    return False
+                self._arm_wake_word()
+                self._publish_state()
+                return True
+            finally:
+                if self.state.current != State.SLEEPING:
+                    timed_sleep.clear()
 
     def _idle_sleep_s(self) -> float:
         """Idle seconds before auto-Sleep: the voice-settable user setting
@@ -2315,7 +2343,7 @@ class Guardian:
                     live_contracts.clear_camera_frame()
                 # Sleep lock (docs/SLEEP_LOCK.md): an explicit sleep while
                 # already asleep still (re-)locks.
-                if lock is not False and not sleep_lock.is_locked():
+                if lock is not False and not sleep_lock.is_regular_locked():
                     self._set_sleep_lock(reason)
                     if sleep_lock.is_locked():
                         self._arm_wake_word()  # honours pause-listener knob
@@ -4568,6 +4596,7 @@ class Guardian:
                 # morning. Runs in EVERY state (the lock only matters while
                 # SLEEPING, but it is cheap and stat-based).
                 try:
+                    self._reconcile_timed_sleep()
                     self._reconcile_scheduled_sleep_lock()
                 except Exception:
                     log.debug("scheduled sleep-lock reconcile failed",
@@ -5993,7 +6022,9 @@ class Guardian:
         SLEEPING (no subconscious, no motor energise, no boot chat) and
         torquing off whatever the daemon energised on its own start."""
         try:
-            locked = sleep_lock.is_locked()
+            had_timer = sleep_lock.enabled() and timed_sleep.is_armed()
+            # Expiry during downtime still boots asleep for this restart.
+            locked = had_timer or sleep_lock.is_locked()
             if not locked:
                 from ..audio import night_volume
                 if night_volume.should_sleep_locked_now():
@@ -6013,6 +6044,8 @@ class Guardian:
         # — after a reboot a locked robot used to sit in SLEEPING holding
         # torque (motor whine). Torque off now (never energise).
         self._boot_torque_off("boot:sleep_locked")
+        if had_timer:
+            timed_sleep.reconcile(self._preserve_quiet_sleep_lock)
         log.info("boot: sleep lock set — staying asleep with torque off "
                  "until a deliberate wake")
         return True
@@ -7530,7 +7563,11 @@ class Guardian:
                              *, arg: str | None = None) -> None:
         """Dispatch a single control verb. Never raises (caller is the loop)."""
         try:
-            if action == live_contracts.VERB_SLEEP:
+            if action == live_contracts.VERB_SLEEP_FOR:
+                seconds = timed_sleep.parse_duration(arg)
+                if seconds is None or not self._sleep_for(seconds):
+                    log.warning("timed sleep request refused")
+            elif action == live_contracts.VERB_SLEEP:
                 # Issue #62 — ``sleep:plain`` (voice default) does NOT set the
                 # sleep lock; ``sleep:lock`` ("lock sleep") does; a bare
                 # ``sleep`` (WebUI Sleep button) keeps locking as before.
