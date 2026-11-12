@@ -12,8 +12,8 @@ import json
 import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from http.client import HTTPException
 from typing import Any, Mapping
-from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import (
     HTTPRedirectHandler, ProxyHandler, Request, build_opener,
@@ -29,6 +29,7 @@ JOINT_NAMES = (
     "left_antenna", "right_antenna",
 )
 _MAX_RESPONSE_BYTES = 32_768
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _STOCK_DAEMON_MDNS_HOST = "reachy-mini" + ".local"
 
 
@@ -42,13 +43,20 @@ class JointObservation:
     stamp_nanosec: int
 
 
+class StaleTelemetry(ValueError):
+    """A source timestamp is too old, unexpectedly ahead, or already seen."""
+
+
 def _joint_tuple(value: object, *, field: str, size: int) -> tuple[float, ...]:
     if not isinstance(value, (list, tuple)) or len(value) != size:
         raise ValueError(f"{field} must contain {size} joint positions")
     if any(isinstance(v, bool) or not isinstance(v, (float, int))
            for v in value):
         raise ValueError(f"{field} contains a non-numeric joint position")
-    numbers = tuple(float(v) for v in value)
+    try:
+        numbers = tuple(float(v) for v in value)
+    except OverflowError as exc:
+        raise ValueError(f"{field} contains an out-of-range joint position") from exc
     if any(not math.isfinite(v) for v in numbers):
         raise ValueError(f"{field} contains a non-finite joint position")
     return numbers
@@ -86,16 +94,18 @@ def parse_full_state(
         raise ValueError("telemetry freshness limit out of range")
     age = (current - stamp).total_seconds()
     if age > max_age_s or age < -0.5:
-        raise ValueError("state telemetry stale or unexpectedly future-dated")
+        raise StaleTelemetry("state telemetry stale or unexpectedly future-dated")
 
     head = _joint_tuple(payload.get("head_joints"), field="head_joints", size=7)
     antennas = _joint_tuple(
         payload.get("antennas_position"), field="antennas_position", size=2,
     )
-    utc = stamp.astimezone(timezone.utc)
-    seconds = int(utc.timestamp())
+    elapsed = stamp - _EPOCH
+    seconds = elapsed.days * 86_400 + elapsed.seconds
+    if not -(2**31) <= seconds < 2**31:
+        raise ValueError("state timestamp is outside the ROS Time range")
     return JointObservation(
-        JOINT_NAMES, head + antennas, seconds, utc.microsecond * 1_000,
+        JOINT_NAMES, head + antennas, seconds, elapsed.microseconds * 1_000,
     )
 
 
@@ -152,7 +162,10 @@ def fetch_full_state(
         raw = response.read(_MAX_RESPONSE_BYTES + 1)
     if len(raw) > _MAX_RESPONSE_BYTES:
         raise ValueError("daemon response exceeds the read-only size limit")
-    value = json.loads(raw)
+    try:
+        value = json.loads(raw)
+    except RecursionError as exc:
+        raise ValueError("daemon response is nested too deeply") from exc
     if not isinstance(value, dict):
         raise ValueError("daemon response must be a JSON object")
     return value
@@ -177,30 +190,47 @@ def main(argv: list[str] | None = None) -> None:
         parser.error(f"ROS 2 rclpy / sensor_msgs unavailable: {exc}")
 
     rclpy.init(args=None)
-    node = Node("reachy_mini_read_only_bridge")
-    publisher = node.create_publisher(JointState, "/reachy_mini/joint_states", 10)
-
-    def publish_once() -> None:
-        try:
-            sample = parse_full_state(fetch_full_state(args.daemon_url))
-        except (ValueError, OSError, HTTPError, json.JSONDecodeError) as exc:
-            # Fail closed: no zero-valued 'current' positions on lost telemetry.
-            node.get_logger().warning("Read-only Reachy telemetry unavailable: %s" %
-                                      type(exc).__name__)
-            return
-        msg = JointState()
-        msg.header.stamp.sec = sample.stamp_sec
-        msg.header.stamp.nanosec = sample.stamp_nanosec
-        msg.name = list(sample.names)
-        msg.position = list(sample.positions)
-        publisher.publish(msg)
-
-    node.create_timer(args.period_s, publish_once)
+    node = None
     try:
+        node = Node("reachy_mini_read_only_bridge")
+        publisher = node.create_publisher(JointState, "/reachy_mini/joint_states", 10)
+        last_stamp: tuple[int, int] | None = None
+        last_failure = None
+
+        def publish_once() -> None:
+            nonlocal last_stamp, last_failure
+            try:
+                sample = parse_full_state(fetch_full_state(args.daemon_url))
+                stamp = (sample.stamp_sec, sample.stamp_nanosec)
+                if last_stamp is not None and stamp <= last_stamp:
+                    raise StaleTelemetry("duplicate or out-of-order source timestamp")
+            except StaleTelemetry:
+                if last_failure != "stale":
+                    node.get_logger().warning("Read-only Reachy telemetry stale")
+                last_failure = "stale"
+                return
+            except (ValueError, OSError, HTTPException):
+                if last_failure != "unavailable":
+                    node.get_logger().warning("Read-only Reachy telemetry unavailable")
+                last_failure = "unavailable"
+                return
+
+            msg = JointState()
+            msg.header.stamp.sec, msg.header.stamp.nanosec = stamp
+            msg.name = list(sample.names)
+            msg.position = list(sample.positions)
+            publisher.publish(msg)
+            last_stamp = stamp
+            last_failure = None
+
+        node.create_timer(args.period_s, publish_once)
         rclpy.spin(node)
     finally:
-        node.destroy_node()
-        rclpy.shutdown()
+        try:
+            if node is not None:
+                node.destroy_node()
+        finally:
+            rclpy.try_shutdown()
 
 
 if __name__ == "__main__":
