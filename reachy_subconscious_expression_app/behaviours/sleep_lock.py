@@ -60,6 +60,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.state_paths import persistent_path
+from . import timed_sleep
 
 log = logging.getLogger("sleep_lock")
 
@@ -149,7 +150,12 @@ def scheduler_locks() -> bool:
 
 
 def is_locked() -> bool:
-    """True iff the lock is set AND the behaviour is enabled. A stat failure
+    """Return whether the ordinary lock or the operator's timed lease is set."""
+    return is_regular_locked() or (enabled() and timed_sleep.is_armed())
+
+
+def is_regular_locked() -> bool:
+    """True iff the ordinary lock is set AND the behaviour is enabled. A stat failure
     reads as unlocked so a filesystem hiccup can never wedge a wake."""
     if not enabled():
         return False

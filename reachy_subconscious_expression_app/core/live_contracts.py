@@ -153,6 +153,7 @@ MAX_WAKE_EVENT_HISTORY_LINES = 500
 # Control verbs the WebUI may write and the guardian poll-loop consumes.
 # "sleep"/"wake" predate M59 (M8). M59 adds the two e-stop verbs.
 VERB_SLEEP = "sleep"
+VERB_SLEEP_FOR = "sleep_for"
 VERB_WAKE = "wake"
 VERB_KILL_MOTORS = "kill_motors"          # disable motors NOW, no goto_sleep animation
 VERB_TERMINATE_CONV = "terminate_conv"    # kill the conv LLM process, re-arm wakeword
@@ -195,7 +196,7 @@ VERB_HANDOFF_REALTIME = "handoff_realtime"
 # ``wake:rest`` and ``wake:motors_off`` dispatch to the same handler.
 VERB_STATUE_REST = "statue_rest"
 KNOWN_VERBS = frozenset(
-    {VERB_SLEEP, VERB_WAKE, VERB_KILL_MOTORS, VERB_TERMINATE_CONV,
+    {VERB_SLEEP, VERB_SLEEP_FOR, VERB_WAKE, VERB_KILL_MOTORS, VERB_TERMINATE_CONV,
      VERB_SIMULATE_WAKE, VERB_ENTER_GUARD, VERB_EXIT_GUARD,
      VERB_LOOK_AT, VERB_CAPTURE, VERB_SLEEP_UNLOCK,
      VERB_RESET_HEAD, VERB_NUDGE, VERB_ENABLE_MOTORS,

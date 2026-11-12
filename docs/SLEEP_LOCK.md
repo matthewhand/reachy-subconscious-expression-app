@@ -121,3 +121,42 @@ speech is ignored and the lock stays.
 Reachy stays silent while asleep, so a voice unlock gives no spoken
 confirmation; the web UI header/Sleep panel drop the lock notice, and the wake
 word works again.
+
+## Operator timed sleep
+
+Use the existing family control token to send JSON to POST /sleep/timed.
+A four-hour request uses {"duration_s": 14400}. The duration must be a
+whole number of seconds from 1 through 86400. The response is HTTP 202
+with status "queued". Glance shows remaining time only after the guardian
+reports fresh, locked SLEEPING state. The same value is available in
+/state as guardian.timed_sleep_remaining_s.
+
+The guardian writes the timed lease before running its normal sleep
+transition. A later timed request replaces the previous timer. The timed
+lease is independent of the normal quiet-hours lock. Ambient wake words,
+waves and sustained noise respect it. A deliberate wake or sleep unlock
+clears it through the existing control policy. The e-stop remains latched
+until the separate enable-motors action.
+
+The lease uses elapsed boot time within a Linux boot, including suspend.
+A guardian restart keeps the same deadline. After a reboot it recovers
+from the stored UTC deadline, capped at the remaining duration carried in
+the record, then returns to the elapsed boot clock. An incorrect wall
+clock at reboot can affect how much time remains. An unreadable lease
+stays locked until deliberate intervention.
+
+Expiry drops the timed lease while leaving the lifecycle asleep. It
+preserves any ordinary lock and establishes the current quiet-hours lock
+first if the window is active. It does not start a conversation or
+energize motors. If the deadline passed while the guardian was down, the
+first restart with that lease goes through the sleep-lock boot path.
+
+For a separately approved physical acceptance, verify timed sleep from
+daytime and across a quiet-hours boundary with injection disabled. Observe
+guard and conversation teardown, speaker silence, independent torque-off
+evidence, wake-word handling, restart recovery and the countdown on the
+operator's phone and desktop. Use a deliberate unlock to clear the lease
+without waking. Before rolling back the software, clear an active lease
+while the guardian is still running this version and verify the existing
+quiet-hours policy and motor state. A rollback must preserve the operator
+e-stop latch and use the normal approved deployment procedure.

@@ -864,6 +864,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     personaListErr: null,
     guardEngaged: false,
     sleepLocked: false,
+    timedSleepRemaining: null,
     // Issue #59 follow-up: live guardian e-stop / wake-word-armed, so the
     // Sleep panel never invites a wake word that cannot work.
     estopLatchedLive: false,
@@ -1342,6 +1343,8 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       if (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'sleep_locked')) {
         this.sleepLocked = !!st.guardian.sleep_locked;
       }
+      const remaining = st.guardian && st.guardian.timed_sleep_remaining_s;
+      this.timedSleepRemaining = Number.isFinite(remaining) && remaining > 0 ? remaining : null;
       if (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'motor_estop')) {
         this.estopLatchedLive = !!st.guardian.motor_estop;
       }
@@ -1535,6 +1538,14 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       if (this.sleepLocked) return 'asleep — locked';
       if (!this.wakeListening || this.wakeArmedLive === false) return 'asleep — silent until Active';
       return '';
+    },
+    timedSleepLabel() {
+      const seconds = this.timedSleepRemaining || 0;
+      const hours = Math.floor(seconds / 3600);
+      const minutes = Math.floor((seconds % 3600) / 60);
+      if (hours) return 'Timed sleep · ' + hours + ' h ' + minutes + ' min left';
+      if (minutes) return 'Timed sleep · ' + minutes + ' min left';
+      return 'Timed sleep · less than a minute left';
     },
     wakeArmedPhrase() {
       const w = this.wakeArmedSpoken();
