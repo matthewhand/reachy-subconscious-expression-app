@@ -280,14 +280,12 @@ with ⤢, and everything stays where you left it.</p>
   var ORDER_KEY = 'lab.deck.order.v1', BIG_KEY = 'lab.deck.big.v1';
   var OLD_ORDER = 'lab.deck.order', OLD_BIG = 'lab.deck.big';
   var DEFAULT = ['robot', 'motors', 'voice', 'chat', 'guard', 'words', 'media'];
-  var liveHydrated = false;
   var wakeDefault = null;
   var wakeLive = false;
   var modeBusy = false;
 
   function tiles() { return all('.board .tile'); }
   function setLiveChip(on) {
-    liveHydrated = !!on;
     var chip = $('#live-chip');
     chip.textContent = on ? 'live' : 'offline';
   }
@@ -516,6 +514,7 @@ with ⤢, and everything stays where you left it.</p>
           });
         });
       }
+      throw new Error('Unknown mode: ' + mode);
     });
 
     chain.then(function () {
@@ -556,6 +555,7 @@ with ⤢, and everything stays where you left it.</p>
         if (board.dataset.mode === 'guard') applyModeLocal('active');
         else refresh();
       }
+      stRobot.textContent = 'Guard request queued — waiting for guardian';
     }).catch(function (e) {
       stRobot.textContent = 'Guard failed — ' + String(e && e.message || e);
     }).then(function () { modeBusy = false; });
@@ -698,7 +698,7 @@ with ⤢, and everything stays where you left it.</p>
     var names = (available || []).filter(function (n) { return n && !skip[n]; });
     if (!names.length) return false;
     var wrap = $('#words-wrap');
-    wrap.innerHTML = '';
+    wrap.replaceChildren();
     wakeDefault = defaultName || (armed && armed[0]) || names[0];
     var armedSet = {};
     (armed || []).forEach(function (n) { armedSet[n] = true; });
@@ -709,7 +709,9 @@ with ⤢, and everything stays where you left it.</p>
       b.dataset.word = n;
       b.setAttribute('data-testid', 'lab-deck-word-' + n);
       b.setAttribute('aria-pressed', armedSet[n] ? 'true' : 'false');
-      b.innerHTML = '<span class="dot"></span>' + spoken(n);
+      var dot = document.createElement('span');
+      dot.className = 'dot';
+      b.append(dot, document.createTextNode(spoken(n)));
       bindWord(b);
       wrap.appendChild(b);
     });

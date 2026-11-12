@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 pytest.importorskip("playwright.sync_api")
 
 from playwright.sync_api import expect  # noqa: E402
-from reachy_subconscious_expression_app.core import live_contracts  # noqa: E402
+from reachy_subconscious_expression_app.core import live_contracts, motor_nudge, queue  # noqa: E402
 from reachy_subconscious_expression_app.expression import primitives  # noqa: E402
 from reachy_subconscious_expression_app.webui import server  # noqa: E402
 from reachy_subconscious_expression_app.webui.routers import express  # noqa: E402
@@ -25,7 +25,8 @@ ORIGIN = "http://127.0.0.1:18766"
 WRITE_CONTRACTS = {
     ("POST", "/sleep"), ("POST", "/wake"), ("POST", "/guard/enter"),
     ("POST", "/guard/exit"), ("POST", "/control/terminate_motors"),
-    ("POST", "/control/enable_motors"), ("POST", "/express/emotion/curious1"),
+    ("POST", "/control/enable_motors"), ("POST", "/control/reset_head"),
+    ("POST", "/express/emotion/curious1"),
     ("PUT", "/config/autosleep"), ("POST", "/night_volume"),
 }
 
@@ -33,6 +34,7 @@ WRITE_CONTRACTS = {
 @pytest.fixture
 def lab_browser(browser, monkeypatch):
     writes, commands, motions, external, errors = [], [], [], [], []
+    wake_words = ["okay_nabu"]
     monkeypatch.setenv("REACHY_AUTH_MODE", "off")
     def record_command(verb, arg=None):
         commands.append((verb, arg))
@@ -48,6 +50,8 @@ def lab_browser(browser, monkeypatch):
         return JSONResponse({"ok": True, "primitives": desire.primitives})
 
     monkeypatch.setattr(express, "_enqueue", record_motion)
+    monkeypatch.setattr(motor_nudge, "write_pose", lambda pose: True)
+    monkeypatch.setattr(queue.DesiresQueue, "enqueue", lambda _queue, desire: record_motion(desire))
     client = TestClient(server.app)
     contexts = []
 
@@ -81,7 +85,7 @@ def lab_browser(browser, monkeypatch):
                 route.fulfill(json={"volume_pct": 35})
                 return
             elif u.path == "/wake_words/armed":
-                route.fulfill(json={"available": ["okay_nabu"], "armed": ["okay_nabu"]})
+                route.fulfill(json={"available": wake_words, "armed": ["okay_nabu"]})
                 return
             elif u.path in ("/primitives", "/primitives/by_mood/curious"):
                 entry = {"name": "curious1", "kind": "emotion", "mood_category": "curious"}
@@ -95,11 +99,13 @@ def lab_browser(browser, monkeypatch):
             route.fulfill(status=response.status_code, headers=dict(response.headers), body=response.content)
 
         context.route("**/*", intercept)
+        before_navigation = len(writes)
         page.goto(ORIGIN + path, wait_until="networkidle")
-        assert not writes and not external
+        assert len(writes) == before_navigation and not external
         return page
 
-    yield SimpleNamespace(open=open_page, writes=writes, commands=commands, motions=motions, errors=errors)
+    yield SimpleNamespace(open=open_page, writes=writes, commands=commands,
+                          motions=motions, errors=errors, wake_words=wake_words)
     for context in contexts:
         context.close()
 
@@ -132,7 +138,7 @@ def test_deck_lifecycle_and_stop_require_confirmation(lab_browser):
         ("lab-deck-mode-sleep", "/sleep"), ("lab-deck-mode-active", "/wake"),
         ("lab-deck-mode-guard", "/guard/enter"), ("lab-deck-guard-arm", "/guard/exit"),
         ("lab-deck-estop", "/control/terminate_motors"), ("lab-deck-estop", "/control/enable_motors"),
-        ("lab-estop", "/control/terminate_motors"),
+        ("lab-deck-reset-head", "/control/reset_head"),
     ):
         control = page.get_by_test_id(testid)
         before = len(lab.writes)
@@ -144,7 +150,31 @@ def test_deck_lifecycle_and_stop_require_confirmation(lab_browser):
     assert parse_qs(wake) == {"reason": ["lab-deck"], "conversation": ["false"], "pad_view": ["statue"]}
     assert (live_contracts.VERB_WAKE, "statue") in lab.commands
     assert (live_contracts.VERB_ENABLE_MOTORS, None) in lab.commands
+    assert (live_contracts.VERB_RESET_HEAD, None) in lab.commands
+    assert lab.motions == ["neutral_pose"]
     assert not lab.errors
+
+
+def test_lab_header_stop_requires_confirmation(lab_browser):
+    lab = lab_browser
+    page = lab.open("/lab")
+    control = page.get_by_test_id("lab-estop")
+    _confirm(page, control, "/control/terminate_motors", accept=False)
+    assert not lab.writes
+    _confirm(page, control, "/control/terminate_motors", accept=True)
+    assert lab.commands == [(live_contracts.VERB_KILL_MOTORS, None)]
+    expect(page.get_by_test_id("lab-stop-status")).to_have_text("E-stop requested")
+    assert not lab.errors
+
+
+def test_deck_treats_wake_word_names_as_text(lab_browser):
+    lab = lab_browser
+    markup = "<img src=x onerror=alert(1)>"
+    lab.wake_words.append(markup)
+    page = lab.open("/lab/deck")
+    expect(page.get_by_role("button", name=markup, exact=True)).to_be_visible()
+    assert page.locator("#words-wrap img").count() == 0
+    assert not lab.writes and not lab.errors
 
 
 def test_moodpad_sends_selected_primitive_to_express(lab_browser):
