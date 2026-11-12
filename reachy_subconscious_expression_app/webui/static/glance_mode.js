@@ -1007,7 +1007,9 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         ov.set('modes', true, { auto: true });
       }
       else if (m === 'guard') ov.set('guard', true, { auto: true });
-      else if (m === 'active' && !dismiss && document.documentElement.dataset.demo !== 'on') {
+      else if (m === 'active' && !dismiss
+          && document.documentElement.dataset.demo !== 'on'
+          && document.documentElement.dataset.stage !== 'kiosk') {
         this.puppetToolsOpen = true;
         ov.set('puppet', true, { auto: true });
       }

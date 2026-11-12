@@ -1556,19 +1556,21 @@ html[data-camera-stream="off"] .glance-stage__poster {
   overflow: hidden;
   background: #07080c;
 }
-html[data-camera-stream="off"] .glance-camera::after {
-  content: "Stream off";
+.glance-camera-status {
   position: absolute;
   inset: 0;
   z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 12px;
+  text-align: center;
   color: var(--muted);
   pointer-events: none;
+}
+.glance-camera-status[hidden],
+.glance-stage__poster[hidden] {
+  display: none !important;
 }
 .view-slot {
   position: relative;
@@ -4688,42 +4690,72 @@ nav.subnav::-webkit-scrollbar, .mode-tabs::-webkit-scrollbar { display: none; } 
   color: var(--ok, #6ee7a8); border-color: color-mix(in srgb, var(--ok, #6ee7a8) 55%, var(--border));
 }
 
-/* Issue #66 — phone layout (<= 700px): the kiosk's side rail (148px at <=900px)
-   was narrower than the mode card's own controls, so the Sleep/Chat/Webcam
-   and Statue/Animated/Guard buttons were cut off. Stack instead: camera, then
-   the full-width mode card, then the sensor strip; the page scrolls. */
+.glance-phone-views { display: none; }
+
+/* Phone kiosk: scroll one full-width pane at a time. */
 @media (max-width: 700px) {
-  html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(140px, 26vh) auto auto;
-    grid-template-areas:
-      "camera"
-      "modes"
-      "sensors";
-    height: auto;
-    min-height: calc(100vh - 64px);
-    overflow: visible;
+  html[data-ui-density="simple"][data-stage="kiosk"] .glance-phone-views {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    padding: 8px 10px;
+    background: var(--bg);
   }
-  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
-    border-left: 0;
-    border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-    overflow: visible;
-    max-height: none;
+  html[data-ui-density="simple"][data-stage="kiosk"] .glance-phone-views .btn {
+    min-height: 44px;
+  }
+  .glance-phone-views [aria-current="true"] {
+    border-color: var(--accent);
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
+    grid-template-columns: repeat(3, 100%);
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "camera modes sensors";
+    gap: 0;
+    height: clamp(300px, 62dvh, 560px);
+    min-height: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage,
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card,
+  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
+    min-width: 0;
+    min-height: 0;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card,
+  html[data-compact="on"][data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .mode-card {
+    display: flex !important;
+    overflow: auto;
+    border: 0;
     padding: 10px 10px 18px;
   }
-  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar {
-    grid-template-columns: 96px minmax(0, 1fr);
-  }
-  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar .view-slot--side {
-    width: 96px; height: 96px; min-height: 96px; max-height: 96px;
+  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
+    display: grid !important;
+    overflow: auto;
   }
   html[data-ui-density="simple"][data-stage="kiosk"] .mode-card .btn {
-    min-width: 0;
+    min-width: 44px;
+    min-height: 44px;
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge { display: none !important; }
-  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip { min-width: 0; }
+  html[data-ui-density="simple"][data-stage="kiosk"] .glance-mode-pad .btn {
+    min-height: 52px;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage .pane-edge,
+  html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage .view-swap,
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar,
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-schedule,
+  html[data-ui-density="simple"][data-stage="kiosk"] .puppet-overlay,
+  html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="sleep-wake-pad"] {
+    display: none !important;
+  }
 }
 
 /* Issue #66 — phone header (<= 600px): two stacked rows (identity, then

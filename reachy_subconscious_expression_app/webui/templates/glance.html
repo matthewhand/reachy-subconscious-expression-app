@@ -18,6 +18,11 @@
 }
 </script>
 <section data-testid="operating-mode-page">
+  <nav class="glance-phone-views" aria-label="Glance views" data-testid="glance-phone-views">
+    <button type="button" class="btn" data-glance-view="camera" aria-controls="glance-camera-view" aria-current="true">Cam</button>
+    <button type="button" class="btn" data-glance-view="modes" aria-controls="glance-modes-view">Modes</button>
+    <button type="button" class="btn" data-glance-view="audio" aria-controls="glance-audio-view">Audio</button>
+  </nav>
   {% set _im = initial_mode if initial_mode is defined and initial_mode else 'active' %}
   {% set _pin = mode_pinned if mode_pinned is defined else false %}
   {# initial_live_mode: confirmed lifecycle only (null when guardian unknown) #}
@@ -39,7 +44,7 @@
       </div>
     </div>
 
-    <div class="mode-card" data-testid="mode-card"
+    <div id="glance-modes-view" class="mode-card" data-testid="mode-card"
          data-overlay-drag="modes"
          data-overlay-handle="[data-testid='modes-drag-handle']"
          title="Mode pane">
@@ -76,7 +81,7 @@
       </div>
     </div>
     <div style="margin-bottom: 24px; border-bottom: 1px solid var(--border); padding-bottom: 16px;">
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+      <div class="glance-mode-pad" style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
         <div style="grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
           <button type="button" class="btn" :class="modeHighlight('sleep') ? 'btn--primary' : ''" @click="selectMode('sleep')">
             Sleep
@@ -531,7 +536,7 @@
     {# Tips folded into unifiedStatus(); keep testid for back-compat, always hidden. #}
     <p class="muted mode-shell__consequence text-meta" data-testid="mode-consequence"
        hidden aria-hidden="true" x-show="false"></p>
-    <div class="glance-stage" data-testid="glance-stage">
+    <div id="glance-camera-view" class="glance-stage" data-testid="glance-stage">
       <div class="r3d-panel glance-stage__hero view-slot view-slot--main" data-view-slot="main" data-testid="r3d-panel">
         <button type="button" class="view-swap view-swap--main" data-testid="swap-main-view"
                 data-swap-main-view
@@ -547,6 +552,7 @@
         <div class="glance-camera" data-testid="glance-camera">
           <img class="glance-stage__poster" id="reachy-stage-poster"
                data-testid="glance-stage-poster" alt="">
+          <p class="glance-camera-status" data-testid="glance-camera-status" role="status" hidden></p>
           <svg class="glance-detect-overlay" id="reachy-detect-overlay"
                data-testid="reachy-detect-overlay" aria-hidden="true"></svg>
         </div>
@@ -579,7 +585,7 @@
         <span class="pane-edge__label">Audio</span>
       </button>
     </div>
-    <div class="sensor-strip" data-testid="sensor-strip">
+    <div id="glance-audio-view" class="sensor-strip" data-testid="sensor-strip">
       <div class="sensor-strip__dock" data-testid="sensor-dock">
         <div class="sensor-strip__dock-btns">
           <button type="button" class="btn topbar-audio-btn"
@@ -931,6 +937,7 @@
 <script type="module" src="/static/robot_3d.js"></script>
 <script defer src="/static/detect_overlay.js"></script>
 <script defer src="/static/glance_mode.js"></script>
+<script defer src="/static/glance_phone.js"></script>
 {% endblock %}
 
 

@@ -136,11 +136,22 @@ function posterEl() {
   return document.getElementById(POSTER_ID);
 }
 
+function showCameraStatus(text) {
+  const status = document.querySelector('[data-testid="glance-camera-status"]');
+  if (!status) return;
+  status.textContent = text;
+  status.hidden = !text;
+}
+
 function hidePoster() {
   const img = posterEl();
   if (!img) return;
+  img.onload = null;
+  img.onerror = null;
   img.hidden = true;
   img.classList.remove('glance-stage__poster--on');
+  showCameraStatus(!cameraStreamOn() ? 'Stream off'
+    : kioskHero() ? 'Waiting for a camera frame…' : '');
   // Drop src so the browser stops fetching /camera/latest.jpg.
   try { img.removeAttribute('src'); } catch (e) {}
   const panel = img.closest('.r3d-panel');
@@ -149,7 +160,13 @@ function hidePoster() {
 
 function showPoster(src) {
   const img = posterEl();
-  if (!img || !src) return;
+  if (!img) return;
+  if (!src) {
+    if (kioskHero()) hidePoster();
+    return;
+  }
+  img.onload = () => showCameraStatus('');
+  img.onerror = () => hidePoster();
   img.src = src;
   img.hidden = false;
   img.removeAttribute('hidden');
@@ -208,6 +225,9 @@ async function loadPosterSrc() {
       }
     }
   } catch (e) {}
+  // A missing or stale feed should look unavailable in the live camera view.
+  // The bundled pose and gallery fallback still serve the 3D preview layouts.
+  if (kioskHero()) return null;
   try {
     const r = await reachyFetch('/camera/latest.jpg', { method: 'GET' });
     if (r.ok) return tokenUrl(bust('/camera/latest.jpg'));
@@ -227,6 +247,13 @@ async function loadPosterSrc() {
 }
 
 let _posterPoll = null;
+let _posterRequest = 0;
+
+async function refreshKioskPoster() {
+  const request = ++_posterRequest;
+  const src = await loadPosterSrc();
+  if (request === _posterRequest && kioskHero() && cameraStreamOn()) showPoster(src);
+}
 
 function stopPosterPoll() {
   if (_posterPoll) {
@@ -243,11 +270,7 @@ function startPosterPoll() {
       hidePoster();
       return;
     }
-    loadPosterSrc().then((src) => {
-      if (!src || !cameraStreamOn()) return;
-      const img = posterEl();
-      if (img) showPoster(src);
-    }).catch(() => {});
+    refreshKioskPoster();
   }, 4000);
 }
 
@@ -266,12 +289,8 @@ function applyCameraStream() {
     return;
   }
   _streamApplied = true;
-  loadPosterSrc().then((src) => {
-    if (!cameraStreamOn() || !src) return;
-    showPoster(src);
-  }).catch(() => {
-    if (cameraStreamOn()) showPoster(tokenUrl(POSTER_POSE));
-  });
+  if (!posterEl()?.naturalWidth) showCameraStatus('Waiting for a camera frame…');
+  refreshKioskPoster();
   startPosterPoll();
 }
 
@@ -288,11 +307,11 @@ if (typeof document !== 'undefined') {
 }
 
 function armPosterFallback() {
-  if (kioskHero() && !cameraStreamOn()) {
-    hidePoster();
+  if (kioskHero()) {
+    applyCameraStream();
     return;
   }
-  const delay = kioskHero() ? 0 : POSTER_FALLBACK_MS;
+  const delay = POSTER_FALLBACK_MS;
   loadPosterSrc().then((src) => {
     const wait = delay;
     setTimeout(() => {
