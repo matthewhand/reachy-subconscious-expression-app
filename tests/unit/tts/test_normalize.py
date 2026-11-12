@@ -53,6 +53,23 @@ def test_set_config_rejects_bad_types():
     assert normalize.set_config(enabled=True, target="loud") is False
 
 
+def test_set_config_partial_keeps_other_key():
+    assert normalize.set_config(enabled=True, target=0.8) is True
+    assert normalize.set_config(target=0.6) is True          # enabled unchanged
+    assert normalize.config() == (True, 0.6)
+    assert normalize.set_config(enabled=False) is True       # target unchanged
+    assert normalize.config() == (False, 0.6)
+    assert json.loads(normalize.NORMALIZE_FILE.read_text()) == {
+        "enabled": False, "target": 0.6}
+
+
+def test_set_config_partial_still_validates_provided_target():
+    normalize.set_config(enabled=True, target=0.8)
+    assert normalize.set_config(target=1.5) is False
+    assert normalize.set_config(target="loud") is False
+    assert normalize.config() == (True, 0.8)                 # untouched
+
+
 def test_corrupt_file_falls_back_to_default():
     normalize.NORMALIZE_FILE.write_text("{not json")
     assert normalize.config() == (False, normalize.DEFAULT_TARGET)

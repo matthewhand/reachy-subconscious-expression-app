@@ -73,16 +73,17 @@ def idle_s() -> float:
     return _read()[1]
 
 
-def set_config(*, enabled: bool, idle_s: float) -> bool:
+def set_config(*, enabled: bool | None = None, idle_s: float | None = None) -> bool:
     """Persist the auto-sleep config (atomic). Returns success.
 
-    ``idle_s`` must be > 0. A bad request is rejected (False), leaving the
-    prior file untouched. The subconscious + guardian pick the change up on
-    their next read.
+    Omitted keys keep their current persisted value. ``idle_s`` must be > 0.
+    A bad request is rejected (False), leaving the prior file untouched. The
+    subconscious + guardian pick the change up on their next read.
     """
+    cur_enabled, cur_idle = _read()
     try:
-        en = bool(enabled)
-        idle = float(idle_s)
+        en = bool(enabled) if enabled is not None else cur_enabled
+        idle = float(idle_s) if idle_s is not None else cur_idle
     except (TypeError, ValueError):
         return False
     if idle <= 0:

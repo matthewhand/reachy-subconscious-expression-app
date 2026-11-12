@@ -7,10 +7,11 @@ between gestures. This is DISTINCT from M78's ExpressionLLM:
   * M78 is **content-driven** — one ambient expression per N words of NEW
     transcript, so cadence tracks how much was actually said (and costs an HF
     call each time).
-  * M87 (this module) is **time-driven** and **free** — a fixed minimum
-    interval between tiny canned moves picked from a weighted rotation, with no
-    LLM in the loop. It exists purely so a live-but-quiet stretch (the user is
-    talking, the robot is merely listening) still has the occasional warm nod.
+  * M87 (this module) is **time-driven** and **free** — a small generated
+    head-only nod (issue #77) on a 20–30 s quiet gap, with no LLM in the loop.
+    It exists purely so a live-but-quiet stretch (the user is talking, the
+    robot is merely listening) still has the occasional warm nod. Suppressed
+    while the robot is speaking.
 
 Single-owner safety (M1.7): like M78 and the conv bridge, this NEVER touches
 motors and NEVER opens a connection. It only ENQUEUEs a small ``MotionDesire``
@@ -25,14 +26,10 @@ Fully gated + fully injected: zero effect unless a conversation is live
 M86.1 guard/patrol predicate). Every dependency (clock, gates, selector) is
 injected so tests are deterministic with no real randomness and no real time.
 
-M27 follow-up — mood-aware picks (flag-gated, default OFF): when the
-persistent ``mood_aware_enabled()`` toggle is on, each fire draws its
-primitive from ``pool_for_mood(mood_state.default_state().snapshot())``
-composed with the M66 recency weights (``recency.weighted_pick``) instead of
-the hand-curated rotation — the live M27 mood finally has a motor-path
-consumer. Failure-isolated: a mood read error, an empty pool, or any recency
-hiccup falls back to the exact rotation behaviour, and with the toggle off
-the code path is byte-identical to M87. Still enqueue-only (M1.7 untouched).
+Issue #77: the mood-aware Settings toggle is still persisted, but it no
+longer drives the pick — full emotion/dance clips at intensity 0.2 were
+shaking the antennas. The fire is always ``micro_head``. Still enqueue-only
+(M1.7 untouched).
 """
 
 from __future__ import annotations
@@ -45,15 +42,16 @@ from typing import Callable, Sequence
 
 from ..core.schema import MotionDesire
 from ..core.state_paths import persistent_path
+from ..motion.micro import MICRO_HEAD_PRIMITIVE
 
 log = logging.getLogger("subconscious.micro_expression")
 
 
 # Default minimum seconds between micro-expressions. Read from the environment
-# at call time (not import time) so it stays tunable without a restart. ~10 s
-# reads as an unobtrusive, occasional "still here" beat rather than a fidget.
+# at call time (not import time) so it stays tunable without a restart.
+# Issue #77: 20–30 s quiet gap so ambient clips are not nearly back-to-back.
 MICRO_EXPR_INTERVAL_ENV = "REACHY_MICRO_EXPR_INTERVAL_S"
-DEFAULT_MICRO_EXPR_INTERVAL_S = 10.0
+DEFAULT_MICRO_EXPR_INTERVAL_S = 25.0
 
 
 # Weighted rotation of small "I-am-listening" moves from the dances catalog
@@ -139,6 +137,16 @@ def _interval_s() -> float:
         return DEFAULT_MICRO_EXPR_INTERVAL_S
 
 
+def _default_speaking() -> bool:
+    """True while the guardian reports SPEAKING (TTS in flight)."""
+    try:
+        from ..core.live_contracts import read_guardian_state
+        snap = read_guardian_state() or {}
+        return str(snap.get("state") or "").upper() == "SPEAKING"
+    except Exception:
+        return False
+
+
 def _default_selector(names: Sequence[str], weights: Sequence[int]) -> str:
     """Production picker: a single weighted draw via ``random.choices``.
 
@@ -215,6 +223,7 @@ class MicroExpressionEmitter:
         mood_snapshot_fn: Callable[[], object] | None = None,
         mood_pool_fn: Callable[[object], Sequence[str]] | None = None,
         rng: random.Random | None = None,
+        speaking_fn: Callable[[], bool] | None = None,
     ) -> None:
         self._enqueue = enqueue
         self._now = now
@@ -228,10 +237,33 @@ class MicroExpressionEmitter:
         self._mood_snapshot_fn = mood_snapshot_fn or _default_mood_snapshot
         self._mood_pool_fn = mood_pool_fn or _default_mood_pool
         self._rng = rng
+        self._speaking_fn = speaking_fn or _default_speaking
         # None until the first step() seeds it. Seeding on first call (rather
         # than at construction with self._now()) keeps construction clock-free
         # and means the interval is measured from when stepping actually began.
         self._last: float | None = None
+
+    def note_activity(self, when: float | None = None) -> None:
+        """A desire just finished playing: restart the quiet-gap clock.
+
+        Motor-whine fix: the interval used to run from the previous FIRE, so
+        a 3-6 s recorded clip left only ~5 s of stillness before the next one
+        (live: motors streaming ~45% of every chat). Anchoring on the end of
+        the last motion makes the interval a real quiet gap. Never raises."""
+        try:
+            if self._last is not None:
+                self._last = self._now() if when is None else float(when)
+        except Exception:
+            log.debug("micro-expression note_activity failed", exc_info=True)
+
+    def _speaking(self) -> bool:
+        """Is the robot currently speaking? A broken probe reads as not speaking."""
+        try:
+            return bool(self._speaking_fn())
+        except Exception:
+            log.debug("speaking_fn failed; treating as not speaking",
+                      exc_info=True)
+            return False
 
     def _mood_aware(self) -> bool:
         """Is the mood-aware pick path enabled? A broken gate reads as OFF."""
@@ -289,20 +321,20 @@ class MicroExpressionEmitter:
                 return
             if self._suppressed_fn():
                 return
+            if self._speaking():
+                return
             if not self._queue_idle_fn():
+                # Something is queued / playing: the quiet gap starts after it.
+                self._last = now
                 return
             if (now - self._last) < _interval_s():
                 return
 
-            # M27 follow-up: when the mood-aware toggle is on, prefer a
-            # recency-weighted draw from the live mood's pool; ANY problem
-            # (gate, mood read, empty pool, recency) returns None and we
-            # land in the unchanged rotation path below.
-            picked = self._mood_pick() if self._mood_aware() else None
-            if picked is None:
-                names = [name for name, _w in self._rotation]
-                weights = [w for _n, w in self._rotation]
-                picked = self._selector(names, weights)
+            # Issue #77: always the small generated head-only nod, regardless
+            # of the mood-aware toggle (which used to pull full emotion/dance
+            # clips and shake the antennas). Rotation / mood-pool helpers stay
+            # for the Settings toggle but no longer drive the motor pick.
+            picked = MICRO_HEAD_PRIMITIVE
 
             desire = MotionDesire(
                 source="ambient",

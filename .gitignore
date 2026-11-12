@@ -17,7 +17,7 @@ external_profiles/subconscious_expression/mcp_servers_base.json
 external_profiles/subconscious_expression/mood_state.json
 external_profiles/subconscious_expression/agent_state.json
 
-# secrets - never publish (HF/GitHub push safety)
+# secrets — never publish (HF/GitHub push safety)
 .env
 .env.*
 !.env.example
@@ -26,11 +26,9 @@ external_profiles/subconscious_expression/agent_state.json
 
 # Large binary model files
 *.tflite
-*.pt
-*.onnx
-*.bin
+/yolov8n.pt
 # YOLO-World weights live in ~/reachy-boot (symlink only if present)
-# yolov8s-worldv2.pt and yolov8n.pt should not be committed
+yolov8s-worldv2.pt
 
 # 3D mesh files (sourced from original Reachy repo)
 *.stl

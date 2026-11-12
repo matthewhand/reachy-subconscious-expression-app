@@ -60,6 +60,9 @@ def desires_path(tmp_path, monkeypatch):
      {"verb": live_contracts.VERB_KILL_MOTORS}),
     ("/control/terminate_conversation", live_contracts.VERB_TERMINATE_CONV,
      {"verb": live_contracts.VERB_TERMINATE_CONV}),
+    # Issue #54 — the explicit e-stop re-enable.
+    ("/control/enable_motors", live_contracts.VERB_ENABLE_MOTORS,
+     {"verb": live_contracts.VERB_ENABLE_MOTORS}),
     ("/guard/enter", live_contracts.VERB_ENTER_GUARD,
      {"verb": live_contracts.VERB_ENTER_GUARD}),
     ("/guard/exit", live_contracts.VERB_EXIT_GUARD,
@@ -88,6 +91,7 @@ def test_sleep_does_not_force_listening_on(client, verbs, monkeypatch):
 @pytest.mark.parametrize("path", [
     "/sleep", "/wake",
     "/control/terminate_motors", "/control/terminate_conversation",
+    "/control/enable_motors",
     "/guard/enter", "/guard/exit",
 ])
 def test_route_500s_when_contract_write_fails(client, write_fails, path):
@@ -151,6 +155,26 @@ def test_simulate_wake_500s_when_write_fails(client, write_fails):
     assert r.status_code == 500
 
 
+def test_simulate_wake_rejects_unknown_model(client, verbs):
+    """Issue #149: /simulate/wake accepted model=you; unknown names are 400."""
+    r = client.post("/simulate/wake", data={"model": "you"})
+    assert r.status_code == 400, r.text
+    body = r.json()
+    assert body["ok"] is False
+    assert "unknown" in body["error"].lower()
+    assert verbs == []
+
+
+def test_simulate_wake_still_accepts_okay_nabu_without_disk_models(
+        client, verbs, monkeypatch):
+    from reachy_subconscious_expression_app.wakewords import registry
+
+    monkeypatch.setattr(registry, "list_models", lambda *a, **k: {})
+    r = client.post("/simulate/wake", data={"model": "okay_nabu"})
+    assert r.status_code == 200, r.text
+    assert verbs == [(live_contracts.VERB_SIMULATE_WAKE, "okay_nabu")]
+
+
 # ---- /simulate/text -----------------------------------------------------------
 
 
@@ -167,21 +191,21 @@ def inject_spy(monkeypatch):
 
 
 def test_simulate_text_injects_user_role_by_default(client, inject_spy):
-    r = client.post("/simulate/text", data={"text": "hello robot"})
+    r = client.post("/simulate/text", data={"text": "hello there robot"})
     assert r.status_code == 200, r.text
-    assert r.json() == {"ok": True, "role": "user", "chars": 11}
-    assert inject_spy == [("hello robot", "user")]
+    assert r.json() == {"ok": True, "role": "user", "chars": 17}
+    assert inject_spy == [("hello there robot", "user")]
 
 
 def test_simulate_text_system_role(client, inject_spy):
-    r = client.post("/simulate/text", data={"text": "ctx note", "role": "SYSTEM"})
+    r = client.post("/simulate/text", data={"text": "context note here", "role": "SYSTEM"})
     assert r.status_code == 200
     assert r.json()["role"] == "system"
-    assert inject_spy == [("ctx note", "system")]
+    assert inject_spy == [("context note here", "system")]
 
 
 def test_simulate_text_unknown_role_falls_back_to_user(client, inject_spy):
-    r = client.post("/simulate/text", data={"text": "hi", "role": "narrator"})
+    r = client.post("/simulate/text", data={"text": "hello there robot", "role": "narrator"})
     assert r.json()["role"] == "user"
 
 
@@ -274,12 +298,78 @@ def test_camera_latest_404_when_empty(client, monkeypatch, tmp_path):
     assert r.status_code == 404
 
 
-def test_camera_capture_writes_verb(client, verbs):
+def test_camera_capture_writes_verb(client, verbs, tmp_path, monkeypatch):
+    from reachy_subconscious_expression_app.behaviours import camera_stream
+    monkeypatch.setattr(camera_stream, "CAMERA_STREAM_FILE", tmp_path / "camera-stream")
+    camera_stream.set_enabled(True)
     r = client.post("/camera/capture")
     # timeout is ok in unit tests — guardian is not running
     assert r.status_code == 200
     assert verbs == [(live_contracts.VERB_CAPTURE, None)]
     assert r.json()["ok"] in (True, False)
+
+
+def test_nudge_queues_pose_marker(client, desires_path, tmp_path, monkeypatch):
+    pose_file = tmp_path / "nudge-pose.json"
+    monkeypatch.setenv("REACHY_NUDGE_POSE_FILE", str(pose_file))
+    import reachy_subconscious_expression_app.core.motor_nudge as mn
+    monkeypatch.setattr(mn, "POSE_FILE", pose_file)
+    r = client.post("/control/nudge", json={"joint": "head_yaw", "delta_deg": 5})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["action"] == "nudge"
+    assert body["joint"] == "head_yaw"
+    text = desires_path.read_text(encoding="utf-8")
+    assert "nudge_pose" in text
+
+
+def test_nudge_rejects_unknown_joint(client, verbs):
+    r = client.post("/control/nudge", json={"joint": "stewart_1", "delta_deg": 5})
+    assert r.status_code == 400
+    assert verbs == []
+
+
+def test_nudge_rejects_huge_delta(client, verbs):
+    r = client.post("/control/nudge", json={"joint": "body_yaw", "delta_deg": 90})
+    assert r.status_code == 400
+    assert verbs == []
+
+
+def test_nudge_rejects_both_or_neither(client, verbs):
+    r = client.post("/control/nudge", json={"joint": "head_yaw"})
+    assert r.status_code == 400
+    r = client.post("/control/nudge", json={"joint": "head_yaw", "delta_deg": 5, "deg": 10})
+    assert r.status_code == 400
+    assert verbs == []
+
+
+def test_nudge_absolute_queues_pose(client, desires_path, tmp_path, monkeypatch):
+    pose_file = tmp_path / "nudge-pose.json"
+    monkeypatch.setenv("REACHY_NUDGE_POSE_FILE", str(pose_file))
+    import reachy_subconscious_expression_app.core.motor_nudge as mn
+    monkeypatch.setattr(mn, "POSE_FILE", pose_file)
+    r = client.post("/control/nudge", json={"joint": "antenna_left", "deg": 22})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["deg"] == 22
+    assert body["pose"]["antenna_left"] == 22
+    assert "nudge_pose" in desires_path.read_text(encoding="utf-8")
+
+
+def test_control_pose_returns_limits(client, tmp_path, monkeypatch):
+    pose_file = tmp_path / "nudge-pose.json"
+    monkeypatch.setenv("REACHY_NUDGE_POSE_FILE", str(pose_file))
+    import reachy_subconscious_expression_app.core.motor_nudge as mn
+    monkeypatch.setattr(mn, "POSE_FILE", pose_file)
+    r = client.get("/control/pose")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert "body_yaw" in body["pose"]
+    assert "body_yaw" in body["live"]
+    assert body["limits"]["head_yaw"]["min"] == -40.0
 
 
 def test_simulate_text_500s_on_inject_failure(client, monkeypatch):
@@ -289,5 +379,34 @@ def test_simulate_text_500s_on_inject_failure(client, monkeypatch):
         raise OSError("inbox unwritable")
 
     monkeypatch.setattr(completion_handler, "_inject_into_live_conv", boom)
-    r = client.post("/simulate/text", data={"text": "hi"})
+    r = client.post("/simulate/text", data={"text": "hello there robot"})
     assert r.status_code == 500
+
+def test_camera_detections_empty_without_frame(client, monkeypatch, tmp_path):
+    from reachy_subconscious_expression_app.core import live_contracts as lc
+    from reachy_subconscious_expression_app.webui.routers import control as ctl
+    from reachy_subconscious_expression_app.guard import settings as gs
+    from reachy_subconscious_expression_app.behaviours import camera_stream
+    monkeypatch.setenv("REACHY_CAMERA_FRAME_FILE", str(tmp_path / "nope.jpg"))
+    monkeypatch.setattr(gs, "express_on_detection", lambda: True)
+    monkeypatch.setattr(camera_stream, "enabled", lambda: True)
+    monkeypatch.setattr(ctl, "_fresh_gallery_detections", lambda now: None)
+    ctl._overlay_cache["at"] = 0.0
+    ctl._overlay_cache["payload"] = None
+    r = client.get("/camera/detections")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["detections"] == []
+
+
+def test_camera_detections_off_when_toggle_off(client, monkeypatch):
+    from reachy_subconscious_expression_app.webui.routers import control as ctl
+    from reachy_subconscious_expression_app.guard import settings as gs
+    monkeypatch.setattr(gs, "express_on_detection", lambda: False)
+    ctl._overlay_cache["at"] = 0.0
+    ctl._overlay_cache["payload"] = None
+    r = client.get("/camera/detections")
+    assert r.status_code == 200
+    assert r.json()["enabled"] is False
+    assert r.json()["detections"] == []

@@ -468,3 +468,36 @@ def test_queue_depth_zero_disables_gate(queue, monkeypatch):
         queue.enqueue(desire)
 
     assert ex.is_gated_open() is True  # gate disabled
+
+
+def test_call_instructor_hf_success(monkeypatch):
+    from reachy_subconscious_expression_app.subconscious import expression_llm as ex_mod
+
+    class _FakeClient:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**kwargs):
+                    return MotionDesire(source="ambient", intent="amused")
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.llm.llm_models.analysis_client",
+        lambda **kw: (_FakeClient(), "model-xyz"),
+    )
+
+    desire = ex_mod._call_instructor_hf(messages=[{"role": "user", "content": "hi"}])
+    assert desire is not None
+    assert desire.intent == "amused"
+
+
+def test_call_instructor_hf_exception_returns_none(monkeypatch):
+    from reachy_subconscious_expression_app.subconscious import expression_llm as ex_mod
+
+    def boom(**kw):
+        raise RuntimeError("LLM connection error")
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.llm.llm_models.analysis_client",
+        boom,
+    )
+    assert ex_mod._call_instructor_hf(messages=[]) is None

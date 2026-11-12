@@ -47,9 +47,14 @@ def test_preloaded_servers_include_known_apis(registry):
         assert expected in ids
 
 
-def test_preloaded_disabled_by_default(registry):
+def test_preloaded_only_home_assistant_enabled_by_default(registry):
+    """4f0ccc0 starter bootstrap: home_assistant on, every other preloaded server off."""
     for s in registry.list_all():
-        if s.source == "preloaded":
+        if s.source != "preloaded":
+            continue
+        if s.id == "home_assistant":
+            assert s.enabled is True
+        else:
             assert s.enabled is False
 
 
@@ -157,6 +162,8 @@ def test_user_override_wins_over_default(registry):
 
 
 def test_aggregated_prompt_empty_when_none_enabled(registry):
+    # 4f0ccc0 enables home_assistant on first bootstrap; turn it off for this case.
+    registry.disable("home_assistant")
     assert registry.aggregated_prompt_addendum() == ""
 
 
@@ -322,6 +329,8 @@ def test_clear_base(registry):
 
 def test_aggregate_with_base_only(registry):
     """No registry servers enabled → aggregate = base."""
+    # 4f0ccc0 enables home_assistant on first bootstrap; turn it off for this case.
+    registry.disable("home_assistant")
     registry.write_base_config({"foo": {"command": "uvx", "args": []}})
     agg = registry.aggregate_with_base()
     assert agg == {"mcpServers": {"foo": {"command": "uvx", "args": []}}}

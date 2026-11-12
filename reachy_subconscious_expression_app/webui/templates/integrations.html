@@ -91,15 +91,15 @@
            x-data='{
              enabled: {{ "true" if row.enabled else "false" }},
              savedEnabled: {{ "true" if row.enabled else "false" }},
-             channelId: {{ row.channel_id|default("")|tojson }},
-             baseUrl: {{ row.public_base_url|default("")|tojson }},
+             channelId: {{ row.channel_id|default("")|tojson|forceescape }},
+             baseUrl: {{ row.public_base_url|default("")|tojson|forceescape }},
              postDetections: {{ "true" if row.post_detections else "false" }},
-             detectionFilterMode: {{ row.detection_filter_mode|default("off")|tojson }},
-             detectionFilterLabels: {{ (row.detection_filter_labels|join(", "))|tojson }},
+             detectionFilterMode: {{ row.detection_filter_mode|default("off")|tojson|forceescape }},
+             detectionFilterLabels: {{ (row.detection_filter_labels|join(", "))|tojson|forceescape }},
              botSet: {{ "true" if row.secrets.SLACK_BOT_TOKEN.set else "false" }},
-             botLast4: {{ row.secrets.SLACK_BOT_TOKEN.last4|default("")|tojson }},
+             botLast4: {{ row.secrets.SLACK_BOT_TOKEN.last4|default("")|tojson|forceescape }},
              appSet: {{ "true" if row.secrets.SLACK_APP_TOKEN.set else "false" }},
-             appLast4: {{ row.secrets.SLACK_APP_TOKEN.last4|default("")|tojson }},
+             appLast4: {{ row.secrets.SLACK_APP_TOKEN.last4|default("")|tojson|forceescape }},
              busy: false, saved: false, error: null,
              tokenModal: null, tokenValue: "", tokenBusy: false, tokenError: null,
              tokenSaved: false,
@@ -316,7 +316,7 @@
 
     {# --- inbound: monitor channels for incoming messages ---------------- #}
     <div data-testid="slack-monitor-panel" x-data='{
-           channels: [], note: "", loading: false, err: "", busyId: "",
+           channels: [], note: "", loading: false, err: "", saveErr: "", busyId: "",
            async load() {
              this.loading = true; this.err = ""; this.note = "";
              try {
@@ -328,23 +328,26 @@
              this.loading = false;
            },
            async save(ch, monitor) {
-             this.busyId = ch.id;
+             this.busyId = ch.id; this.saveErr = "";
              try {
                const r = await reachyFetch("/integrations/slack/monitor", {
                  method: "POST", headers: { "Content-Type": "application/json" },
                  body: JSON.stringify({ channel_id: ch.id, name: ch.name, monitor: monitor, policy: ch.policy || "all" }),
                });
                const b = await r.json();
-               if (r.ok && b.ok) ch.monitor = monitor;
-             } catch (e) {}
+               if (r.ok && b.ok) { ch.monitor = monitor; }
+               else { this.saveErr = (b && b.error) || ("update failed (" + r.status + ")"); }
+             } catch (e) { this.saveErr = "update failed"; }
              this.busyId = "";
            },
          }' x-init="load()"
          style="margin-top:20px;border-top:1px solid var(--border,#333);padding-top:14px">
       <h4 style="margin:0 0 4px">Monitor channels (incoming)</h4>
       <p class="muted" style="font-size:11px;margin:0 0 8px">
-        Watch selected channels for new messages — reachy decides whether to
-        notify you (relevance + quiet hours still apply). Needs a bot token with
+        Watch selected channels for new messages. A line starting with
+        <code>NOTIFICATION:</code> is always announced (prefix stripped);
+        other messages follow the Slack unprefixed setting (classify or
+        ignore). Quiet hours still apply. Needs a bot token with
         <code>channels:read</code> + <code>channels:history</code> and the bot
         invited to the channel. Only messages that arrive AFTER you switch a
         channel on are considered (no backlog replay).
@@ -388,6 +391,10 @@
           </tbody>
         </table>
       </div>
+      <p class="t-danger" style="font-size:11px;margin:8px 0 0" x-show="saveErr" x-cloak
+         data-testid="slack-monitor-save-error">
+        <span x-text="'Could not update monitor: ' + saveErr"></span>
+      </p>
     </div>
 
     {# token set/rotate modal — shared, keyed by tokenModal #}
@@ -405,6 +412,7 @@
         </p>
         <input type="password" x-model="tokenValue" placeholder="paste token…"
                data-testid="slack-token-input"
+               :aria-label="tokenModal === 'SLACK_APP_TOKEN' ? 'Slack app token' : 'Slack bot token'"
                @keydown.enter="if(tokenValue && !tokenBusy) saveToken(tokenModal)"
                x-effect="if (tokenModal) $nextTick(() => $el.focus())"
                style="width:100%;background:var(--bg-3);color:var(--fg);
@@ -458,13 +466,13 @@
            x-data='{
              enabled: {{ "true" if row.enabled else "false" }},
              savedEnabled: {{ "true" if row.enabled else "false" }},
-             host: {{ row.host|default("")|tojson }},
-             port: {{ (row.port|default(21))|tojson }},
-             user: {{ row.user|default("")|tojson }},
-             remoteDir: {{ row.remote_dir|default(".")|tojson }},
+             host: {{ row.host|default("")|tojson|forceescape }},
+             port: {{ (row.port|default(21))|tojson|forceescape }},
+             user: {{ row.user|default("")|tojson|forceescape }},
+             remoteDir: {{ row.remote_dir|default(".")|tojson|forceescape }},
              tls: {{ "true" if row.tls else "false" }},
              pwSet: {{ "true" if row.secrets.FTP_PASSWORD.set else "false" }},
-             pwLast4: {{ row.secrets.FTP_PASSWORD.last4|default("")|tojson }},
+             pwLast4: {{ row.secrets.FTP_PASSWORD.last4|default("")|tojson|forceescape }},
              busy: false, saved: false, error: null,
              tokenModal: null, tokenValue: "", tokenBusy: false, tokenError: null,
              tokenSaved: false,
@@ -641,7 +649,7 @@
           Stored masked in the .env. Overwrites any current value.
         </p>
         <input type="password" x-model="tokenValue" placeholder="paste password…"
-               data-testid="ftp-token-input"
+               data-testid="ftp-token-input" aria-label="FTP password"
                @keydown.enter="if(tokenValue && !tokenBusy) saveToken(tokenModal)"
                x-effect="if (tokenModal) $nextTick(() => $el.focus())"
                style="width:100%;background:var(--bg-3);color:var(--fg);

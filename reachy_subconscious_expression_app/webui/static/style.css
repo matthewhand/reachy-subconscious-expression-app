@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg: #0f1115;
   --bg-2: #161922;
   --bg-3: #1e2230;
@@ -7,10 +8,12 @@
   --accent: #ffb86c;
   --accent-dim: #5f4a30;
   --ok: #84d68a;
+  --ok-dim: #2d5a35;
   --warn: #ca8a04;
   --wip: #f9c66b;
   --todo: #5a607a;
   --blocked: #ff6b7a;
+  --blocked-dim: #5a2d2d;
   --border: #2a2f3d;
   --radius: 8px;
   --radius-sm: 4px;
@@ -23,11 +26,31 @@
   /* lifecycle state colours — used by stateColor() in overview + signals */
   --state-sleeping: var(--muted);
   --state-idle: var(--muted);
-  --state-listening: #2563eb;
-  --state-conversing: var(--ok, #4ade80);
-  --state-animating: #7c3aed;
+  --state-listening: #5b9bff;
+  --state-conversing: var(--ok, #84d68a);
+  --state-animating: #a78bfa;
   --state-blocked: var(--blocked);
   --state-error: var(--blocked);
+}
+:root[data-theme=light] {
+  color-scheme: light;
+  --bg: #f3f3f8;
+  --bg-2: #e9e9f1;
+  --bg-3: #ffffff;
+  --fg: #14151f;
+  --muted: #5a5e78;
+  --accent: #d9700f;
+  --accent-dim: #f3d4b0;
+  --ok: #15803d;
+  --ok-dim: #c7ebd0;
+  --warn: #b45309;
+  --wip: #b45309;
+  --todo: #8a8ea6;
+  --blocked: #d62645;
+  --blocked-dim: #f4c9cf;
+  --border: #d6d8e5;
+  --info: #1f5fd6;
+  --info-dim: #d5e3f8;
 }
 * { box-sizing: border-box; }
 html, body {
@@ -40,7 +63,7 @@ header {
   padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--bg-2);
   flex-wrap: wrap; gap: 8px;
   /* Keep e-stop / dual-audio reachable while scrolling long Puppet/Guard panels. */
-  position: sticky; top: 0; z-index: 1000;
+  position: sticky; top: 0; z-index: 40;
 }
 .brand {
   display: flex; align-items: baseline; gap: 6px;
@@ -66,6 +89,12 @@ header {
   animation: none; }
 @keyframes pulse { 50% { opacity: 0.4; } }
 @media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
   .ws-dot, .noise-dot--loud { animation: none; }
 }
 
@@ -76,7 +105,8 @@ header {
   font-size: 11px; background: var(--bg-3); border: 1px solid var(--border);
   color: var(--fg);
 }
-.chip--awake { color: var(--ok); border-color: #2d5a35; }
+button.chip { min-height: 32px; padding: 6px 10px; }
+.chip--awake { color: var(--ok); border-color: var(--ok-dim); }
 .chip--sleeping { color: var(--muted); }
 .chip--quiet { color: var(--accent); border-color: var(--accent-dim); }
 .chip--persona { color: var(--info); border-color: var(--info-dim); }
@@ -87,8 +117,8 @@ header {
 a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
 .chip--last-announce { color: var(--muted); border-color: var(--border); max-width: 14em; }
 .chip--voice { color: var(--fg); }
-.chip--milestone { color: var(--wip); border-color: #5f4a30; }
-.chip--guard { color: var(--wip); border-color: #5f4a30; }
+.chip--milestone { color: var(--wip); border-color: var(--accent-dim); }
+.chip--guard { color: var(--wip); border-color: var(--accent-dim); }
 .chip--quiet-off { opacity: 0.65; cursor: pointer; }
 .chip--quiet { cursor: pointer; }
 .chip--estop-pending {
@@ -102,7 +132,7 @@ a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
   50% { opacity: 0.55; }
 }
 .chip--estop {
-  color: var(--blocked); border-color: #5a2d2d; background: #2a1518;
+  color: var(--blocked); border-color: var(--blocked-dim); background: #2a1518;
   font-weight: 600;
 }
 .topbar-icon-label { display: none; }
@@ -129,9 +159,9 @@ a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
   border-radius: 4px; display: block; background: var(--bg);
 }
 .chip--state-listening { color: var(--state-listening); border-color: #1e3a5f; }
-.chip--state-conversing { color: var(--state-conversing); border-color: #2d5a35; }
+.chip--state-conversing { color: var(--state-conversing); border-color: var(--ok-dim); }
 .chip--state-animating { color: var(--state-animating); border-color: #3b2a5c; }
-.chip--state-error { color: var(--blocked); border-color: #5a2d2d; }
+.chip--state-error { color: var(--blocked); border-color: var(--blocked-dim); }
 .chip--state-sleeping { color: var(--muted); }
 
 /* Skip link — keyboard-only progressive entry past dense chrome */
@@ -246,7 +276,7 @@ a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
   flex: 1 1 10em;
   min-width: 0;
 }
-.sleep-wake-route--chat { color: var(--accent, #7eb6ff); }
+.sleep-wake-route--chat { color: var(--accent, #ffb86c); }
 .sleep-wake-route--guard { color: var(--ok); }
 .sleep-wake-route--help { color: var(--wip, #e6c07b); }
 .sleep-wake-route--ha_assist { color: var(--muted); font-style: italic; }
@@ -257,7 +287,7 @@ a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
 .sleep-wake-default-badge {
   display: inline-block;
   font-size: 11px; font-weight: 700;
-  color: var(--accent, #7eb6ff);
+  color: var(--accent, #ffb86c);
   letter-spacing: 0.02em;
 }
 .sleep-wake-row--guard.sleep-wake-row--armed {
@@ -388,18 +418,18 @@ a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
   letter-spacing: 0.4px; padding: 4px 8px; border-radius: 10px;
   border: 1px solid var(--border); color: var(--muted);
 }
-.topbar-ws--ok { color: var(--ok); border-color: #2d5a35; }
-.topbar-ws--down { color: var(--blocked, #ff6b7a); border-color: #5a2d2d; }
+.topbar-ws--ok { color: var(--ok); border-color: var(--ok-dim); }
+.topbar-ws--down { color: var(--blocked, #ff6b7a); border-color: var(--blocked-dim); }
 .topbar-audio-btn {
   font-size: 11px; padding: 8px 10px; line-height: 1.2;
   font-family: var(--mono); white-space: nowrap;
   min-height: 44px;
 }
 .topbar-audio-btn--on {
-  color: var(--ok); border-color: #2d5a35; background: rgba(132, 214, 138, 0.08);
+  color: var(--ok); border-color: var(--ok-dim); background: rgba(132, 214, 138, 0.08);
 }
 .topbar-audio-btn--mid {
-  color: var(--wip, #f9c66b); border-color: #5f4a30;
+  color: var(--wip, #f9c66b); border-color: var(--accent-dim);
 }
 .topbar-audio-btn--off {
   color: var(--fg); border-color: var(--muted); opacity: 0.92;
@@ -414,7 +444,7 @@ a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
   font-size: 10px; padding: 8px 8px; line-height: 1.2;
   font-family: var(--mono); white-space: nowrap; min-height: 44px;
   opacity: 0.85; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0;
-  color: var(--accent, #7eb6ff); text-decoration: none;
+  color: var(--accent, #ffb86c); text-decoration: none;
 }
 .topbar-announce .topbar-audio-btn:first-child {
   border-top-right-radius: 0; border-bottom-right-radius: 0;
@@ -456,7 +486,7 @@ a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
 .topbar-sfx__link {
   display: block; padding: 10px 12px 8px; font-size: 11px;
   border-top: 1px solid var(--border); margin-top: 4px;
-  color: var(--accent, #7eb6ff);
+  color: var(--accent, #ffb86c);
 }
 /* live ambient-noise ticker — colour comes inline from noiseColor() */
 .noise-ticker {
@@ -632,13 +662,13 @@ footer {
   font-size: 12px; font-family: var(--mono); border: 1px solid var(--border);
   background: var(--bg-3);
 }
-.badge.on-device { color: var(--ok); border-color: #2d5a35; }
-.badge.cloud { color: #7eb6ff; border-color: #2d4a6a; }
+.badge.on-device { color: var(--ok); border-color: var(--ok-dim); }
+.badge.cloud { color: var(--info); border-color: var(--info-dim); }
 .badge.switch { color: var(--accent); border-color: var(--accent-dim); }
 /* status badges (UX pass 3): a row's active/inactive state in the same
    severity palette the chips use — `selected` is the live one (ok-green),
    `available` is dimmed. Replaces bare bold/plain status text. */
-.badge.badge--selected { color: var(--ok); border-color: #2d5a35; background: rgba(132, 214, 138, 0.08); }
+.badge.badge--selected { color: var(--ok); border-color: var(--ok-dim); background: rgba(132, 214, 138, 0.08); }
 .badge.badge--available { color: var(--muted); }
 
 /* ---------- M108 — unified feature-state badge vocabulary ----------
@@ -656,7 +686,7 @@ footer {
 }
 /* active — running / enabled / healthy (green) */
 .badge.badge--active {
-  color: var(--ok); border-color: #2d5a35; background: rgba(132, 214, 138, 0.08);
+  color: var(--ok); border-color: var(--ok-dim); background: rgba(132, 214, 138, 0.08);
 }
 /* idle — configured but toggled off / not the live pick (amber) */
 .badge.badge--idle {
@@ -824,19 +854,19 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
   background: var(--bg-2); border: 1px solid var(--border);
 }
 .mode-shell__status--error {
-  color: var(--blocked); border-color: #5a2d2d;
+  color: var(--blocked); border-color: var(--blocked-dim);
   background: rgba(214, 132, 132, 0.10);
 }
 .mode-shell__status--switching {
-  color: var(--wip); border-color: #5f4a30;
+  color: var(--wip); border-color: var(--accent-dim);
   background: rgba(255, 184, 108, 0.10);
 }
 .mode-shell__status--context {
   /* default strip — panel + tip context */
 }
-.mode-panel__config-link { color: var(--accent, #7eb6ff); text-decoration: underline; }
+.mode-panel__config-link { color: var(--accent, #ffb86c); text-decoration: underline; }
 .mode-panel__config-link:hover { color: var(--fg); }
-.mode-panel__links a { color: var(--accent, #7eb6ff); }
+.mode-panel__links a { color: var(--accent, #ffb86c); }
 .mode-panel__hint { margin: 6px 0 0; }
 .mode-tab--tools { border-style: dashed; }
 .mode-tab__badge--tools {
@@ -847,7 +877,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
   padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border);
 }
 .guard-engaged-pill--on {
-  color: var(--ok); border-color: #2d5a35; background: rgba(132, 214, 138, 0.12);
+  color: var(--ok); border-color: var(--ok-dim); background: rgba(132, 214, 138, 0.12);
 }
 .guard-engaged-pill--off { color: var(--muted); }
 .mode-tabs {
@@ -1080,6 +1110,24 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
   padding: 18px 20px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
 }
 .modal-card--wide { max-width: 960px; }
+.schedule-modal-overlay { align-items: flex-start; padding: 24px 12px; }
+@media (max-width: 600px) {
+  .schedule-modal-overlay { padding: 8px 6px; }
+}
+.schedule-modal {
+  max-width: min(1100px, 96vw);
+  width: 96vw;
+  max-height: 92vh;
+  overflow-x: hidden;
+}
+.schedule-modal .rh-wrap { margin-top: 8px; }
+.schedule-modal .rh-panel { position: static; }
+[data-testid="toggle-wakeword"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap; /* short state label only; full list is in title/aria-label */
+}
 .modal-head {
   display: flex; align-items: center; justify-content: space-between;
   gap: 12px; margin-bottom: 12px; padding-bottom: 8px;
@@ -1102,6 +1150,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 .t-ok { color: var(--ok); }
 .t-warn { color: var(--warn); }
 .t-danger { color: var(--blocked); }
+.t-info { color: var(--info); }
 
 .banner--warn {
   margin: 8px 0; padding: 8px 10px; border-radius: 6px;
@@ -1117,13 +1166,12 @@ a.routing-chip--link {
   text-decoration: none; color: inherit; cursor: pointer;
 }
 a.routing-chip--link:hover {
-  border-color: var(--accent, #7eb6ff);
+  border-color: var(--accent, #ffb86c);
 }
 .t-muted { color: var(--muted); }
 
-/* ---------- Puppet layout: 3D + controls side-by-side ----------
-   Narrow: stack (viz then form). Desktop ≥900px: equal 50/50 columns so
-   TTS / express / motors sit alongside the live 3D pose. */
+/* ---------- Puppet layout: controls fill the left pane.
+   3D avatar lives in the modes rail (.mode-card__avatar). */
 .puppet-layout {
   display: flex;
   flex-wrap: wrap;
@@ -1136,25 +1184,292 @@ a.routing-chip--link:hover {
   flex: 1 1 100%;
   min-width: 0;
 }
-@media (min-width: 900px) {
-  .puppet-layout__viz {
-    flex: 0 0 calc(50% - 8px);
-    max-width: calc(50% - 8px);
-    position: sticky;
-    top: 8px;
-  }
-  .puppet-layout__controls {
-    flex: 1 1 calc(50% - 8px);
-    max-width: calc(50% - 8px);
-  }
+.puppet-layout .puppet-layout__controls {
+  flex: 1 1 100%;
+  max-width: 100%;
+}
+.puppet-nudge {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 8px;
+}
+.puppet-nudge__block { min-width: 0; }
+.puppet-nudge__group {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 8px 0 2px;
+}
+.puppet-nudge__row {
+  display: grid;
+  grid-template-columns: 1fr 36px 36px;
+  grid-template-areas:
+    "meta meta meta"
+    "visual minus plus";
+  gap: 4px 6px;
+  align-items: center;
+  padding: 4px 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+.puppet-nudge__meta {
+  grid-area: meta;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.puppet-nudge__label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.puppet-nudge__readout {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--mono);
+}
+.puppet-nudge__deg {
+  font-size: 12px;
+  color: var(--accent);
+}
+.puppet-nudge__now {
+  font-size: 11px;
+  color: var(--muted);
+}
+.puppet-nudge__row--seeking .puppet-nudge__deg {
+  color: var(--info);
+}
+.puppet-nudge__row--seeking .puppet-nudge__fill {
+  background: var(--info-dim, #2d4a6a);
+}
+.puppet-nudge__row--seeking .puppet-nudge__slider::-webkit-slider-thumb {
+  border-color: var(--info);
+}
+.puppet-nudge__row--seeking .puppet-nudge__slider::-moz-range-thumb {
+  border-color: var(--info);
+}
+.puppet-nudge__visual {
+  grid-area: visual;
+  position: relative;
+  height: 22px;
+  min-width: 0;
+}
+.puppet-nudge__track {
+  position: absolute;
+  left: 0; right: 0;
+  top: 9px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-3);
+  pointer-events: none;
+}
+.puppet-nudge__zero {
+  position: absolute;
+  left: 50%;
+  top: -3px;
+  width: 1px;
+  height: 12px;
+  background: var(--border);
+}
+.puppet-nudge__fill {
+  position: absolute;
+  top: 0; bottom: 0;
+  background: var(--accent-dim);
+  border-radius: 999px;
+}
+.puppet-nudge__live {
+  position: absolute;
+  top: -3px;
+  width: 8px;
+  height: 12px;
+  margin-left: -4px;
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--bg);
+}
+.puppet-nudge__slider {
+  position: absolute;
+  left: 0; right: 0; top: 0; bottom: 0;
+  width: 100%;
+  margin: 0;
+  background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.puppet-nudge__slider::-webkit-slider-runnable-track {
+  height: 6px;
+  background: transparent;
+}
+.puppet-nudge__slider::-moz-range-track {
+  height: 6px;
+  background: transparent;
+  border: none;
+}
+.puppet-nudge__slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--fg);
+  border: 2px solid var(--accent);
+  cursor: pointer;
+}
+.puppet-nudge__slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--fg);
+  border: 2px solid var(--accent);
+  cursor: pointer;
+}
+.puppet-nudge__row .btn {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 0;
+}
+.puppet-nudge__row .btn:first-of-type { grid-area: minus; }
+.puppet-nudge__row .btn:last-of-type { grid-area: plus; }
+.puppet-tts-history {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  margin-top: 8px;
+}
+.puppet-tts-history__item {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  padding: 6px 8px;
+}
+.mode-schedule {
+  margin: 0 0 18px;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--border);
+}
+.mode-schedule__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.mode-schedule__head .btn { text-transform: none; letter-spacing: 0; }
+.mode-schedule__bar {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--bg-3);
+  margin-bottom: 6px;
+  overflow: hidden;
+}
+.mode-schedule__seg {
+  position: absolute;
+  top: 0; bottom: 0;
+  border-radius: 999px;
+}
+.mode-schedule__seg--sleep { background: #4a4a7a; }
+.mode-schedule__seg--quiet { background: #175e58; }
+.mode-schedule__seg--guard { background: var(--accent); }
+.mode-schedule__now {
+  position: absolute;
+  top: -2px; bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--blocked, #ff6b7a);
+  z-index: 2;
+}
+.mode-card__pose {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+.mode-card__pose .btn { width: 100%; }
+.puppet-drawers { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.puppet-drawers__tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 4px;
+}
+.puppet-drawers__tabs .btn {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 4px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.puppet-drawers__panel { min-width: 0; }
+.mode-card__avatar {
+  position: relative;
+  flex: 0 0 auto;
+  width: 100%;
+  margin: 0 0 10px;
+}
+.mode-card__avatar #reachy-3d-hud {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  min-height: 160px;
+  max-height: 220px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: color-mix(in srgb, #0a0c10 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+.mode-card__avatar #reachy-3d {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: auto;
+}
+.r3d-preview-badge {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ember, var(--accent)) 88%, #1a140c);
+  color: #0a0c10;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.r3d-hud--previewing {
+  box-shadow:
+    inset 0 0 0 2px var(--ember, var(--accent)),
+    0 8px 22px rgba(0, 0, 0, 0.4);
 }
 
-/* Mobile: controls first, smaller 3D viewport */
+/* Mobile: smaller 3D viewport */
 @media (max-width: 899px) {
-  .puppet-layout__controls { order: 1; }
-  .puppet-layout__viz { order: 2; }
   .r3d-panel { min-height: 0; }
   .r3d-panel canvas { min-height: 200px; max-height: 36vh; aspect-ratio: 4/3; }
+  .mode-card__avatar #reachy-3d-hud { max-height: 180px; }
+  .view-slot--side { max-height: 180px; }
 }
 
 /* ---------- 3D viewport panel (UX pass) ----------
@@ -1185,14 +1500,36 @@ a.routing-chip--link:hover {
 .r3d-overlay {
   position: absolute; inset: 0;
   display: flex; align-items: center; justify-content: center;
-  color: var(--muted); font-family: var(--mono); font-size: 12px;
+  color: transparent; font-family: var(--mono); font-size: 12px;
   letter-spacing: 0.3px;
-  background: rgba(15, 17, 21, 0.55);
+  background: transparent;
   pointer-events: none; /* orbit-drag reaches the canvas underneath */
   transition: opacity 0.4s ease;
 }
 .r3d-overlay.r3d-hidden { opacity: 0; visibility: hidden; }
 .r3d-overlay.r3d-failed { color: var(--blocked); }
+.glance-detect-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+}
+html[data-camera-stream="off"] .glance-detect-overlay,
+html[data-detect-overlay="off"] .glance-detect-overlay { display: none; }
+.glance-detect-box {
+  fill: rgba(125, 255, 179, 0.08);
+  stroke: #7dffb3;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.glance-detect-label {
+  fill: #e8ffe9;
+  font: 600 12px/1.2 ui-sans-serif, system-ui, sans-serif;
+}
+.glance-detect-label-bg { fill: rgba(7, 8, 12, 0.72); }
 .glance-stage__poster {
   position: absolute;
   inset: 0;
@@ -1208,6 +1545,89 @@ a.routing-chip--link:hover {
 .glance-stage__poster.glance-stage__poster--on,
 .r3d-panel--poster .glance-stage__poster {
   display: block;
+}
+html[data-camera-stream="off"] .glance-stage__poster {
+  display: none !important;
+}
+.glance-camera {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  background: #07080c;
+}
+html[data-camera-stream="off"] .glance-camera::after {
+  content: "Stream off";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+  pointer-events: none;
+}
+.view-slot {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+.view-slot--main {
+  width: 100%;
+  height: 100%;
+}
+.view-slot--side {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  min-height: 160px;
+  max-height: 220px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: color-mix(in srgb, #0a0c10 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+.view-swap {
+  display: none;
+  position: absolute;
+  z-index: 8;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, #0a0c10 72%, transparent);
+  backdrop-filter: blur(10px);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0.9;
+  pointer-events: auto;
+}
+.view-swap:hover { opacity: 1; }
+.view-swap svg { width: 14px; height: 14px; display: block; }
+.view-swap__label {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.view-swap--main {
+  top: 10px;
+  right: 36px;
+  min-height: 32px;
+  padding: 6px 10px;
+}
+.view-swap--side {
+  top: 6px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .view-swap {
+  display: inline-flex;
 }
 /* Poster-only fallback (3D failed / not booted): hide the dead canvas.
    Kiosk HUD keeps both — poster as stage, live mesh as a pip. */
@@ -1422,6 +1842,73 @@ select.setting-control {
   /* native select padding is uneven; keep height floor */
   min-height: 44px;
 }
+.setting-radios {
+  flex: 1 1 100%;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+.setting-radios legend {
+  padding: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.setting-radio {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 0;
+  cursor: pointer;
+  max-width: 100%;
+}
+.setting-radio input[type="radio"] {
+  margin-top: 4px;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  accent-color: var(--accent, #3d6ea8);
+}
+.setting-radio__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.setting-radio__label {
+  font-size: 14px;
+  color: var(--fg);
+}
+.setting-radio__help {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.setting-radio__cue {
+  border: 0;
+  margin: 6px 0 0;
+  padding: 0;
+  min-width: 0;
+}
+.setting-radio__cue legend {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 0;
+  margin: 0 0 2px;
+}
+.setting-radio__cue-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 10px 0 0;
+  font-size: 13px;
+}
 
 /* ---------- mobile breakpoint (M50 polish) ---------- */
 /* Single small-viewport rule. Desktop layout untouched.
@@ -1451,7 +1938,7 @@ select.setting-control {
   /* Always-visible emergency STOP strip on phones */
   .topbar-actions .btn-estop {
     position: sticky; bottom: 0;
-    z-index: 1001;
+    z-index: 50;
     min-height: 48px;
     box-shadow: 0 -4px 16px rgba(0,0,0,0.45);
   }
@@ -1489,6 +1976,11 @@ select.setting-control {
 
   /* mcp_bridges: base/aggregate two-up collapses to one column. */
   .grid-2col-md { grid-template-columns: 1fr !important; }
+
+  /* cockpit stage: hero + rail two-up collapses to one column on phones. */
+  html[data-ui-density="simple"][data-stage="cockpit"] .mode-shell--stage {
+    grid-template-columns: 1fr;
+  }
 
   /* backends: select + custom-id input have desktop min-widths that
      overflow on phones. Force them full-width. */
@@ -1597,6 +2089,9 @@ select.setting-control {
    Robot hardware chrome: one ~60px row, three islands.
    No Alpine/e-stop/testid contract changes. */
 header.hud-bar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
   display: grid;
   grid-template-columns: minmax(140px, 1fr) auto minmax(180px, 1fr);
   grid-template-rows: 64px;
@@ -1679,6 +2174,19 @@ header.hud-bar .topbar-actions {
   color: var(--ember, var(--accent));
   letter-spacing: 0.04em;
 }
+.hud-bar .brand__scope {
+  display: inline-block;
+  margin-left: 0.3em;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  text-transform: lowercase;
+  vertical-align: 1px;
+}
 .hud-bar .brand__rest {
   font-size: 11px;
   font-weight: 500;
@@ -1699,9 +2207,9 @@ header.hud-bar .topbar-actions {
 /* LIVE → 7px LED next to identity. Text is sr-only in the DOM. Offline is muted, not --blocked. */
 .hud-bar .topbar-ws {
   display: inline-block;
-  width: 7px;
-  height: 7px;
-  min-width: 7px;
+  width: 6px;
+  height: 6px;
+  min-width: 6px;
   padding: 0;
   margin: 0 2px 0 0;
   border-radius: 50%;
@@ -1877,6 +2385,26 @@ header.hud-bar .topbar-actions {
   background: transparent;
   border-color: transparent;
 }
+.hud-bar .topbar-chat-btn {
+  position: relative;
+}
+.hud-bar .topbar-chat-btn--live {
+  color: var(--ember, var(--accent));
+}
+.hud-bar .topbar-chat-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ember, var(--accent));
+  box-shadow: 0 0 6px color-mix(in srgb, var(--ember, var(--accent)) 70%, transparent);
+  pointer-events: none;
+}
+.hud-bar .topbar-chat-btn--off {
+  opacity: 0.45;
+}
 .hud-bar .hud-island--safety .topbar-icon-btn:hover,
 .hud-bar .hud-island--id .topbar-icon-btn:hover {
   border-color: var(--border);
@@ -1958,13 +2486,18 @@ header.hud-bar .topbar-actions {
 header.hud-bar .live-state {
   position: absolute;
   left: 12px;
-  top: calc(100% + 4px);
-  z-index: 900;
+  top: 8px;
+  z-index: 1;
   width: auto;
-  max-width: 55%;
+  max-width: 42%;
   background: transparent;
   gap: 6px;
   pointer-events: none;
+}
+html[data-stage="kiosk"] header.hud-bar .live-state {
+  /* stay inside the bar ? do not float over glance */
+  top: 8px;
+  max-width: 38%;
 }
 header.hud-bar .live-state .chip--quiet,
 header.hud-bar .live-state .chip--estop,
@@ -2068,6 +2601,10 @@ nav.subnav[data-testid="settings-subnav"] .nav-back {
     grid-column: 1 / -1;
     grid-row: 2;
     justify-self: stretch;
+  }
+  html .puppet-overlay.puppet-slideout,
+  html [data-testid="panel-puppet"].puppet-slideout {
+    top: 112px;
   }
 }
 @media (max-width: 600px) {
@@ -2474,7 +3011,11 @@ nav.subnav[data-testid="settings-subnav"] .nav-sep {
 
 /* ========== feat/webui-makeover — Simple / Operate / Setup density ========== */
 /* One chip. Label flips Simple ↔ Full in place — no 3-segment popup. */
-.ui-density {
+.ui-density,
+.ui-density--hidden {
+  display: none !important;
+}
+.ui-density-keep {
   display: inline-flex;
   align-items: center;
   flex: none;
@@ -2532,12 +3073,8 @@ html[data-ui-density="simple"] [data-testid="topbar-home"],
 html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="topbar-home"] {
   display: none !important;
 }
-html[data-ui-density="simple"] .hud-island--sound,
-html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound,
 html[data-ui-density="simple"] [data-testid="topbar-notifications"],
 html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="topbar-notifications"],
-html[data-ui-density="simple"] [data-testid="topbar-hangup"],
-html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="topbar-hangup"],
 html[data-ui-density="simple"] [data-testid="topbar-diary"],
 html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="topbar-diary"],
 html[data-ui-density="simple"] .topbar-cheatsheet,
@@ -2554,10 +3091,6 @@ html[data-ui-density="simple"] .mode-panel__blurb,
 html:not([data-ui-density]) body[data-ui-density="simple"] .mode-panel__blurb,
 html[data-ui-density="simple"] .mode-panel__routes,
 html:not([data-ui-density]) body[data-ui-density="simple"] .mode-panel__routes,
-html[data-ui-density="simple"] [data-testid="sleep-wake-pad"],
-html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="sleep-wake-pad"],
-html[data-ui-density="simple"] [data-testid="sleep-wake-list"],
-html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="sleep-wake-list"],
 html[data-ui-density="simple"] [data-testid="active-live-card"],
 html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="active-live-card"],
 html[data-ui-density="simple"] [data-testid="guard-zone-gallery"],
@@ -2577,24 +3110,21 @@ html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="setting
 
 html[data-ui-density="simple"] header.hud-bar,
 html:not([data-ui-density]) body[data-ui-density="simple"] header.hud-bar {
-  grid-template-columns: minmax(160px, 1fr) auto;
+  grid-template-columns: minmax(140px, 1fr) auto minmax(160px, 1fr);
 }
 html[data-ui-density="simple"] .hud-island--id,
 html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--id { grid-column: 1; }
+html[data-ui-density="simple"] .hud-island--sound,
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound { grid-column: 2; }
 html[data-ui-density="simple"] .hud-island--safety,
-html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--safety { grid-column: 2; }
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--safety { grid-column: 3; }
 
 html[data-ui-density="simple"] .puppet-layout,
 html:not([data-ui-density]) body[data-ui-density="simple"] .puppet-layout {
   grid-template-columns: 1fr;
 }
 
-/* Overnight Wake-up toggle MUST stay visible in Simple.
-   Do not add sleep-wakeup-toggle to the Simple hide list above. */
-html[data-ui-density="simple"] [data-testid="sleep-wakeup-toggle"],
-html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="sleep-wakeup-toggle"] {
-  display: flex !important;
-}
+/* Navbar wake toggle stays gone. Kiosk wake-on lives in the bottom dock. */
 
 @media (max-width: 900px) {
   html[data-ui-density="simple"] header.hud-bar,
@@ -2608,7 +3138,7 @@ html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="sleep-w
    Simple density defaults to kiosk (data-stage on <html>) without ?stage=.
    ?stage=faceplate|cockpit|kiosk remain optional overrides.
    Operate/Setup stay denser (no stage) unless the query is set.
-   #reachy-3d is the home hero. E-STOP / killMotors / density / Wake-up stay. */
+   #reachy-3d is the home hero. E-STOP / killMotors / density stay. No navbar wake. */
 
 /* Canvas always lives in .glance-stage (out of Puppet x-show) so stage
    variants can lay it out. Without a stage (Operate/Setup), show it only in Puppet. */
@@ -2644,7 +3174,7 @@ html:not([data-stage="faceplate"]):not([data-stage="cockpit"]):not([data-stage="
   display: block;
 }
 html:not([data-stage="faceplate"]):not([data-stage="cockpit"]):not([data-stage="kiosk"]) .mode-shell--stage[data-mode="puppet"] .puppet-layout__viz {
-  display: none;
+  display: block;
 }
 
 /* ---- shared Simple+stage: 3D is the body; HUD / E-STOP stay ---- */
@@ -2654,11 +3184,13 @@ html[data-ui-density="simple"][data-stage="kiosk"] body:has([data-testid="operat
   min-height: 100vh;
   overflow: hidden;
 }
-html[data-ui-density="simple"][data-stage="faceplate"] #main-content,
-html[data-ui-density="simple"][data-stage="cockpit"] #main-content,
-html[data-ui-density="simple"][data-stage="kiosk"] #main-content {
+html[data-ui-density="simple"][data-stage="faceplate"] body:has([data-testid="operating-mode-page"]) #main-content,
+html[data-ui-density="simple"][data-stage="cockpit"] body:has([data-testid="operating-mode-page"]) #main-content,
+html[data-ui-density="simple"][data-stage="kiosk"] body:has([data-testid="operating-mode-page"]) #main-content {
   padding: 0;
   margin: 0;
+  max-width: none;
+  width: 100%;
   min-height: calc(100vh - 64px);
 }
 html[data-ui-density="simple"][data-stage="faceplate"] .glance-stage,
@@ -2688,7 +3220,11 @@ html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage canvas {
 html[data-ui-density="simple"][data-stage="faceplate"] .puppet-layout__viz,
 html[data-ui-density="simple"][data-stage="cockpit"] .puppet-layout__viz,
 html[data-ui-density="simple"][data-stage="kiosk"] .puppet-layout__viz {
-  display: none;
+  display: block;
+  position: relative;
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 100%;
 }
 
 /* Guard / Puppet in Simple: show the live tools (stream, pan, sweep,
@@ -2862,27 +3398,64 @@ html[data-ui-density="simple"][data-stage="cockpit"] .mode-panel__blurb {
   display: none !important;
 }
 
-/* ========== KIOSK: stream contain-fits the whole window. Overlays are
-   window-fixed and land in leftover space on the right — they do not
-   reserve a layout column that crops the camera. ========== */
+/* ========== KIOSK: four in-flow panes. HUD is the top bar. Left = puppet
+   + 3D, right = Sleep/Active/Guard, bottom = wake/voice/volume + Spectra,
+   center = camera. Left/right collapse; no floating overlays, no dead corner. ========== */
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
   position: relative;
+  display: grid;
+  grid-template-columns: var(--kiosk-left) minmax(0, 1fr) var(--kiosk-right);
+  grid-template-rows: minmax(0, 1fr) var(--kiosk-sensors);
+  grid-template-areas:
+    "puppet camera modes"
+    "sensors sensors sensors";
+  height: calc(100vh - 64px);
   min-height: calc(100vh - 64px);
   margin: 0;
-  --kiosk-rail: 124px;
-  --kiosk-sensors: 104px;
+  overflow: hidden;
+  --kiosk-sensors: 132px;
   --r3d-hud-size: 100px;
   --r3d-hud-inset: 12px;
+  --kiosk-slot-gap: 12px;
+  --kiosk-slot-top: 72px;
+  --kiosk-slot-avatar-top: var(--kiosk-slot-top);
+  --kiosk-slot-modes-top: var(--kiosk-slot-top);
+  --kiosk-slot-action-bottom: calc(var(--kiosk-sensors) + 12px);
+  --puppet-slide: 420px;
+  --kiosk-rail: var(--puppet-slide);
+  --kiosk-left: 0px;
+  --kiosk-right: var(--kiosk-rail);
+  width: 100%;
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .mode-shell--stage {
+  --kiosk-left: var(--puppet-slide);
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="off"] .mode-shell--stage {
+  --kiosk-left: 0px;
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-modes="off"] .mode-shell--stage {
+  --kiosk-right: 0px;
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-modes="on"] .mode-shell--stage {
+  --kiosk-right: var(--kiosk-rail);
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-sensors="off"] .mode-shell--stage {
+  --kiosk-sensors: 0px;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: var(--kiosk-sensors);
+  grid-area: camera;
+  position: relative;
+  top: auto;
+  left: auto;
+  right: auto;
+  bottom: auto;
   z-index: 0;
   width: auto;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
   display: block;
+  overflow: hidden;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage .r3d-panel,
 html[data-ui-density="simple"][data-stage="kiosk"] .r3d-panel--poster {
@@ -2895,30 +3468,120 @@ html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage__poster {
   display: block;
   box-sizing: border-box;
   position: absolute;
-  inset: auto;
+  inset: 0;
   left: 0;
-  top: 50%;
-  right: auto;
-  bottom: auto;
-  transform: translateY(-50%);
-  width: auto;
-  height: auto;
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-  object-position: left center;
-}
-
-.sensor-strip { display: none; }
-html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  position: fixed;
-  left: 0;
+  top: 0;
   right: 0;
   bottom: 0;
-  height: var(--kiosk-sensors);
+  transform: none;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain; /* legacy fallback */
+  object-fit: cover;
+  object-position: left center; /* fallback */
+  object-position: center center;
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-camera-stream="off"] .glance-stage__poster {
+  display: none !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 8;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 28px;
+  min-height: 56px;
+  padding: 10px 4px;
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, #0a0c10 72%, transparent);
+  backdrop-filter: blur(10px);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0.88;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge:hover {
+  opacity: 1;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  transition: transform 0.2s ease;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge--left {
+  left: 0;
+  border-radius: 0 10px 10px 0;
+  border-left: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge--right {
+  right: 0;
+  border-radius: 10px 0 0 10px;
+  border-right: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge--bottom {
+  top: auto;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  flex-direction: row;
+  min-width: 72px;
+  min-height: 28px;
+  padding: 4px 12px;
+  border-radius: 10px 10px 0 0;
+  border-bottom: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge--bottom .pane-edge__label {
+  writing-mode: horizontal-tb;
+  transform: none;
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .pane-edge--left .pane-edge__label,
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-modes="on"] .pane-edge--right .pane-edge__label,
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-sensors="on"] .pane-edge--bottom .pane-edge__label {
+  display: none;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge--left svg { transform: none; }
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="off"] .pane-edge--left svg { transform: rotate(180deg); }
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge--right svg { transform: rotate(180deg); }
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-modes="off"] .pane-edge--right svg { transform: none; }
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge--bottom svg { transform: rotate(-90deg); }
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-sensors="off"] .pane-edge--bottom svg { transform: rotate(90deg); }
+.pane-edge { display: none; }
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge { display: inline-flex; }
+
+.sensor-strip { display: none; }
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-sensors="off"] .sensor-strip {
+  display: none !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
+  grid-area: sensors;
+  display: grid;
+  grid-template-columns: minmax(196px, 252px) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  height: 100%;
+  min-height: 0;
   z-index: 3;
   box-sizing: border-box;
   padding: 6px 10px 8px;
@@ -2927,6 +3590,91 @@ html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
     color-mix(in srgb, #07080c 88%, transparent);
   border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
   backdrop-filter: blur(10px);
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock-btns {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock .topbar-audio-btn {
+  min-height: 36px;
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 0 8px;
+  justify-content: center;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock .topbar-announce__voice {
+  flex: 0 0 28px;
+  min-width: 28px;
+  padding: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock .hud-icon {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock .topbar-sfx {
+  display: inline-flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock .topbar-sfx .topbar-audio-btn:first-child {
+  flex: 1 1 auto;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock .topbar-sfx__menu-btn {
+  flex: 0 0 28px;
+  min-width: 28px;
+  padding: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock .topbar-sfx__menu {
+  top: auto;
+  bottom: calc(100% + 4px);
+  left: 0;
+  right: auto;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock-name {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock-volume {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 2px;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock-volume .topbar-volume__slider {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  min-height: 28px;
+  accent-color: var(--ok, #84d68a);
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock-volpct {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-family: var(--mono, ui-monospace, monospace);
+  color: color-mix(in srgb, var(--ember, var(--accent)) 80%, #fff);
+  min-width: 2.6em;
+  text-align: right;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock .topbar-audio-msg {
+  font-size: 10px;
+  line-height: 1.2;
+  min-height: 0;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__pane {
   display: flex;
@@ -2961,26 +3709,162 @@ html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__canvas {
   border: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
 }
 
-/* Live pose pip: window-fixed in the right rail (not on the webcam). */
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage:not([data-mode="puppet"]) #reachy-3d-hud {
-  position: fixed;
-  top: 72px;
-  right: calc((var(--kiosk-rail) - var(--r3d-hud-size)) / 2);
+/* 3D default home: modes rail, above Sleep/Statue/Animated/Chat/Guard. */
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage:not([data-mode="puppet"]) #reachy-3d-hud.r3d-hud--in-puppet,
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar #reachy-3d-hud.r3d-hud--in-puppet {
+  position: relative;
+  top: auto;
+  right: auto;
   left: auto;
-  z-index: 8;
-  width: var(--r3d-hud-size);
-  height: var(--r3d-hud-size);
-  min-width: 88px;
-  min-height: 88px;
-  max-width: min(90vw, 90vh, 520px);
-  max-height: min(90vw, 90vh, 520px);
-  aspect-ratio: 1;
-  border-radius: 16px;
+  z-index: 1;
+  width: 100%;
+  height: auto;
+  min-width: 0;
+  min-height: 160px;
+  max-width: none;
+  max-height: 220px;
+  aspect-ratio: 1 / 1;
+  border-radius: 14px;
   overflow: hidden;
-  touch-action: none;
-  cursor: grab;
+  touch-action: auto;
+  cursor: default;
   transform-origin: center center;
 }
+html[data-ui-density="simple"][data-stage="kiosk"] .view-slot--side #reachy-3d-hud.r3d-hud--in-puppet,
+html[data-ui-density="simple"][data-stage="kiosk"] .view-slot--side #reachy-3d-hud,
+html[data-ui-density="simple"][data-stage="kiosk"] .view-slot--side .glance-camera {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  max-height: none;
+  aspect-ratio: auto;
+  border-radius: 0;
+  border: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage:not([data-mode="puppet"]) .view-slot--main #reachy-3d-hud.r3d-hud--in-puppet,
+html[data-ui-density="simple"][data-stage="kiosk"] .view-slot--main #reachy-3d-hud.r3d-hud--in-puppet,
+html[data-ui-density="simple"][data-stage="kiosk"] .view-slot--main #reachy-3d-hud {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  max-height: none;
+  aspect-ratio: auto;
+  border-radius: 0;
+  border: 0;
+  overflow: hidden;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .puppet-layout {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 10px;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .puppet-layout__controls {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 100%;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .puppet-layout__viz #reachy-3d,
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar #reachy-3d {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  max-height: none;
+  aspect-ratio: auto;
+  opacity: 1;
+  background: color-mix(in srgb, #0a0c10 42%, transparent);
+  border: 0;
+  border-radius: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .puppet-layout__viz .r3d-overlay,
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar .r3d-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+.r3d-hud-dock {
+  display: none;
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-r3d-popout="on"] .r3d-hud-dock {
+  display: block;
+  position: relative;
+  top: auto;
+  right: auto;
+  left: auto;
+  z-index: 7;
+  width: 100%;
+  height: 72px;
+  border-radius: 16px;
+  box-sizing: border-box;
+  background:
+    radial-gradient(circle at 50% 42%, color-mix(in srgb, #fff 18%, transparent) 0 22%,
+      color-mix(in srgb, #1a1d24 70%, transparent) 48% 100%);
+  border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  opacity: 0.38;
+  filter: grayscale(1);
+  pointer-events: auto;
+  cursor: pointer;
+}
+html[data-r3d-hud="off"] .r3d-hud-dock {
+  display: none !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-r3d-popout="on"] .mode-shell--stage:not([data-mode="puppet"]) #reachy-3d-hud,
+html[data-r3d-popout="on"] #reachy-3d-hud.r3d-hud--popout {
+  top: 80px;
+  left: 24px;
+  right: auto;
+  width: min(48vw, 56vh, 420px);
+  height: min(48vw, 56vh, 420px);
+  min-width: 220px;
+  min-height: 220px;
+  z-index: 12;
+  border-radius: 22px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 22px 60px rgba(0, 0, 0, 0.55);
+}
+.r3d-hud-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 8;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, #0a0c10 62%, transparent);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0.82;
+}
+.r3d-hud-btn:hover { opacity: 1; }
+.r3d-hud-btn svg { width: 14px; height: 14px; display: block; }
+html:not([data-r3d-popout="on"]) .r3d-dock-btn { display: none; }
+html[data-r3d-popout="on"] .r3d-popout-btn { display: none; }
 html[data-ui-density="simple"][data-stage="kiosk"] #reachy-3d-hud.r3d-hud--free {
   border-radius: 22px;
   box-shadow:
@@ -3042,67 +3926,60 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage:not([data-
   text-transform: uppercase;
   pointer-events: none;
 }
-html[data-r3d-hud="off"][data-ui-density="simple"][data-stage="kiosk"] #reachy-3d-hud {
+html[data-r3d-hud="off"][data-ui-density="simple"][data-stage="kiosk"] #reachy-3d-hud.r3d-hud--popout {
   display: none !important;
 }
-html[data-r3d-hud="off"][data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {
-  top: 72px;
-}
-html[data-overlay-modes="off"] .mode-tabs.mode-tabs--pad {
+html[data-overlay-modes="off"] .mode-tabs.mode-tabs--pad,
+html[data-overlay-modes="off"] .mode-card {
   display: none !important;
 }
-html[data-overlay-wakeup="off"] .sleep-wakeup,
-html[data-overlay-wakeup="off"] [data-testid="sleep-wakeup-toggle"] {
-  display: none !important;
-}
+/* Navbar wake toggle removed. Physical wake words / operator Active remain. */
 html[data-overlay-puppet="off"] .puppet-overlay,
 html[data-overlay-puppet="off"] [data-testid="panel-puppet"] {
-  display: none !important;
-}
-html:not([data-stage="kiosk"]) .mode-shell--stage:not([data-mode="sleep"]) .sleep-wakeup {
-  display: none;
+  transform: translateX(-110%);
+  pointer-events: none;
+  visibility: hidden;
 }
 
 /* Compact: one tool popup at a time. Modes strip stays available. */
-html[data-compact="on"] .sleep-wakeup,
 html[data-compact="on"] .puppet-overlay,
 html[data-compact="on"] [data-testid="panel-puppet"],
-html[data-compact="on"] #reachy-3d-hud {
+html[data-compact="on"] .r3d-hud-dock {
   display: none !important;
-}
-html[data-compact="on"][data-overlay-focus="wakeup"] .sleep-wakeup,
-html[data-compact="on"][data-overlay-focus="wakeup"] [data-testid="sleep-wakeup-toggle"] {
-  display: flex !important;
 }
 html[data-compact="on"][data-overlay-focus="puppet"] .puppet-overlay,
 html[data-compact="on"][data-overlay-focus="puppet"] [data-testid="panel-puppet"] {
   display: block !important;
+  transform: none;
+  visibility: visible;
+  pointer-events: auto;
+}
+html[data-compact="on"][data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .mode-card {
+  display: none !important;
 }
 html[data-compact="on"][data-overlay-focus="avatar"] #reachy-3d-hud {
   display: block !important;
 }
-html[data-compact="on"] .mode-shell--stage[data-mode="guard"] .mode-panel {
-  display: none !important;
-}
-html[data-compact="on"][data-overlay-focus="guard"] .mode-shell--stage[data-mode="guard"] .mode-panel {
+html[data-compact="on"][data-overlay-focus="avatar"][data-r3d-popout="on"] .r3d-hud-dock {
   display: block !important;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] .glance-stage__poster {
-  display: none;
+/* Guard actions live on the mode card; compact must not hide them.
+   Raise the card when compact focus is guard so pan/sweep stay tappable. */
+html[data-compact="on"][data-overlay-focus="guard"] .mode-card {
+  z-index: 6;
 }
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] .glance-stage__poster {
+  display: block;
+}
+/* data-mode=puppet is a tools overlay, not a stage takeover. 3D stays in the slideout. */
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] #reachy-3d {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  min-height: 100%;
+  min-height: 0;
   max-height: none;
   aspect-ratio: auto;
-  opacity: 1;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  background: #07080c;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] footer,
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage::after {
@@ -3114,35 +3991,64 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell__status {
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-tab__badge--now {
   display: none !important;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {
-  position: fixed;
-  right: 8px;
-  top: 184px;
+/* Operate: wrapper is transparent so tabs/panel stay grid children. */
+.mode-card { display: contents; }
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
+  grid-area: modes;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  position: relative;
+  right: auto;
+  top: auto;
   left: auto;
   bottom: auto;
   transform: none;
   z-index: 4;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  height: auto;
+  max-height: none;
+  box-sizing: border-box;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 8px 16px;
+  gap: 6px;
+  border-radius: 0;
+  background: color-mix(in srgb, #0a0c10 88%, transparent);
+  backdrop-filter: blur(12px);
+  border: 0;
+  border-left: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  box-shadow: none;
+  touch-action: auto;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card [data-testid="modes-resize"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card [data-testid="modes-drag-handle"] {
+  display: none !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {
+  position: static;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  width: calc(var(--kiosk-rail) - 16px);
-  min-width: 88px;
-  min-height: 160px;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
   box-sizing: border-box;
-  overflow: hidden;
+  overflow: visible;
   margin: 0;
-  padding: 4px 6px 18px;
+  padding: 0;
   gap: 4px;
-  border-radius: 16px;
-  background: color-mix(in srgb, #0a0c10 78%, transparent);
-  backdrop-filter: blur(12px);
-  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
-  touch-action: none;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab {
   width: 100%;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   justify-content: center;
 }
 .overlay-drag-handle--bar {
@@ -3176,39 +4082,90 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mo
   background: color-mix(in srgb, var(--ember, var(--accent)) 22%, #1a140c);
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-panel {
-  position: fixed;
-  right: 8px;
-  bottom: 16px;
-  left: auto;
-  z-index: 5;
+  position: static;
   margin: 0;
-  padding: 0;
-  width: calc(var(--kiosk-rail) - 16px);
+  padding: 6px 2px 2px;
+  width: auto;
   background: transparent;
   border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .puppet-overlay,
-html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="panel-puppet"] {
+/* Puppet: left-edge slideout shared with 3D (right rail stays Sleep/Active/Guard). */
+.puppet-overlay.puppet-slideout,
+[data-testid="panel-puppet"].puppet-slideout {
   position: fixed;
-  left: 16px;
-  right: calc(var(--kiosk-rail) + 16px);
-  bottom: calc(var(--kiosk-sensors) + 16px);
-  z-index: 6;
-  width: auto;
-  min-width: 220px;
-  min-height: 72px;
-  max-width: min(1400px, calc(100vw - 24px));
-  max-height: min(720px, calc(100vh - 80px));
+  top: 64px;
+  left: 0;
+  bottom: 0;
+  z-index: 16;
+  width: min(420px, 92vw);
+  max-width: min(420px, 92vw);
+  min-width: 0;
+  min-height: 0;
+  max-height: none;
   box-sizing: border-box;
   overflow: auto;
   margin: 0;
-  padding: 8px 10px 18px;
-  border-radius: 16px;
-  background: color-mix(in srgb, #0a0c10 78%, transparent);
-  backdrop-filter: blur(12px);
+  padding: 10px 12px 18px;
+  border-radius: 0 16px 16px 0;
+  background: color-mix(in srgb, #0a0c10 88%, transparent);
+  backdrop-filter: blur(14px);
   border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
-  touch-action: none;
+  border-left: 0;
+  box-shadow: 12px 0 40px rgba(0, 0, 0, 0.45);
+  transform: translateX(0);
+  transition: transform 0.28s ease;
+  touch-action: auto;
+}
+html[data-overlay-puppet="off"] .puppet-overlay,
+html[data-overlay-puppet="off"] [data-testid="panel-puppet"] {
+  transform: translateX(-110%);
+  pointer-events: none;
+  visibility: hidden;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .puppet-overlay,
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="panel-puppet"] {
+  grid-area: puppet;
+  position: relative;
+  top: auto;
+  left: auto;
+  bottom: auto;
+  z-index: 2;
+  width: auto;
+  max-width: none;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  max-height: none;
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px 18px;
+  transform: none;
+  visibility: visible;
+  pointer-events: auto;
+  border-radius: 0;
+  border-left: 0;
+  border-right: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  box-shadow: none;
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="off"] .puppet-overlay,
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="off"] [data-testid="panel-puppet"] {
+  display: none !important;
+  transform: none;
+  visibility: hidden;
+  pointer-events: none;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .r3d-popout-btn,
+html[data-ui-density="simple"][data-stage="kiosk"] .r3d-dock-btn,
+html[data-ui-density="simple"][data-stage="kiosk"] .r3d-hud-dock {
+  display: none !important;
+}
+.puppet-slideout__head {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 4px 2px 10px;
 }
 .overlay-drag-handle {
   cursor: grab;
@@ -3223,79 +4180,58 @@ html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="panel-puppet"] 
 .overlay-draggable.is-dragging .overlay-drag-handle {
   cursor: grabbing;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="panel-puppet"] {
-  bottom: 64px;
-}
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-panel__blurb,
-html[data-ui-density="simple"][data-stage="kiosk"] .simple-primary[data-testid="simple-primary-sleep"],
 html[data-ui-density="simple"][data-stage="kiosk"] .simple-primary[data-testid="simple-primary-guard"] {
   display: none !important;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .simple-primary[data-testid="simple-primary-active"] {
+html[data-ui-density="simple"][data-stage="kiosk"] .simple-primary[data-testid="simple-primary-sleep"] {
+  display: block !important;
   margin: 0;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .simple-primary[data-testid="simple-primary-active"] {
+  display: none !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="active-live-card"] {
+  display: block !important;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="active-live-card"] .active-live__row,
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="active-live-empty"] {
+  display: none !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="active-live-card"] .active-live__actions {
+  margin: 0 !important;
+  gap: 4px;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="active-live-card"] .active-live__actions .btn {
+  min-height: 36px;
+  width: 100%;
+  justify-content: center;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card .btn-group {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card .btn,
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card .btn-group__btn {
+  width: 100%;
+  box-sizing: border-box;
+  justify-content: center;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="sleep-listening-hint"] {
   display: none;
 }
 
-/* Wake-up: vertical Off / On, window-fixed so it can drag/resize. */
-html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup {
-  position: fixed;
-  right: 8px;
-  bottom: 16px;
-  left: auto;
-  top: auto;
-  z-index: 7;
-  width: calc(var(--kiosk-rail) - 16px);
-  min-width: 96px;
-  min-height: 112px;
-  box-sizing: border-box;
-  overflow: hidden;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  gap: 6px;
-  padding: 8px 6px 18px;
-  border-radius: 14px;
-  touch-action: none;
-}
-html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup__copy {
-  text-align: center;
-}
-html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup__controls,
-html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup .btn-group {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  gap: 4px;
-}
-html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup .btn-group {
-  flex: 1 1 auto;
-}
-html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup .btn-group__btn {
-  width: 100%;
-  min-height: 36px;
-  flex: 1 1 auto;
-}
+/* No floating wake control. */
 
-/* Guard / Puppet tools sit on the stream (left of the rail), not in the rail. */
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] .mode-panel,
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] .mode-panel {
-  left: 16px;
-  right: calc(var(--kiosk-rail, 124px) + 16px);
-  bottom: calc(var(--kiosk-sensors, 104px) + 16px);
-  transform: none;
-  width: auto;
-  max-width: none;
-  max-height: none;
-  overflow: visible;
-  padding: 6px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, #0a0c10 78%, transparent);
-  backdrop-filter: blur(12px);
-  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
-}
+/* Guard actions stay on the mode card (not a separate stream pill). */
 html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="guard"] .mode-panel,
 html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="puppet"] .mode-panel {
   left: 16px;
@@ -3323,6 +4259,9 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode=
 html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-zone-live"] .stack-row {
   margin: 0 !important;
 }
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="guard-zone-live"] .stack-row > .muted {
+  display: none !important;
+}
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] .guard-stream-img,
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-stream-img"],
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-stream-waiting"],
@@ -3334,26 +4273,12 @@ html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-m
 html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-head-pitch"] {
   display: none !important;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="panel-guard"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="panel-puppet"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="puppet-layout"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-layout"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-layout-controls"] {
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="panel-guard"] {
   display: flex !important;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-tts"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-catalog"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-catalog-filter"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-empty"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-preview-btn"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-selected"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-result"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-motors"] > div:first-child,
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-motors-result"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] .puppet-layout__controls .stack-row:has([data-testid="express-kind-emotion"]),
 html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-tts"],
 html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-catalog"] {
   display: none !important;
@@ -3362,8 +4287,7 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode=
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-patrol-hold"] {
   margin: 0 !important;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] .field-label,
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-tts"] {
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] .field-label {
   display: none;
 }
 
@@ -3434,26 +4358,28 @@ html[data-ui-density="simple"][data-stage="kiosk"] .ui-density__btn--on {
 }
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-settings"],
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlays"],
-html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-r3d-hud"],
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-modes"],
-html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-wakeup"],
-html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-puppet"] {
+html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-puppet"],
+html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-chat"],
+html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-camera-stream"] {
   display: inline-flex !important;
+}
+/* Kiosk: side/bottom panes use edge tabs. HUD overlay icons duplicate them. */
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlay-puppet"],
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlay-modes"],
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlays"] {
+  display: none !important;
 }
 .topbar-overlays {
   display: inline-flex;
   align-items: center;
   gap: 2px;
 }
-[data-testid="topbar-r3d-hud"][aria-pressed="true"],
 [data-testid="topbar-overlay-modes"][aria-pressed="true"],
-[data-testid="topbar-overlay-wakeup"][aria-pressed="true"],
 [data-testid="topbar-overlay-puppet"][aria-pressed="true"] {
   color: var(--ember, var(--accent));
 }
-[data-testid="topbar-r3d-hud"][aria-pressed="false"],
 [data-testid="topbar-overlay-modes"][aria-pressed="false"],
-[data-testid="topbar-overlay-wakeup"][aria-pressed="false"],
 [data-testid="topbar-overlay-puppet"][aria-pressed="false"] {
   opacity: 0.5;
 }
@@ -3472,13 +4398,32 @@ html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-
     min-height: 42vh;
   }
   html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
-    --kiosk-rail: 96px;
-    --kiosk-sensors: 84px;
+    --kiosk-rail: 148px;
+    --kiosk-sensors: 148px;
     --r3d-hud-size: 80px;
     --r3d-hud-inset: 8px;
+    --kiosk-slot-top: 72px;
+    --kiosk-slot-gap: 8px;
   }
-  html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {
-    top: 160px;
+  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock-btns {
+    flex: 1 1 auto;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock-volume {
+    flex: 1 1 140px;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .mode-shell--stage {
+    --kiosk-left: min(360px, 78vw);
+    --kiosk-right: 0px;
   }
   html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-sleep"],
   html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-wake"] {
@@ -3486,12 +4431,336 @@ html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-
     min-height: 40px;
     font-size: 11px;
   }
-  html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] .mode-panel,
-  html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] .mode-panel {
-    left: 8px;
-    right: calc(var(--kiosk-rail) + 8px);
-    bottom: 12px;
-    max-height: none;
-    padding: 6px 8px;
+}
+
+html:not([data-stage="kiosk"]) .sensor-strip__dock-btns,
+html:not([data-stage="kiosk"]) .sensor-strip__dock-volume { display: none; }
+
+/* ========== HUD agreed 27 Aug — Simple + Operate same chrome ========== */
+.brand__listen {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: lowercase;
+  color: var(--muted);
+  margin-left: 6px;
+  max-width: min(46vw, 420px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  display: inline-block;
+}
+html[data-ui-density="simple"] .ui-density,
+html[data-ui-density="operate"] .ui-density,
+.ui-density--hidden {
+  display: none !important;
+}
+body:has([data-testid="operating-mode-page"]) footer.site-footer,
+body:has([data-testid="operating-mode-page"]) .overview-strip,
+body:has([data-testid="operating-mode-page"]) header.hud-bar .live-state {
+  display: none !important;
+}
+html[data-ui-density="simple"] [data-testid="dock-wake-toggle"],
+html[data-ui-density="simple"] .mode-tab__badge,
+html[data-ui-density="simple"] .mode-tab__badge--now,
+html[data-ui-density="simple"] .mode-tab__badge--tools,
+html[data-ui-density="operate"] .mode-tab__badge--now,
+html[data-ui-density="operate"] .mode-tab__badge--tools {
+  display: none !important;
+}
+html[data-ui-density="simple"] .topbar-icon-label {
+  display: none;
+}
+html[data-ui-density="simple"] .hud-island--sound,
+html[data-ui-density="operate"] .hud-island--sound {
+  box-shadow: none;
+}
+.lifecycle-pad {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 4px;
+}
+.lifecycle-pad__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+.lifecycle-pad__btn.mode-tab--active,
+.lifecycle-pad__btn--on {
+  color: var(--ember, var(--accent));
+  border-color: var(--ember, var(--accent));
+}
+.mode-tabs--tiles {
+  display: flex;
+  gap: 8px;
+}
+.mode-tabs--tiles .mode-tab {
+  flex: 1 1 0;
+  min-height: 48px;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+.mode-tabs--tiles .mode-tab.mode-tab--active {
+  color: var(--ember, var(--accent));
+  border-color: var(--ember, var(--accent));
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--ember, var(--accent));
+}
+.mode-tabs--tiles .mode-tab.mode-tab--active .mode-tab__label {
+  color: var(--ember, var(--accent));
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad.mode-tabs--tiles {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
+  display: flex;
+  flex-direction: column;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar {
+  order: -1;
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  align-items: stretch;
+  gap: 8px;
+  position: relative;
+  top: auto;
+  z-index: 1;
+  margin: 0 0 6px;
+  background: transparent;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar .view-slot--side {
+  width: 128px;
+  height: 128px;
+  min-height: 128px;
+  max-height: 128px;
+  aspect-ratio: 1 / 1;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__pose {
+  margin: 0;
+  justify-content: center;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card > div:has([data-testid="toggle-sfx"]) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 6px !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card > div:has([data-testid="toggle-sfx"]) .stack-row {
+  margin: 0 !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card > div:has([data-testid="toggle-sfx"]) .btn {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 4px;
+  font-size: 11px;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card > div[style*="border-bottom"] {
+  margin-bottom: 8px !important;
+  padding-bottom: 8px !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card [style*="min-height: 32px"] {
+  min-height: 0 !important;
+  margin-top: 6px !important;
+}
+html[data-pad-view="watch"] .glance-stage__poster {
+  display: block;
+}
+
+/* ========== HUD finish 27 Aug — kiosk faceplate ========== */
+.brand__state { display: none !important; }
+.sound-tick {
+  display: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 3px 6px;
+  border-radius: 6px;
+}
+html[data-ui-density="simple"] .sound-tick,
+html:not([data-ui-density]) body[data-ui-density="simple"] .sound-tick,
+html[data-ui-density="operate"] .sound-tick {
+  display: inline-block;
+}
+html[data-ui-density="simple"] .hud-island--sound .topbar-audio-btn,
+html[data-ui-density="simple"] .hud-island--sound .topbar-announce,
+html[data-ui-density="simple"] .hud-island--sound .topbar-sfx,
+html[data-ui-density="simple"] .hud-island--sound .topbar-volume__icon,
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound .topbar-audio-btn,
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound .topbar-announce,
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound .topbar-sfx,
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound .topbar-volume__icon {
+  /* ticks carry the names; keep the real controls clickable but quiet */
+}
+html[data-ui-density="simple"] .hud-island--sound .topbar-volume__slider,
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound .topbar-volume__slider {
+  height: 2px;
+  background: var(--border);
+  box-shadow: none;
+  border-radius: 0;
+}
+html[data-ui-density="simple"] .hud-island--sound .topbar-volume__slider::-webkit-slider-runnable-track,
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound .topbar-volume__slider::-webkit-slider-runnable-track {
+  height: 2px;
+  background: var(--border);
+  box-shadow: none;
+}
+html[data-ui-density="simple"] .hud-island--sound .topbar-audio-btn--on,
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound .topbar-audio-btn--on {
+  box-shadow: none;
+  background: transparent;
+}
+.mode-tabs--tiles .mode-tab__pose--tile,
+.lifecycle-pad .mode-tab__pose--life {
+  display: none;
+}
+.mode-tabs--tiles .mode-tab {
+  flex: 1 1 0;
+  min-height: 44px;
+  justify-content: center;
+}
+html[data-ui-density="simple"] [data-testid="topbar-home"],
+html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="topbar-home"],
+html[data-ui-density="simple"] footer.site-footer,
+html:not([data-ui-density]) body[data-ui-density="simple"] footer.site-footer,
+html[data-ui-density="simple"] .overview-strip,
+html:not([data-ui-density]) body[data-ui-density="simple"] .overview-strip {
+  display: none !important;
+}
+html[data-ui-density="setup"] footer.site-footer,
+html[data-ui-density="setup"] .overview-strip {
+  display: flex;
+}
+html[data-ui-density="setup"] .overview-strip { display: block; }
+html[data-ui-density="operate"] .mode-tabs--tiles .mode-tab {
+  min-height: 36px;
+  font-size: 11px;
+}
+html[data-ui-density="operate"] header.hud-bar {
+  letter-spacing: 0.01em;
+}
+html[data-ui-density="setup"] .nav-group-label {
+  color: var(--ember, var(--accent));
+  opacity: 0.7;
+  letter-spacing: 0.14em;
+}
+.r3d-overlay:empty,
+.r3d-overlay[aria-hidden="true"]:empty {
+  display: none;
+  background: transparent;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .r3d-overlay {
+  background: transparent;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .r3d-overlay.r3d-failed {
+  display: none;
+}
+nav.subnav::-webkit-scrollbar, .mode-tabs::-webkit-scrollbar { display: none; } nav.subnav, .mode-tabs { scrollbar-width: none; }
+
+/* Issue #66: a feature toggle (Chat gate, Webcam stream) must not look like the
+   selected lifecycle mode. Mode buttons keep ``btn--primary``; toggles show a
+   small on/off state instead. */
+.btn--toggle { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.btn--toggle .tog-state {
+  font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 1px 6px; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--muted);
+}
+.btn--toggle[aria-pressed="true"] .tog-state {
+  color: var(--ok, #6ee7a8); border-color: color-mix(in srgb, var(--ok, #6ee7a8) 55%, var(--border));
+}
+
+/* Issue #66 — phone layout (<= 700px): the kiosk's side rail (148px at <=900px)
+   was narrower than the mode card's own controls, so the Sleep/Chat/Webcam
+   and Statue/Animated/Guard buttons were cut off. Stack instead: camera, then
+   the full-width mode card, then the sensor strip; the page scrolls. */
+@media (max-width: 700px) {
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(140px, 26vh) auto auto;
+    grid-template-areas:
+      "camera"
+      "modes"
+      "sensors";
+    height: auto;
+    min-height: calc(100vh - 64px);
+    overflow: visible;
   }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
+    border-left: 0;
+    border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+    overflow: visible;
+    max-height: none;
+    padding: 10px 10px 18px;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar .view-slot--side {
+    width: 96px; height: 96px; min-height: 96px; max-height: 96px;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card .btn {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge { display: none !important; }
+  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip { min-width: 0; }
+}
+
+/* Issue #66 — phone header (<= 600px): two stacked rows (identity, then
+   controls) instead of squeezing the brand to 18px ("Reac") beside a 446px
+   island. Specificity matches the density rules above so it wins. */
+@media (max-width: 600px) {
+  html[data-ui-density] header.hud-bar,
+  html:not([data-ui-density]) body[data-ui-density] header.hud-bar {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    height: auto;
+    min-width: 0;
+  }
+  html[data-ui-density] header.hud-bar .hud-island--id,
+  html:not([data-ui-density]) body[data-ui-density] header.hud-bar .hud-island--id {
+    grid-column: 1; grid-row: 1; justify-self: stretch; min-width: 0; max-width: 100%;
+  }
+  html[data-ui-density] header.hud-bar .hud-island--safety,
+  html:not([data-ui-density]) body[data-ui-density] header.hud-bar .hud-island--safety {
+    grid-column: 1; grid-row: 2; justify-self: stretch;
+    flex-wrap: wrap; justify-content: space-between; min-width: 0; max-width: 100%;
+  }
+  html[data-ui-density] header.hud-bar .hud-island--sound,
+  html:not([data-ui-density]) body[data-ui-density] header.hud-bar .hud-island--sound {
+    grid-column: 1; grid-row: 3; justify-self: stretch;
+  }
+  html[data-ui-density] header.hud-bar .brand,
+  html[data-ui-density] header.hud-bar .brand h1 { min-width: 0; max-width: 100%; }
+  html .puppet-overlay.puppet-slideout,
+  html [data-testid="panel-puppet"].puppet-slideout { top: 150px; }
+}
+
+/* Issue #66 — the side panel is taller than the viewport on a laptop: keep a
+   visible thin scrollbar and bottom padding so the last line is never cut off
+   under the sensor strip without a hint that it scrolls. */
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
+  scrollbar-width: thin;
+  padding-bottom: 36px;
+  scroll-padding-bottom: 36px;
 }

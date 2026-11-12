@@ -22,20 +22,23 @@ def _isolate(tmp_path, monkeypatch):
 # ---- config --------------------------------------------------------------
 
 def test_defaults_off():
+    assert active_mode.DEFAULT_ENABLED is False
     assert active_mode.enabled() is False
     assert active_mode.min_level() == "normal"
     assert active_mode.presence_grace_s() == 900.0
     assert active_mode.cooldown_s() == 30.0
-    assert active_mode.config() == (False, "normal", 900.0, 30.0)
+    assert active_mode.config() == (
+        False, "normal", 900.0, 30.0, True)
 
 
 def test_set_config_roundtrip_and_persists():
     assert active_mode.set_config(
         enabled=True, min_level="quiet", presence_grace_s=120, cooldown_s=10) is True
-    assert active_mode.config() == (True, "quiet", 120.0, 10.0)
+    assert active_mode.config() == (True, "quiet", 120.0, 10.0, True)
     assert json.loads(active_mode.ACTIVE_MODE_FILE.read_text()) == {
         "enabled": True, "min_level": "quiet",
-        "presence_grace_s": 120.0, "cooldown_s": 10.0}
+        "presence_grace_s": 120.0, "cooldown_s": 10.0,
+        "dance_on_person_detection": True}
 
 
 def test_set_config_rejects_bad_values():
@@ -45,12 +48,23 @@ def test_set_config_rejects_bad_values():
         enabled=True, min_level="normal", presence_grace_s=0, cooldown_s=5) is False
     assert active_mode.set_config(
         enabled=True, min_level="normal", presence_grace_s=60, cooldown_s=-1) is False
-    assert active_mode.config() == (False, "normal", 900.0, 30.0)  # nothing persisted
+    assert active_mode.config() == (False, "normal", 900.0, 30.0, True)  # nothing persisted
 
 
 def test_corrupt_file_falls_back_to_defaults():
     active_mode.ACTIVE_MODE_FILE.write_text("{not json")
-    assert active_mode.config() == (False, "normal", 900.0, 30.0)
+    assert active_mode.config() == (False, "normal", 900.0, 30.0, True)
+
+
+# ---- partial set_config (absent = unchanged) ------------------------------
+
+def test_set_config_partial_keeps_other_keys():
+    assert active_mode.set_config(enabled=True) is True
+    assert active_mode.config() == (True, "normal", 900.0, 30.0, True)
+    assert active_mode.set_config(dance_on_person_detection=False) is True
+    assert active_mode.config() == (True, "normal", 900.0, 30.0, False)
+    assert active_mode.set_config(min_level="loud") is True
+    assert active_mode.config() == (True, "loud", 900.0, 30.0, False)
 
 
 # ---- is_upward_breach ----------------------------------------------------

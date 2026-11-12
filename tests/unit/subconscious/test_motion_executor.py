@@ -221,6 +221,9 @@ def test_cache_miss_when_voice_does_not_match(monkeypatch, fake_reachy, tmp_path
     # Persona swapped to a different voice mid-flight.
     monkeypatch.setattr(motion_executor, "_persona_voice_or_none",
                         lambda: "en_GB-alan-low")
+    import reachy_subconscious_expression_app.identity.personas as personas_mod
+    monkeypatch.setattr(personas_mod, "current_persona",
+                        lambda: MagicMock(voice="en_GB-alan-low"))
 
     synth_calls: list[tuple[str, str | None]] = []
     real_wav = tmp_path / "real.wav"
@@ -247,13 +250,48 @@ def test_cache_miss_when_voice_does_not_match(monkeypatch, fake_reachy, tmp_path
     assert len(synth_calls) == 1, f"expected one synth call, got {synth_calls!r}"
 
 
+def test_cache_hit_for_network_engine(monkeypatch, fake_reachy):
+    """Issue #149: wake greetings cached under the pinned network voice
+    should skip a second synth the same way piper cache hits do."""
+    reg = _stub_registry(emotions=("welcoming1",))
+    voice = "alloy"
+    _seed_cache("Yes?", voice)
+    monkeypatch.setattr(motion_executor, "_persona_voice_or_none", lambda: voice)
+    monkeypatch.setattr(motion_executor, "_tts_master_on", lambda: True)
+
+    synth_calls: list[str] = []
+
+    class _SpyEngine:
+        engine_id = "network"
+        def is_available(self): return True
+        def synthesize_to_wav(self, text, voice=None, instructions=None):
+            synth_calls.append(text)
+            return Path("/never/written.wav")
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.tts.engines.get_engine",
+        lambda override=None: ("network", _SpyEngine()),
+    )
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.tts.engines.resolve_announce_voice",
+        lambda **k: voice,
+    )
+
+    d = MotionDesire(
+        source="reaction", intent="greet", intensity=0.4,
+        announce_text="Yes?", announce_engine="network", announce_voice=voice,
+    )
+    execute_desire(d, fake_reachy, reg)
+    assert synth_calls == [], f"expected network cache hit, got {synth_calls!r}"
+
+
 def test_cache_miss_for_non_piper_engine(monkeypatch, fake_reachy, tmp_path):
-    """Cache is piper-only (different engines = different waveforms).
-    A desire pinned to espeak should never hit the wake cache."""
+    """espeak waveforms are not interchangeable with the greeting cache."""
     reg = _stub_registry(emotions=("welcoming1",))
     voice = "en_US-lessac-low"
     _seed_cache("Yes?", voice)  # cached, but irrelevant for espeak.
     monkeypatch.setattr(motion_executor, "_persona_voice_or_none", lambda: voice)
+    monkeypatch.setattr(motion_executor, "_tts_master_on", lambda: True)
 
     synth_calls: list[str] = []
     real_wav = tmp_path / "espeak.wav"
@@ -314,7 +352,9 @@ def test_tts_only_speaks_but_does_not_move(monkeypatch, fake_reachy, tmp_path):
     execute_desire(d, fake_reachy, reg, tts_only=True)
 
     # Spoke (synth ran for the announce).
-    assert synth_calls == [("Entering guard mode. I'll keep watch.", None)]
+    from reachy_subconscious_expression_app.tts.engines import resolve_announce_voice
+    expected_voice = resolve_announce_voice(engine_id="piper")
+    assert synth_calls == [("Entering guard mode. I'll keep watch.", expected_voice)]
     # But NEVER moved: no play_move AND no set_target (the two motor-write
     # seams the executor could touch).
     fake_reachy.play_move.assert_not_called()
@@ -325,8 +365,13 @@ def test_stand_up_straight_marker_applies_neutral_posture(monkeypatch, fake_reac
     """The ``stand_up_straight`` marker squares to the neutral posture via one
     ``goto_target`` — level head (pitch 0), symmetric antenna splay [-a, +a],
     facing forward (yaw 0) — using the SDK's real API (no recorded primitive)."""
+    from reachy_subconscious_expression_app.behaviours import antenna as antenna_mod
     from reachy_subconscious_expression_app.guard import settings as gs
 
+    monkeypatch.setattr(antenna_mod, "HARD_DISABLE", False)
+    monkeypatch.setattr(antenna_mod, "ANTENNA_LISTENING_FILE", tmp_path / "antenna-listening")
+    monkeypatch.setattr(antenna_mod, "ANTENNA_WRITES_FILE", tmp_path / "antenna-writes")
+    antenna_mod.set_allow_writes(True)
     monkeypatch.setattr(gs, "GUARD_SETTINGS_FILE", tmp_path / "guard-settings.json")
     monkeypatch.delenv("REACHY_GUARD_STAND_UP_STRAIGHT", raising=False)
 
@@ -342,6 +387,55 @@ def test_stand_up_straight_marker_applies_neutral_posture(monkeypatch, fake_reac
     assert kw["body_yaw"] == 0.0              # facing forward
     assert kw["head"].shape == (4, 4)         # a real head pose was built
     fake_reachy.play_move.assert_not_called()
+
+
+def test_nudge_pose_body_yaw_carries_world_look(monkeypatch, fake_reachy, tmp_path):
+    """Base yaw is torso. World look = body + neck-relative head yaw so the
+    face turns with the body instead of the Stewart stealing the yaw."""
+    import math
+    import reachy_mini.utils as rmu
+    from reachy_subconscious_expression_app.behaviours import antenna as antenna_mod
+    from reachy_subconscious_expression_app.core import motor_nudge as mn
+
+    pose_file = tmp_path / "nudge-pose.json"
+    monkeypatch.setattr(mn, "POSE_FILE", pose_file)
+    monkeypatch.setattr(antenna_mod, "allow_writes", lambda: False)
+    mn.write_pose({**mn.zero_pose(), "body_yaw": 20.0, "head_yaw": 5.0})
+
+    captured = {}
+
+    def fake_chp(**kwargs):
+        captured.update(kwargs)
+        import numpy as np
+        return np.eye(4)
+
+    monkeypatch.setattr(rmu, "create_head_pose", fake_chp)
+
+    d = MotionDesire(source="reaction", intent="calm", intensity=0.2,
+                     primitives=["nudge_pose"])
+    execute_desire(d, fake_reachy, _stub_registry())
+    fake_reachy.goto_target.assert_called_once()
+    kw = fake_reachy.goto_target.call_args.kwargs
+    assert abs(kw["body_yaw"] - math.radians(20.0)) < 1e-6
+    assert captured.get("yaw") == 25.0
+    assert captured.get("degrees") is True
+
+
+def test_stand_up_straight_omits_antennas_when_hard_disabled(monkeypatch, fake_reachy, tmp_path):
+    from reachy_subconscious_expression_app.behaviours import antenna as antenna_mod
+    from reachy_subconscious_expression_app.guard import settings as gs
+
+    monkeypatch.setattr(antenna_mod, "HARD_DISABLE", True)
+    monkeypatch.setattr(gs, "GUARD_SETTINGS_FILE", tmp_path / "guard-settings.json")
+    monkeypatch.delenv("REACHY_GUARD_STAND_UP_STRAIGHT", raising=False)
+
+    reg = _stub_registry()
+    d = MotionDesire(source="reaction", intent="calm", intensity=0.2,
+                     primitives=["stand_up_straight"])
+    execute_desire(d, fake_reachy, reg)
+    kw = fake_reachy.goto_target.call_args.kwargs
+    assert "antennas" not in kw
+    assert kw["body_yaw"] == 0.0
 
 
 def test_stand_up_straight_with_no_reachy_returns_none(monkeypatch, tmp_path):
@@ -376,6 +470,28 @@ def test_stand_up_straight_goto_target_failure_is_swallowed(monkeypatch, fake_re
     assert plan is None
     fake_reachy.goto_target.assert_called_once()
     fake_reachy.play_move.assert_not_called()
+
+
+def test_urgent_broadcast_pauses_then_resumes_media(monkeypatch, fake_reachy):
+    calls = []
+    monkeypatch.setattr(
+        motion_executor, "_max_volume_for_urgent", lambda: calls.append("vol"))
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.integrations.urgent_media.pause_if_playing",
+        lambda: calls.append("pause") or True,
+    )
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.integrations.urgent_media.resume_if_paused",
+        lambda was: calls.append(("resume", was)),
+    )
+    monkeypatch.setattr(motion_executor, "_speak_only", lambda d: calls.append("speak"))
+    d = MotionDesire(
+        source="reaction", intent="alert", intensity=0.8,
+        announce_text="walk poopy", urgent_broadcast=True,
+        primitives=["welcoming1"],
+    )
+    execute_desire(d, fake_reachy, _stub_registry(), tts_only=True)
+    assert calls == ["vol", "pause", "speak", ("resume", True)]
 
 
 def test_log_activity_failure_does_not_break_execute(monkeypatch, fake_reachy):

@@ -30,9 +30,16 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import threading
 from pathlib import Path
 
 log = logging.getLogger("state_paths")
+
+_state_dir_lock = threading.Lock()
+# (XDG base string, resolved ``<base>/reachy`` path). Keyed by the env/home
+# value so a test that redirects ``XDG_STATE_HOME`` remakes the folder once
+# for the new home instead of leaking the previous process-wide path.
+_state_dir_cache: tuple[str, Path] | None = None
 
 
 def state_dir() -> Path:
@@ -43,11 +50,31 @@ def state_dir() -> Path:
     ``<base>/reachy`` and ensures the directory exists. Creation failures
     propagate so a bad permissions setup surfaces immediately rather
     than silently dropping state.
+
+    The path is cached and the folder is created once per distinct XDG
+    home (issue #88). The wake-word audio loop used to call this on
+    every model on every block via the realtime-arm check.
     """
+    global _state_dir_cache
     base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    p = Path(base) / "reachy"
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    cached = _state_dir_cache
+    if cached is not None and cached[0] == base:
+        return cached[1]
+    with _state_dir_lock:
+        cached = _state_dir_cache
+        if cached is not None and cached[0] == base:
+            return cached[1]
+        p = Path(base) / "reachy"
+        p.mkdir(parents=True, exist_ok=True)
+        _state_dir_cache = (base, p)
+        return p
+
+
+def _reset_for_tests() -> None:
+    """Drop the cached path so a later ``state_dir()`` mkdirs again."""
+    global _state_dir_cache
+    with _state_dir_lock:
+        _state_dir_cache = None
 
 
 # (legacy /tmp path, new XDG-relative basename). The list is the

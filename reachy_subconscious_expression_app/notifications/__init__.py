@@ -126,7 +126,11 @@ from .llm import (
 # ---- silent-signaling + pre-prompt + fallback ----------------------------
 from .silent import (
     SILENT_URGENCIES,
+    URGENT_URGENCIES,
     should_signal_silently,
+    is_urgent,
+    queued_is_urgent,
+    peek_has_urgent,
     primitive_for_silent_signal,
     PRE_PROMPT_FILE,
     append_pre_prompt_entry,

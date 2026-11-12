@@ -36,6 +36,55 @@ Prefer env overrides in tests (`monkeypatch.setenv` **before** first resolve, or
 2. Announcement TTS — `tts/gate` + engines (default OFF)  
 3. Animation SFX — `expression/animation_audio` + `play_move(sound=)`  
 
+## Chat LLM fallback
+`LOCAL_LLM_FALLBACK_MODEL` (default unset = primary-only retry). Example:
+`gemini-3.5-flash-lite` on the same LiteLLM URL (median first token ~0.95 s).
+Do not use the `auxiliary` alias, and do not use `gemini-3.1-flash-lite`
+(20–33 s stall).
+
+## Env overlay
+Committed placeholders: `.env.example`. The live robot `.env` is not in git.
+LAN-only services (HA, Hermes, F5, MQTT, remote STT/TTS, diarize) stay unset
+until configured — no private IPs in the tree. OpenAI-compatible cloud
+defaults to `https://api.openai.com/v1`; lan/device scopes fail closed if
+the LAN proxy URL is missing.
+
+## Processing scope
+`processing_scope` in user-settings (`device` / `lan` / `cloud`, default
+`cloud`). Central resolver: `core/processing_scope.py`. See
+`docs/PROCESSING_SCOPE.md`. Live on the next STT/LLM/TTS/expression/MCP
+call. Hugging Face / Gemini / OpenAI realtime backend class still
+switches at the next conversation.
+
+## Pipecat voice modes (optional)
+
+Unset `REACHY_PIPECAT_ENABLED` = off (no behaviour change). Setting
+`voice_mode` (`local` / `pipecat_fast` / `diarize`) plus the
+`set_voice_mode` tool selects the path; no keyword matching. Fast path
+is SmallWebRTC (`aiortc` extra `[webrtc]`) against
+`REACHY_PIPECAT_URL=http://<pipecat-host>:8186`. Conversations await
+ready (`REACHY_PIPECAT_READY_TIMEOUT_S`, default 5 s).
+`REACHY_PIPECAT_FALLBACK` is `none` by default (unset = none): if the
+fast path is down, log ERROR, set `voice_path=pipecat_unavailable` on
+`/routing` and `/state`, and do not run local STT/LLM/TTS. Set
+`REACHY_PIPECAT_FALLBACK=local` only when you want the optional spoken
+fallback. `lan` / `device` scopes treat that hop as cloud egress unless
+`REACHY_PIPECAT_LAN_ONLY=1` (only after verifying the server uses
+LAN-only models). Diarize mode uses
+`REACHY_DIARIZER=moss` (LiteLLM `moss-diarize` batch) or `nemo`; if that
+backend is down the mode says so and does not fall back to plain STT.
+See `docs/pipecat-integration.md`. Loopback mock:
+`python scripts/pipecat_mock_server.py`.
+
+## Live NeMo diarize (optional)
+Unset `REACHY_DIARIZE_DISCOVERY_URL` = off (no behaviour change). Gate:
+`conversation.live_diarize.diarize_enabled()` (env flag AND
+`processing_scope`: off in `device`; `lan` needs a LAN URL). Example: `http://<diarize-host>:7861/connect`. Moss
+STT still owns turn text/timing; NeMo only supplies a `Speaker N:` prefix
+from the latest final. Do not install `pipecat-ai` on the Pi 5 (see
+`docs/LIVE_DIARIZE.md`). Never commit a LAN host. The web UI must not
+open this socket.
+
 ## Tests
 ```bash
 # from repo root

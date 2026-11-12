@@ -14,8 +14,14 @@
       <span class="chip"
             :class="stateChipClass()"
             x-text="stateLabel()"></span>
-      <span class="chip chip--guard" x-show="guardEngaged" x-cloak
+            <span class="chip chip--guard" x-show="guardEngaged" x-cloak
             data-testid="overview-guard-chip">guard</span>
+      <template x-if="runningAgents && runningAgents.length > 0">
+        <span class="chip" data-testid="overview-agents-chip"
+              style="background:rgba(0,180,255,0.22);color:#00d4ff;border:1px solid #00d4ff;font-weight:600"
+              :title="runningAgentsTooltip()"
+              x-text="'⚡ ' + runningAgentsLabel()"></span>
+      </template>
     </div>
     <p class="overview-strip__hint text-meta" data-testid="overview-hint"
        role="status" aria-live="polite"
@@ -27,6 +33,9 @@ function overviewStrip() {
   return {
     robotState: null,
     guardEngaged: false,
+    // Issue #69: the template reads these; they were never defined (Alpine threw
+    // "runningAgents is not defined" on every /glance load).
+    runningAgents: [],
     init() {
       if (window.__lastWsState) this.onWs(window.__lastWsState);
       else this.loadOnce();
@@ -40,6 +49,17 @@ function overviewStrip() {
       this.guardEngaged = !!(sig.guard_mode_engaged
         || (st.guard && st.guard.engaged)
         || (st.guardian && st.guardian.guard_mode_engaged));
+      const ag = (st.agents && st.agents.active_runs) || [];
+      this.runningAgents = Array.isArray(ag) ? ag : [];
+    },
+    runningAgentsLabel() {
+      const n = this.runningAgents.length;
+      const names = Array.from(new Set(this.runningAgents.map((r) => (r && r.agent) || 'agent')));
+      return n === 1 ? (names[0] + ' running') : (n + ' agents running');
+    },
+    runningAgentsTooltip() {
+      const names = Array.from(new Set(this.runningAgents.map((r) => (r && r.agent) || 'agent')));
+      return 'Running: ' + names.join(', ');
     },
     async loadOnce() {
       try {

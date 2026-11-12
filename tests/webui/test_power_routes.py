@@ -128,7 +128,7 @@ def test_post_power_422_on_unknown_or_missing_field(client):
 
 # ---- auth tier (POST is FAMILY, GET is public) ------------------------------
 
-LAN_CLIENT = ("10.0.0.5", 12345)
+LAN_CLIENT = ("192.0.2.5", 12345)
 FAMILY_TOKEN = "fam-token-deadbeef"
 
 

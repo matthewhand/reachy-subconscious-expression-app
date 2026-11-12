@@ -82,13 +82,13 @@ def test_base_chrome_has_audio_topbar_controls(client):
     assert 'aria-haspopup="menu"' in html
     assert 'href="/animation_audio"' in html
     # Honesty: menu Mute all = speakers vol 0% (not one-tap cycle)
-    assert "Mute all speakers (vol 0%)" in html or "Mute all (vol 0%)" in html
+    assert "Mute all speakers (vol 0%)" in html
     assert "E-stop requested" in html
     assert "cycleSfx" in html
-    assert "order = ['silent', 'sound']" in html or "Never one-tap into mute-all" in html
+    assert "order = ['silent', 'sound']" in html
     assert "mute_all" in html  # distinct SFX mode from cold master-off
     assert 'data-testid="topbar-estop-pending"' in html
-    assert "window.reachyFetch" in html or "window.reachyUrl" in html
+    assert "window.reachyFetch" in html
     assert 'data-testid="topbar-hotkey-legend"' in html
     assert 'data-testid="mode-consequence"' in html
     assert 'data-testid="topbar-quiet-enable"' in html
@@ -157,7 +157,7 @@ def test_mute_all_put_exposes_speakers_muted_on_state(client, monkeypatch, tmp_p
     aa.set_sound_enabled(True, volume_ctl=vol)
     info = aa.set_sound_enabled(False, volume_ctl=vol)
     assert aa.pre_silent_volume() is not None
-    assert info.get("pre_silent_volume") is not None or aa.pre_silent_volume() is not None
+    assert info.get("pre_silent_volume") is not None
     r = client.get("/state")
     assert r.status_code == 200
     audio = r.json()["audio"]

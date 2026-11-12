@@ -41,15 +41,15 @@ def test_no_file_means_no_override():
 
 
 def test_set_armed_roundtrip_and_atomic_file():
-    armed_set.set_armed(["okay_nabu", "hey_luna"], default="hey_luna")
+    armed_set.set_armed(["okay_nabu", "hey_mycroft"], default="hey_mycroft")
     p = armed_set.armed_file()
     assert p.exists()
     assert not p.with_suffix(p.suffix + ".tmp").exists()  # atomic replace
     doc = json.loads(p.read_text())
-    assert doc == {"armed": ["okay_nabu", "hey_luna"], "default": "hey_luna"}
+    assert doc == {"armed": ["okay_nabu", "hey_mycroft"], "default": "hey_mycroft"}
     # default-first ordering on read
-    assert armed_set.armed_override() == ["hey_luna", "okay_nabu"]
-    assert armed_set.default_override() == "hey_luna"
+    assert armed_set.armed_override() == ["hey_mycroft", "okay_nabu"]
+    assert armed_set.default_override() == "hey_mycroft"
 
 
 def test_corrupt_file_is_ignored():
@@ -66,11 +66,11 @@ def test_empty_armed_list_in_hand_edited_file_falls_back():
 
 def test_hand_edited_file_drops_unknown_broken_and_stop(caplog):
     armed_set.armed_file().write_text(json.dumps(
-        {"armed": ["okay_nabu", "ghost", "hey_monster", "stop"]}))
+        {"armed": ["okay_nabu", "ghost", "hey_monster", "hey_luna", "stop"]}))
     with caplog.at_level("WARNING"):
         assert armed_set.armed_override() == ["okay_nabu"]
     text = caplog.text
-    assert "ghost" in text and "hey_monster" in text and "stop" in text
+    assert "ghost" in text and "hey_monster" in text and "hey_luna" in text and "stop" in text
 
 
 def test_hand_edited_file_all_invalid_falls_back():
@@ -80,15 +80,15 @@ def test_hand_edited_file_all_invalid_falls_back():
 
 
 def test_effective_default_prefers_stored_choice_when_armed():
-    armed_set.set_armed(["okay_nabu", "hey_luna"], default="hey_luna")
-    assert armed_set.effective_default(["hey_luna", "okay_nabu"]) == "hey_luna"
+    armed_set.set_armed(["okay_nabu", "hey_mycroft"], default="hey_mycroft")
+    assert armed_set.effective_default(["hey_mycroft", "okay_nabu"]) == "hey_mycroft"
 
 
 def test_effective_default_falls_back_to_list_head():
-    assert armed_set.effective_default(["okay_nabu", "hey_luna"]) == "okay_nabu"
+    assert armed_set.effective_default(["okay_nabu", "hey_mycroft"]) == "okay_nabu"
     # stored default that is no longer armed is ignored
     armed_set.armed_file().write_text(json.dumps(
-        {"armed": ["okay_nabu"], "default": "hey_luna"}))
+        {"armed": ["okay_nabu"], "default": "hey_mycroft"}))
     assert armed_set.effective_default(["okay_nabu"]) == "okay_nabu"
 
 
@@ -97,7 +97,7 @@ def test_file_signature_changes_on_write_and_delete():
     armed_set.set_armed(["okay_nabu"])
     sig1 = armed_set.file_signature()
     assert sig1 is not None
-    armed_set.set_armed(["okay_nabu", "hey_luna"])
+    armed_set.set_armed(["okay_nabu", "hey_mycroft"])
     assert armed_set.file_signature() != sig1
     armed_set.armed_file().unlink()
     assert armed_set.file_signature() is None
@@ -133,13 +133,13 @@ def test_set_armed_rejects_stop_word():
 
 
 def test_set_armed_rejects_default_outside_set():
-    with pytest.raises(ValueError, match="default 'hey_luna' must be one of"):
-        armed_set.set_armed(["okay_nabu"], default="hey_luna")
+    with pytest.raises(ValueError, match="default 'totally_fake_wake' must be one of"):
+        armed_set.set_armed(["okay_nabu"], default="totally_fake_wake")
 
 
 def test_set_armed_dedupes_and_strips():
-    doc = armed_set.set_armed([" okay_nabu ", "okay_nabu", "hey_luna"])
-    assert doc["armed"] == ["okay_nabu", "hey_luna"]
+    doc = armed_set.set_armed([" okay_nabu ", "okay_nabu", "hey_mycroft"])
+    assert doc["armed"] == ["okay_nabu", "hey_mycroft"]
 
 
 # ---- precedence chain: file > env > defaults ------------------------------
@@ -156,8 +156,8 @@ def test_resolve_env_beats_defaults(monkeypatch):
 
 def test_resolve_file_beats_env(monkeypatch):
     monkeypatch.setenv("REACHY_WAKE_MODELS", "hey_mycroft")
-    armed_set.set_armed(["okay_nabu", "hey_luna"], default="hey_luna")
-    assert resolve_wake_models() == ["hey_luna", "okay_nabu"]
+    armed_set.set_armed(["okay_nabu", "hey_mycroft"], default="hey_mycroft")
+    assert resolve_wake_models() == ["hey_mycroft", "okay_nabu"]
 
 
 def test_resolve_falls_back_to_env_when_file_unusable(monkeypatch):
@@ -168,18 +168,18 @@ def test_resolve_falls_back_to_env_when_file_unusable(monkeypatch):
 
 def test_resolve_explicit_env_value_arg_skips_file():
     """Tests that pass env_value ask for env-parse semantics specifically."""
-    armed_set.set_armed(["hey_luna"])
+    armed_set.set_armed(["hey_mycroft"])
     assert resolve_wake_models("okay_nabu") == ["okay_nabu"]
     assert resolve_wake_models("") == list(DEFAULT_WAKE_MODELS)
 
 
 def test_guardian_ctor_picks_up_file_override(monkeypatch, tmp_path):
     monkeypatch.delenv("REACHY_WAKE_MODELS", raising=False)
-    armed_set.set_armed(["hey_luna", "okay_nabu"], default="okay_nabu")
+    armed_set.set_armed(["hey_mycroft", "okay_nabu"], default="okay_nabu")
     g = Guardian(state=StateMachine(initial=State.IDLE),
                  queue=DesiresQueue(path=tmp_path / "q.jsonl"),
                  conscious=ConsciousHook())
-    assert g.wake_models == ["okay_nabu", "hey_luna"]
+    assert g.wake_models == ["okay_nabu", "hey_mycroft"]
     assert g.wake_model == "okay_nabu"
 
 
@@ -243,14 +243,14 @@ def test_poll_noop_when_file_unchanged(rearm_guardian):
 def test_poll_rearms_on_file_change(rearm_guardian):
     g = rearm_guardian
     old = g._listener
-    armed_set.set_armed(["hey_luna", "okay_nabu"], default="hey_luna")
+    armed_set.set_armed(["hey_mycroft", "okay_nabu"], default="hey_mycroft")
     assert g._poll_wake_armed_set() is True
     assert old.stopped
     assert g._listener is not old
     assert g._listener.started
-    assert g._listener.model_names == ["hey_luna", "okay_nabu"]
-    assert g.wake_models == ["hey_luna", "okay_nabu"]
-    assert g.wake_model == "hey_luna"
+    assert g._listener.model_names == ["hey_mycroft", "okay_nabu"]
+    assert g.wake_models == ["hey_mycroft", "okay_nabu"]
+    assert g.wake_model == "hey_mycroft"
     # injected clock-free idempotence: a second poll with no new write is a noop
     assert g._poll_wake_armed_set() is False
 
@@ -272,9 +272,9 @@ def test_poll_rearm_carries_pause_state_and_sensitivity(rearm_guardian):
 
 def test_poll_rearms_on_file_delete_back_to_defaults(rearm_guardian, monkeypatch):
     g = rearm_guardian
-    armed_set.set_armed(["okay_nabu"])
+    armed_set.set_armed(["hey_mycroft"])
     assert g._poll_wake_armed_set() is True
-    assert g.wake_models == ["okay_nabu"]
+    assert g.wake_models == ["hey_mycroft"]
     armed_set.armed_file().unlink()
     assert g._poll_wake_armed_set() is True
     assert g.wake_models == list(DEFAULT_WAKE_MODELS)
@@ -298,7 +298,7 @@ def test_poll_skipped_when_ctor_pinned_models(tmp_path, monkeypatch):
                  wake_model=["okay_nabu"])
     g._listener_factory = FakeListener
     g._listener = FakeListener(g.wake_models)
-    armed_set.set_armed(["hey_luna"])
+    armed_set.set_armed(["hey_mycroft"])
     assert g._poll_wake_armed_set() is False
     assert g.wake_models == ["okay_nabu"]
 
@@ -308,7 +308,7 @@ def test_poll_skipped_before_listener_exists(tmp_path, monkeypatch):
     g = Guardian(state=StateMachine(initial=State.IDLE),
                  queue=DesiresQueue(path=tmp_path / "q.jsonl"),
                  conscious=ConsciousHook())
-    armed_set.set_armed(["hey_luna"])
+    armed_set.set_armed(["hey_mycroft"])
     assert g._poll_wake_armed_set() is False
 
 
@@ -320,10 +320,10 @@ def test_rearm_failure_keeps_old_listener(rearm_guardian):
         raise RuntimeError("factory exploded")
 
     g._listener_factory = _boom
-    armed_set.set_armed(["hey_luna"])
+    armed_set.set_armed(["hey_mycroft"])
     assert g._poll_wake_armed_set() is False
     assert g._listener is old
-    assert g.wake_models != ["hey_luna"]  # set untouched on failure
+    assert g.wake_models != ["hey_mycroft"]  # set untouched on failure
 
 
 # ---- WebUI routes ----------------------------------------------------------
@@ -356,18 +356,18 @@ def test_get_wake_armed_reports_env_source(client, monkeypatch):
 def test_post_wake_armed_persists_and_wins_precedence(client, monkeypatch):
     monkeypatch.setenv("REACHY_WAKE_MODELS", "hey_mycroft")
     r = client.post("/wake_words/armed", json={
-        "armed": ["okay_nabu", "hey_luna"], "default": "hey_luna"})
+        "armed": ["okay_nabu", "hey_mycroft"], "default": "hey_mycroft"})
     assert r.status_code == 200
     b = r.json()
     assert b["ok"] is True
-    assert b["armed"] == ["hey_luna", "okay_nabu"]  # default-first
-    assert b["default"] == "hey_luna"
+    assert b["armed"] == ["hey_mycroft", "okay_nabu"]  # default-first
+    assert b["default"] == "hey_mycroft"
     assert b["source"] == "file"
     # the guardian-facing resolver sees the same thing
-    assert resolve_wake_models() == ["hey_luna", "okay_nabu"]
+    assert resolve_wake_models() == ["hey_mycroft", "okay_nabu"]
     # and the GET reflects it
     assert client.get("/wake_words/armed").json()["armed"] == [
-        "hey_luna", "okay_nabu"]
+        "hey_mycroft", "okay_nabu"]
 
 
 def test_post_wake_armed_400_on_empty_set(client):
@@ -397,7 +397,7 @@ def test_post_wake_armed_400_on_stop_word(client):
 
 def test_post_wake_armed_400_on_default_outside_set(client):
     r = client.post("/wake_words/armed",
-                    json={"armed": ["okay_nabu"], "default": "hey_luna"})
+                    json={"armed": ["okay_nabu"], "default": "totally_fake_wake"})
     assert r.status_code == 400
     assert "must be one of" in r.json()["error"]
 
@@ -442,8 +442,8 @@ def test_wake_words_tab_renders_interactive_controls(client, monkeypatch):
 
 
 def test_wake_words_tab_reflects_file_override(client):
-    armed_set.set_armed(["hey_luna"], default="hey_luna")
+    armed_set.set_armed(["hey_mycroft"], default="hey_mycroft")
     t = client.get("/wake_words").text
     assert 'data-testid="wake-armed-source">file<' in t
-    assert "armed: ['hey_luna',]" in t
-    assert "def: 'hey_luna'" in t
+    assert "armed: ['hey_mycroft',]" in t
+    assert "def: 'hey_mycroft'" in t

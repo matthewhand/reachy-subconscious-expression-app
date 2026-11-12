@@ -21,6 +21,7 @@ def client():
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(antenna, "ANTENNA_LISTENING_FILE", tmp_path / "antenna")
+    monkeypatch.setattr(antenna, "HARD_DISABLE", False)
 
 
 def test_get_default_off(client):

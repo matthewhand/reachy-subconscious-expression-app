@@ -243,7 +243,7 @@ def test_agents_no_agent_maps_to_unconfigured(client, monkeypatch, tmp_path):
 
 def test_agents_configured_maps_to_active(client, monkeypatch, tmp_path):
     monkeypatch.setattr(ag_reg, "DEFAULT_STATE_FILE", tmp_path / "agent.json")
-    monkeypatch.setenv(HERMES_URL_ENV, "http://10.0.0.30")
+    monkeypatch.setenv(HERMES_URL_ENV, "http://hermes.example")
     r = client.get("/agents")
     assert _state_of(r.text, "agents-status-badge") == "active"
 

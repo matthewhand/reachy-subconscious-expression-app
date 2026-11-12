@@ -45,6 +45,7 @@ EXT_TOOLS = REPO_ROOT / "external_tools"
 DEFAULT_PROFILE_DIR = REPO_ROOT / "external_profiles" / "subconscious_expression"
 DEFAULT_HA_SPEC = Path.home() / "refs" / "openapi-specs" / "home-assistant.yaml"
 from ..core.credentials import DEFAULT_ENV_FILE  # honours REACHY_ENV_FILE + fallback chain
+from ..core.redaction import redact_tokens, safe_repr
 
 
 # ---- tool-spec helpers ---------------------------------------------------
@@ -166,6 +167,10 @@ async def _open_mcp_bridge(stack: AsyncExitStack, bridge_name: str) -> list[_MCP
     server = registry.get(bridge_name)
 
     env = {**os.environ, **cfg.env}
+    import shutil
+    if shutil.which(cfg.command, path=env.get("PATH")) is None:
+        raise FileNotFoundError(
+            f"MCP bridge {bridge_name!r}: command {cfg.command!r} not found on PATH")
     log.info("launching MCP bridge %r: %s %s", bridge_name, cfg.command, " ".join(cfg.args))
     params = StdioServerParameters(command=cfg.command, args=cfg.args, env=env)
     read, write = await stack.enter_async_context(stdio_client(params))
@@ -286,11 +291,9 @@ async def run_one(
                           invoke, [t.name for t in tools])
                 return 4
             print()
-            print(f"{'=' * 60}\nMANUAL INVOKE: {invoke}({json.dumps(invoke_args or {})})\n{'=' * 60}")
+            print(f"{'=' * 60}\nMANUAL INVOKE: {invoke}({safe_repr(invoke_args or {}, max_length=200)})\n{'=' * 60}")
             result = await dispatch_tool_call(target, invoke, invoke_args or {})
-            preview = json.dumps(result)
-            if len(preview) > 800:
-                preview = preview[:800] + "…"
+            preview = safe_repr(result, max_length=800)
             print(f"  → result: {preview}")
             return 0
 
@@ -304,19 +307,6 @@ async def run_one(
 
 
 async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int:
-    """Execute the LLM call flow with tools and prompt.
-    
-    This function calls a chat completion endpoint using the OpenAI SDK.
-    The endpoint can be:
-    - A LiteLLM proxy (custom base URL + proxy token)
-    - A local LLM server (Ollama, vLLM, etc.)
-    - OpenAI API directly (api.openai.com)
-    
-    Required env vars:
-    - OPENAI_API_KEY: API key/token (can be LiteLLM proxy token, not just OpenAI)
-    - OPENAI_BASE_URL: Custom endpoint URL (optional, defaults to api.openai.com)
-    - MODEL_NAME: Model name (optional, defaults to gpt-4o-mini)
-    """
     if not prompt:
         log.error("--prompt is required unless using --list-mcp-tools or --invoke")
         return 2
@@ -349,31 +339,40 @@ async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int
     if dry_run:
         log.info("--dry-run: skipping LLM call. Would send:")
         print(json.dumps({
-            "system_prompt_first_300": sys_prompt[:300] + "…",
-            "user_message": prompt,
+            "system_prompt_first_300": redact_tokens(sys_prompt)[:300] + "…",
+            "user_message": redact_tokens(prompt),
             "tool_count": len(openai_tool_specs),
             "tool_names": [t["function"]["name"] for t in openai_tool_specs],
         }, indent=2))
         return 0
 
-    api_key = os.environ.get("OPENAI_API_KEY")  # Can be LiteLLM proxy token, not just OpenAI
+    api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
         log.error("OPENAI_API_KEY not set; either set it or use --dry-run")
         return 3
     model = os.environ.get("MODEL_NAME") or "gpt-4o-mini"
-    base_url = os.environ.get("OPENAI_BASE_URL")  # Custom base URL for LiteLLM/local proxy
+    # OPENAI_API_KEY is LiteLLM-only on this robot. Never default the
+    # SDK to api.openai.com (that 401s and leaks the proxy token).
+    base_url = (
+        (os.environ.get("OPENAI_BASE_URL") or "").strip()
+        or (os.environ.get("OPENAI_API_BASE") or "").strip()
+    )
+    if not base_url:
+        log.error(
+            "OPENAI_BASE_URL not set; OPENAI_API_KEY is LiteLLM-only — "
+            "refusing to call api.openai.com. Set OPENAI_BASE_URL or use --dry-run"
+        )
+        return 3
     try:
         from openai import AsyncOpenAI
     except ImportError:
         log.error("openai SDK not installed")
         return 3
 
-    kwargs = {"api_key": api_key}
-    if base_url:
-        kwargs["base_url"] = base_url
+    kwargs = {"api_key": api_key, "base_url": base_url}
     client = AsyncOpenAI(**kwargs)
 
-    log.info("calling %s @ %s", model, base_url or "api.openai.com")
+    log.info("calling %s @ %s", model, base_url)
     resp = await client.chat.completions.create(
         model=model,
         messages=[
@@ -386,7 +385,8 @@ async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int
     msg = resp.choices[0].message
     print()
     print("=" * 60)
-    print(f"LLM reply: {msg.content or '(no text — only tool calls)'}")
+    reply = redact_tokens(msg.content) if msg.content else "(no text — only tool calls)"
+    print(f"LLM reply: {reply}")
     print("=" * 60)
 
     for tc in (msg.tool_calls or []):
@@ -395,7 +395,7 @@ async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int
             args = json.loads(fn.arguments or "{}")
         except Exception:
             args = {}
-        print(f"\nTOOL CALL: {fn.name}({json.dumps(args)})")
+        print(f"\nTOOL CALL: {fn.name}({safe_repr(args)})")
         target = next((t for t in tools if t.name == fn.name), None)
         if target is None:
             print(f"  → no handler for {fn.name}")
@@ -411,7 +411,7 @@ async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int
                 os.environ.pop("REACHY_DESIRES_PATH", None)
             else:
                 os.environ["REACHY_DESIRES_PATH"] = prev_q
-        print(f"  → result: {json.dumps(result)[:300]}")
+        print(f"  → result: {safe_repr(result, max_length=300)}")
         try:
             with open(test_queue) as f:
                 for line in f:

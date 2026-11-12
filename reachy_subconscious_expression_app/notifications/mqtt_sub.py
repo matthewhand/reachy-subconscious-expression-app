@@ -34,8 +34,8 @@ Design constraints (mirrors `auto_quiet.py` / `notifications_mqtt.py`):
 
 Config (env vars)
 -----------------
-  REACHY_MQTT_SUB_HOST      broker host (default: MQTT_HOST from M20.5,
-                            which itself defaults to homeassistant.local)
+  REACHY_MQTT_SUB_HOST      broker host (default: MQTT_HOST from M20.5;
+                            unset = subscriber not started)
   REACHY_MQTT_SUB_PORT      broker port (default: MQTT_PORT, then 1883)
   REACHY_MQTT_SUB_USERNAME  optional (default: MQTT_USERNAME)
   REACHY_MQTT_SUB_PASSWORD  optional (default: MQTT_PASSWORD)
@@ -78,9 +78,8 @@ log = logging.getLogger("notifications.mqtt.sub")
 
 def sub_host() -> str:
     return (
-        os.environ.get("REACHY_MQTT_SUB_HOST")
-        or os.environ.get("MQTT_HOST")
-        or "homeassistant.local"
+        (os.environ.get("REACHY_MQTT_SUB_HOST") or "").strip()
+        or (os.environ.get("MQTT_HOST") or "").strip()
     )
 
 
@@ -606,6 +605,9 @@ class MQTTSubscriber:
         Returns True once connected, False on failure/timeout. Best-effort:
         a False return is logged, not raised — `start()` keeps the retry
         thread alive so a later broker recovery reconnects."""
+        if not (self._host or "").strip():
+            log.info("mqtt-sub: MQTT host not configured; skip")
+            return False
         try:
             self._client = self._make_client()
             self._client.on_connect = self._on_connect
@@ -697,6 +699,9 @@ def spawn_default_subscriber() -> "MQTTSubscriber | None":
     if not topic_map:
         log.info("mqtt-sub: REACHY_MQTT_SUB_TOPICS unset/empty — subscriber "
                  "not started (default)")
+        return None
+    if not sub_host():
+        log.info("mqtt-sub: MQTT host not configured; subscriber not started")
         return None
     sub = MQTTSubscriber(topic_map)
     sub.start()

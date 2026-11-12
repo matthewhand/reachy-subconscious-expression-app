@@ -10,6 +10,14 @@
 
 ## Next
 
+5a. **Device sleep/stop without a tool call** — Qwen3-0.6B on the A72
+    often fails to call tools (25-tool prompt: no calls; 5-tool: only
+    sometimes). There is no working non-LLM fast path: the wake-word
+    `stop` detector does not end a local-pipeline turn (listener hook
+    still unwired, M8), and the pipeline always sends the transcript
+    to the LLM. Do **not** add keyword matching on the chat text.
+    Next step is to wire the existing stop-word hook and a dedicated
+    sleep voice path that is not transcript keyword matching.
 6. **2D HUD product decision** — remove dead Settings → Display toggle **or** re-attach schematic to Signals.
 7. M65 HA Assist — real pipeline for `ha_assist` wake mode (if still product-desired).
 8. Optional: secondary active-mode persona (D5 full product) only if operators still want it.
@@ -17,9 +25,16 @@
 
 ## Later
 
-10. Hermes webhook path if Hermes adds push (debt D4).
-11. Remove Voice WIP banner when Phase 3 criteria in `VOICE_UNIFICATION.md` are met.
-12. Full USER_GUIDE prose rewrite (banner + retired-tab sweep landed 2026-08-13).
+10. Daemon 50 Hz control loop has no supported rate knob; revisit if upstream adds one.
+10a. **#41 leftover** — guardian-state publish is still a full overwrite. Same-process writers share ``_GUARDIAN_STATE_LOCK``; a cross-process merge-under-flock (so a concurrent publish cannot drop ``guard_mode_engaged``) is not in the verb-queue cap PR.
+10b. **#36 leftover** — ``POST /voice/deps/install|uninstall`` still waits on the POST (now off the loop via ``to_thread``). A ``202`` job + progress endpoint is a UI change, not this freeze fix. Same-query concurrent ``/look_at`` can still cross; a guardian-echoed request id is the next step.
+10c. **#36 leftover** — ``_camera_mjpeg_generator`` is a sync iterator with ``time.sleep(0.15)``. It is not an ``async def`` (out of the #36 source-contract). Moving it to ``iterate_in_threadpool`` is a separate stream-ownership change.
+10d. **#38 leftover** — Copilot ``guard_window`` has no live endpoint (the schedule page is still proposed). A real guard-hours write is a product decision, not this honesty fix.
+10e. **#43 leftover** — a per-label confidence floor (instead of a name list) and dropping Haar from the patrol decision path are product decisions, not this evidence-store / face-pitch fix.
+10f. **#46 leftover** — idle 10 Hz subconscious tick still has no mtime gate; ``/camera/detections`` still runs Haar in the WebUI process. Ambient history is now time-windowed (1 h); the 6 h / 24 h chart pills still request more than the retained window.
+11. Hermes webhook path if Hermes adds push (debt D4).
+12. Remove Voice WIP banner when Phase 3 criteria in `VOICE_UNIFICATION.md` are met.
+13. Full USER_GUIDE prose rewrite (banner + retired-tab sweep landed 2026-08-13).
 
 ## Done (selected)
 

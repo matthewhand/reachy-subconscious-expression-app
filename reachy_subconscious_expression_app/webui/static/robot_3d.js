@@ -15,8 +15,9 @@
 // (yaw + 6 stewart legs) plus a 2-tuple for antennas. Verified against the
 // upstream SDK in /venvs/apps_venv/.../reachy_mini/reachy_mini.py.
 //
-// Passive joints, theming, and idle camera tween are explicitly deferred —
-// the leg rods will float at large head poses. Tracked in the M41 commit.
+// Head plate is posed from head_pose (closed-loop Stewart passives are not
+// streamed). Motor horns still take the 6 stewart angles; each rod is then
+// aimed from its horn gimbal to the matching attachment on the head plate.
 //
 // Lazy boot: the heavy three.js / URDF init is deferred until the canvas
 // scrolls into view OR the user hovers it OR ~1.5 s has elapsed. This lets
@@ -35,6 +36,18 @@ const BOOT_DELAY_MS = 1500;
 
 const STEWART_NAMES = ['stewart_1', 'stewart_2', 'stewart_3', 'stewart_4', 'stewart_5', 'stewart_6'];
 
+// Closed-loop Stewart neck: each rod should span horn gimbal → head plate.
+// Leg 6's platform attachment is the original tree parent of xl_330
+// (passive_7_link_y); we plant a marker on the head when we reparent it.
+const STEWART_LEG_SPEC = [
+  { rod: 'stewart_link_rod', gimbal: 'passive_1_link_x', tip: 'closing_1_1', platform: 'closing_1_2' },
+  { rod: 'stewart_link_rod_2', gimbal: 'passive_2_link_x', tip: 'closing_2_1', platform: 'closing_2_2' },
+  { rod: 'stewart_link_rod_3', gimbal: 'passive_3_link_x', tip: 'closing_3_1', platform: 'closing_3_2' },
+  { rod: 'stewart_link_rod_4', gimbal: 'passive_4_link_x', tip: 'closing_4_1', platform: 'closing_4_2' },
+  { rod: 'stewart_link_rod_5', gimbal: 'passive_5_link_x', tip: 'closing_5_1', platform: 'closing_5_2' },
+  { rod: 'stewart_link_rod_6', gimbal: 'passive_6_link_x', tip: 'passive_7_link_x', platform: null },
+];
+
 // ---- status overlay (UX pass) ---------------------------------------------
 // The template layers `#reachy-3d-overlay` over the canvas ("3D view —
 // connecting…", see .r3d-overlay in style.css). We hide it on the first
@@ -50,9 +63,9 @@ function overlayHideFirstFrame() {
     el.classList.add('r3d-hidden');
     el.classList.remove('r3d-poster-fallback');
   }
-  // Kiosk HUD keeps the camera poster as the stage; only hide it when the
+  // Kiosk glance keeps the camera poster as the stage; only hide it when the
   // 3D canvas is the hero (Puppet / Operate / faceplate / cockpit).
-  if (!kioskHud()) hidePoster();
+  if (!kioskHero()) hidePoster();
 }
 
 function overlayShowFailure() {
@@ -80,14 +93,21 @@ function kioskHero() {
 }
 
 function puppetOpen() {
-  // Puppet is an overlay, not a lifecycle. Never expand the 3D pip to
-  // full-stage just because tools are open.
-  return false;
+  // Puppet is a left pane, not a lifecycle. 3D lives in the modes rail.
+  try {
+    return document.documentElement.getAttribute('data-overlay-puppet') === 'on';
+  } catch (e) { return false; }
 }
 
 function kioskHud() {
-  // Ultra-simple home: camera poster is the stage; live URDF is a HUD pip.
-  return kioskHero() && !puppetOpen();
+  // Camera poster is the stage. 3D lives in the puppet pane, not a rail pip.
+  return false;
+}
+
+function cameraStreamOn() {
+  try {
+    return document.documentElement.getAttribute('data-camera-stream') !== 'off';
+  } catch (e) { return true; }
 }
 
 function shouldBoot3d() {
@@ -106,18 +126,10 @@ function r3dPanel() {
 function syncKioskHud() {
   const panel = r3dPanel();
   if (!panel) return;
-  const hud = kioskHud();
-  panel.classList.toggle('r3d-panel--hud', hud);
-  if (hud) {
-    panel.setAttribute('data-r3d-hud', 'true');
-    const img = posterEl();
-    if (!img || !img.classList.contains('glance-stage__poster--on')) {
-      loadPosterSrc().then(showPoster).catch(() => showPoster(tokenUrl(POSTER_POSE)));
-    }
-  } else {
-    panel.removeAttribute('data-r3d-hud');
-    hidePoster();
-  }
+  // Camera stage stays the poster. Do not hide it when 3D is in the puppet pane.
+  panel.classList.remove('r3d-panel--hud');
+  panel.removeAttribute('data-r3d-hud');
+  if (kioskHero()) applyCameraStream();
 }
 
 function posterEl() {
@@ -129,6 +141,8 @@ function hidePoster() {
   if (!img) return;
   img.hidden = true;
   img.classList.remove('glance-stage__poster--on');
+  // Drop src so the browser stops fetching /camera/latest.jpg.
+  try { img.removeAttribute('src'); } catch (e) {}
   const panel = img.closest('.r3d-panel');
   if (panel) panel.classList.remove('r3d-panel--poster');
 }
@@ -166,13 +180,24 @@ function bust(url) {
   return url + join + 't=' + Date.now();
 }
 
-async function requestLiveCapture() {
+let _captureInFlight = false;
+
+// Issue #69: POST /camera/capture takes a camera frame, so it must only ever follow an
+// explicit user tap (see the poster click handler below). It used to fire from
+// page load / the kiosk poster poll (since the Simple-kiosk makeover), which meant
+// merely opening /glance captured camera images, even while the robot was asleep.
+async function requestLiveCapture(explicit = false) {
+  if (explicit !== true) return;
+  if (!cameraStreamOn() || _captureInFlight) return;
+  _captureInFlight = true;
   try {
     await reachyFetch('/camera/capture', { method: 'POST' });
   } catch (e) {}
+  _captureInFlight = false;
 }
 
 async function loadPosterSrc() {
+  if (!cameraStreamOn()) return null;
   // Prefer a live/recent camera frame over a hours-old gallery JPEG.
   try {
     const meta = await reachyFetch('/camera/latest');
@@ -189,7 +214,8 @@ async function loadPosterSrc() {
   } catch (e) {}
   try {
     const r = await reachyFetch('/guard/latest_capture');
-    if (r.ok) {
+    if (r.status === 204 || !r.ok) { /* no capture yet */ }
+    else {
       const b = await r.json();
       if (b && b.ok && b.url) return tokenUrl(b.url);
     }
@@ -202,36 +228,88 @@ async function loadPosterSrc() {
 
 let _posterPoll = null;
 
-function armPosterFallback() {
-  const delay = kioskHud() ? 0 : POSTER_FALLBACK_MS;
-  if (kioskHud()) {
-    requestLiveCapture();
+function stopPosterPoll() {
+  if (_posterPoll) {
+    clearInterval(_posterPoll);
+    _posterPoll = null;
   }
+}
+
+function startPosterPoll() {
+  if (!kioskHero() || !cameraStreamOn() || _posterPoll) return;
+  _posterPoll = setInterval(() => {
+    if (!kioskHero() || !cameraStreamOn()) {
+      stopPosterPoll();
+      hidePoster();
+      return;
+    }
+    loadPosterSrc().then((src) => {
+      if (!src || !cameraStreamOn()) return;
+      const img = posterEl();
+      if (img) showPoster(src);
+    }).catch(() => {});
+  }, 4000);
+}
+
+let _streamApplied = null;
+
+function applyCameraStream() {
+  const on = cameraStreamOn();
+  if (!on) {
+    stopPosterPoll();
+    hidePoster();
+    _streamApplied = false;
+    return;
+  }
+  if (!kioskHero()) {
+    _streamApplied = true;
+    return;
+  }
+  _streamApplied = true;
+  loadPosterSrc().then((src) => {
+    if (!cameraStreamOn() || !src) return;
+    showPoster(src);
+  }).catch(() => {
+    if (cameraStreamOn()) showPoster(tokenUrl(POSTER_POSE));
+  });
+  startPosterPoll();
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (ev) => {
+    const t = ev.target;
+    const img = t && t.closest ? t.closest('#' + POSTER_ID) : null;
+    if (!img || img.hidden) return;
+    requestLiveCapture(true)
+      .then(() => loadPosterSrc())
+      .then((src) => { if (src) showPoster(src); })
+      .catch(() => {});
+  });
+}
+
+function armPosterFallback() {
+  if (kioskHero() && !cameraStreamOn()) {
+    hidePoster();
+    return;
+  }
+  const delay = kioskHero() ? 0 : POSTER_FALLBACK_MS;
   loadPosterSrc().then((src) => {
     const wait = delay;
     setTimeout(() => {
       const ov = document.getElementById(OVERLAY_ID);
       // Real robot frame already painted as the hero — leave the canvas.
-      // Kiosk HUD still wants the poster behind the pip.
-      if (!kioskHud() && ov && ov.classList.contains('r3d-hidden') && !ov.classList.contains('r3d-poster-fallback')) {
+      // Kiosk still wants the poster as the stage.
+      if (!kioskHero() && ov && ov.classList.contains('r3d-hidden') && !ov.classList.contains('r3d-poster-fallback')) {
         return;
       }
+      if (kioskHero() && !cameraStreamOn()) return;
       showPoster(src);
     }, wait);
   }).catch(() => {
+    if (kioskHero() && !cameraStreamOn()) return;
     showPoster(tokenUrl(POSTER_POSE));
   });
-  if (kioskHud() && !_posterPoll) {
-    _posterPoll = setInterval(() => {
-      if (!kioskHud()) return;
-      loadPosterSrc().then((src) => {
-        const img = posterEl();
-        if (img && img.classList.contains('glance-stage__poster--on')) {
-          showPoster(src);
-        }
-      }).catch(() => {});
-    }, 4000);
-  }
+  startPosterPoll();
 }
 
 function flashStatus(msg, { failed = false } = {}) {
@@ -376,6 +454,108 @@ function applyHeadJoints(robot, head) {
   }
 }
 
+function urdfFrame(robot, name) {
+  if (!robot || !name) return null;
+  return (robot.links && robot.links[name])
+    || (robot.frames && robot.frames[name])
+    || (robot.joints && robot.joints[name])
+    || null;
+}
+
+const _rodFrom = new THREE.Vector3();
+const _rodTo = new THREE.Vector3();
+const _rodDir = new THREE.Vector3();
+const _rodQuat = new THREE.Quaternion();
+const _rodScale = new THREE.Vector3(1, 1, 1);
+const _rodWorld = new THREE.Matrix4();
+const _rodParentInv = new THREE.Matrix4();
+const _rodLocalAxis = new THREE.Vector3();
+
+function worldPosOf(obj, out) {
+  obj.updateMatrixWorld(true);
+  return out.setFromMatrixPosition(obj.matrixWorld);
+}
+
+function bindStewartLegs(robot, headLink) {
+  if (!robot) return [];
+  robot.updateMatrixWorld(true);
+  if (headLink) headLink.updateMatrixWorld(true);
+  const legs = [];
+  STEWART_LEG_SPEC.forEach((spec) => {
+    const rod = urdfFrame(robot, spec.rod);
+    const gimbal = urdfFrame(robot, spec.gimbal);
+    const tip = urdfFrame(robot, spec.tip);
+    let platform = spec.platform ? urdfFrame(robot, spec.platform) : null;
+    if (!rod || !gimbal) return;
+    if (!platform && headLink) {
+      const oldParent = urdfFrame(robot, 'passive_7_link_y');
+      platform = new THREE.Object3D();
+      platform.name = 'closing_6_2';
+      if (oldParent) {
+        worldPosOf(oldParent, _rodTo);
+        headLink.updateMatrixWorld(true);
+        headLink.worldToLocal(_rodTo);
+        platform.position.copy(_rodTo);
+      }
+      headLink.add(platform);
+    }
+    if (!platform) return;
+    let restLength = 0.085;
+    _rodLocalAxis.set(1, 0, 0);
+    if (tip) {
+      worldPosOf(rod, _rodFrom);
+      worldPosOf(tip, _rodTo);
+      const localTip = rod.worldToLocal(_rodTo.clone());
+      const len = localTip.length();
+      if (len > 1e-6) {
+        restLength = len;
+        _rodLocalAxis.copy(localTip).multiplyScalar(1 / len);
+      }
+    }
+    rod.matrixAutoUpdate = false;
+    legs.push({
+      rod,
+      gimbal,
+      platform,
+      localAxis: _rodLocalAxis.clone(),
+      restLength,
+    });
+  });
+  return legs;
+}
+
+function aimStewartRods(legs) {
+  if (!legs || !legs.length) return;
+  // Motor joints just changed — refresh world matrices from the scene root
+  // before reading gimbal / plate positions. Head is reparented onto the
+  // same root, so one pass covers both chains.
+  let root = legs[0].gimbal;
+  while (root && root.parent) root = root.parent;
+  if (root) root.updateMatrixWorld(true);
+  for (let i = 0; i < legs.length; i++) {
+    const leg = legs[i];
+    worldPosOf(leg.gimbal, _rodFrom);
+    worldPosOf(leg.platform, _rodTo);
+    _rodDir.subVectors(_rodTo, _rodFrom);
+    const len = _rodDir.length();
+    if (len < 1e-6) continue;
+    _rodDir.multiplyScalar(1 / len);
+    _rodLocalAxis.copy(leg.localAxis);
+    _rodQuat.setFromUnitVectors(_rodLocalAxis, _rodDir);
+    _rodScale.set(1, 1, 1);
+    _rodWorld.compose(_rodFrom, _rodQuat, _rodScale);
+    const parent = leg.rod.parent;
+    if (parent) {
+      parent.updateMatrixWorld(true);
+      _rodParentInv.copy(parent.matrixWorld).invert();
+      leg.rod.matrix.multiplyMatrices(_rodParentInv, _rodWorld);
+    } else {
+      leg.rod.matrix.copy(_rodWorld);
+    }
+    leg.rod.updateMatrixWorld(true);
+  }
+}
+
 function applyAntennaJoints(robot, antennas) {
   if (!Array.isArray(antennas) || antennas.length < 2) return;
   if (robot.joints['left_antenna']) robot.setJointValue('left_antenna', -antennas[1]);
@@ -393,8 +573,9 @@ function applyAntennaJoints(robot, antennas) {
 // quat:[x,y,z,w]}), which the daemon DOES expose cheaply.
 //
 // The head plate is reparented out of the leg chain onto `robotRoot` so its
-// transform is ours to set. The 6 leg rods stay static — the long-deferred
-// "leg rods float" cosmetic (M41).
+// transform is ours to set. Motor horns still follow the 6 stewart angles;
+// aimStewartRods then spans each rod from horn gimbal to the plate (the
+// closed-loop passive solution the daemon does not stream).
 //
 // Pose frame (critical for height): the SDK/daemon report a *command* pose
 // where identity ≈ rest and z is relative to home. Physical/URDF world z is
@@ -496,12 +677,12 @@ function copyPose(p) {
 }
 
 function robotIsSleeping() {
+  // Live lifecycle only. The Sleep *tab* is the operator panel, not motors —
+  // treating data-mode=sleep as rest froze the avatar while the robot stood.
   try {
-    const shell = document.querySelector('[data-testid="glance-mode"]');
-    if (shell && shell.getAttribute('data-mode') === 'sleep') return true;
     const st = window.__lastWsState;
-    const s = ((st && st.signals && st.signals.current_state)
-      || (st && st.guardian && st.guardian.state) || '').toString().toLowerCase();
+    const s = ((st && st.guardian && st.guardian.state)
+      || (st && st.signals && st.signals.current_state) || '').toString().toLowerCase();
     return s === 'sleeping';
   } catch (e) {
     return false;
@@ -544,10 +725,11 @@ function bootRobot(canvas) {
   const scene = new THREE.Scene();
 
   const camera = new THREE.PerspectiveCamera(35, width / height, 0.05, 50);
-  // Pulled back 3/4 so the full Mini (and the sleep drop) stays in the pip.
-  // A high look-at is a top-down blob; a camera inside the mesh is empty.
-  camera.position.set(0.72, 0.30, 0.92);
-  camera.lookAt(0, 0.14, 0);
+  // Head-centric: rest head is ~0.177 m (HEAD_Z_OFFSET). Keep the same
+  // distance/zoom, raise the look-at so the face fills the frame instead of
+  // the body/base.
+  camera.position.set(0.68, 0.44, 0.86);
+  camera.lookAt(0, 0.22, 0);
 
   // Lights — soft three-point.
   scene.add(new THREE.AmbientLight(0xffffff, 0.55));
@@ -580,7 +762,7 @@ function bootRobot(canvas) {
   controls.enableDamping = false;
   controls.minDistance = 0.3;
   controls.maxDistance = 2.5;
-  controls.target.set(0, 0.14, 0);
+  controls.target.set(0, 0.22, 0);
   controls.update();
   controls.addEventListener('change', requestRender);
 
@@ -591,6 +773,120 @@ function bootRobot(canvas) {
 
   let robot = null;
   let headState = null;
+  let stewartLegs = null;
+  let previewRun = null;
+  let lastLivePose = copyPose(INIT_HEAD_POSE);
+  let lastLiveAnt = INIT_ANTENNAS.slice();
+  const _prevQa = new THREE.Quaternion();
+  const _prevQb = new THREE.Quaternion();
+
+  function previewActive() {
+    return !!(previewRun && previewRun.frames && previewRun.frames.length);
+  }
+
+  function stopPreview() {
+    previewRun = null;
+    try { window._reachyPreviewQueue = null; } catch (e) {}
+  }
+
+  function lerpNum(a, b, u) {
+    return a + (b - a) * u;
+  }
+
+  function samplePreviewFrame(frames, t) {
+    if (!frames || !frames.length) return null;
+    if (t <= (frames[0].t || 0)) return frames[0];
+    const last = frames[frames.length - 1];
+    if (t >= (last.t || 0)) return last;
+    let i = 1;
+    while (i < frames.length && (frames[i].t || 0) < t) i += 1;
+    const a = frames[i - 1];
+    const b = frames[i];
+    const span = Math.max(1e-6, (b.t || 0) - (a.t || 0));
+    const u = Math.max(0, Math.min(1, (t - (a.t || 0)) / span));
+    const pa = a.pos || [0, 0, 0];
+    const pb = b.pos || pa;
+    const aa = a.antennas || [0, 0];
+    const ab = b.antennas || aa;
+    _prevQa.set(
+      (a.quat && a.quat[0]) || 0,
+      (a.quat && a.quat[1]) || 0,
+      (a.quat && a.quat[2]) || 0,
+      (a.quat && a.quat[3]) != null ? a.quat[3] : 1,
+    );
+    _prevQb.set(
+      (b.quat && b.quat[0]) || 0,
+      (b.quat && b.quat[1]) || 0,
+      (b.quat && b.quat[2]) || 0,
+      (b.quat && b.quat[3]) != null ? b.quat[3] : 1,
+    );
+    _prevQa.slerp(_prevQb, u);
+    return {
+      pos: [
+        lerpNum(pa[0] || 0, pb[0] || 0, u),
+        lerpNum(pa[1] || 0, pb[1] || 0, u),
+        lerpNum(pa[2] || 0, pb[2] || 0, u),
+      ],
+      quat: [_prevQa.x, _prevQa.y, _prevQa.z, _prevQa.w],
+      antennas: [
+        lerpNum(aa[0] || 0, ab[0] || 0, u),
+        lerpNum(aa[1] || 0, ab[1] || 0, u),
+      ],
+      body_yaw: lerpNum(a.body_yaw || 0, b.body_yaw || 0, u),
+    };
+  }
+
+  function applyPreviewSample(sample) {
+    if (!sample) return;
+    if (headState) applyHeadPose(headState, sample, { followPos: true });
+    if (robot) {
+      if (sample.body_yaw != null && robot.joints && robot.joints.yaw_body) {
+        robot.setJointValue('yaw_body', sample.body_yaw);
+      }
+      applyAntennaJoints(robot, sample.antennas);
+    }
+    aimStewartRods(stewartLegs);
+    requestRender();
+  }
+
+  function tickPreview() {
+    if (!previewActive()) return;
+    const t = (performance.now() - previewRun.t0) / 1000;
+    const sample = samplePreviewFrame(previewRun.frames, t);
+    applyPreviewSample(sample);
+    if (t >= previewRun.duration) {
+      stopPreview();
+      if (lastLivePose && headState) {
+        applyHeadPose(headState, lastLivePose);
+        applyAntennaJoints(robot, lastLiveAnt);
+        aimStewartRods(stewartLegs);
+        requestRender();
+      }
+      return;
+    }
+    requestAnimationFrame(tickPreview);
+  }
+
+  function startPreview(frames) {
+    if (!Array.isArray(frames) || !frames.length) return false;
+    if (!headState || !robot) {
+      try { window._reachyPreviewQueue = frames; } catch (e) {}
+      return false;
+    }
+    const lastT = Number(frames[frames.length - 1].t) || 0;
+    previewRun = {
+      frames,
+      t0: performance.now(),
+      duration: lastT,
+    };
+    tickPreview();
+    return true;
+  }
+
+  if (typeof window !== 'undefined') {
+    window.reachyPlayPreview = startPreview;
+    window.reachyStopPreview = stopPreview;
+  }
 
   // ---- single-click avatar → random animation (not orbit drag) ------------
   const raycaster = new THREE.Raycaster();
@@ -640,9 +936,24 @@ function bootRobot(canvas) {
 
   const loader = new URDFLoader();
   // URDF references meshes by `meshes/foo.stl` — resolve those against our
-  // static dir.
+  // static dir. When the gitignored STLs are absent, skip those fetches
+  // and use a local BoxGeometry placeholder so /glance does not 404-spam.
   loader.packages = '/static/robot-3d';
-  loader.load(URDF_URL, (loaded) => {
+  function placeholderMesh(_path, _manager, done) {
+    const geom = new THREE.BoxGeometry(0.02, 0.02, 0.02);
+    const mesh = new THREE.Mesh(geom, new THREE.MeshPhongMaterial({ color: 0x8a8ea6 }));
+    done(mesh);
+  }
+  async function meshesAvailable() {
+    try {
+      const r = await reachyFetch('/robot-3d/mesh-index');
+      if (!r.ok) return false;
+      const b = await r.json();
+      return !!(b && b.available);
+    } catch (e) { return false; }
+  }
+  function attachUrdf() {
+    loader.load(URDF_URL, (loaded) => {
     robot = loaded;
     resetAllJoints(robot);
     robotRoot.add(robot);
@@ -652,6 +963,7 @@ function bootRobot(canvas) {
     // on. Place at kinematics home immediately — the URDF tree at joint-zero is
     // ~2.7 cm lower than AnalyticalKinematics home (HEAD_Z_OFFSET).
     const headLink = findHeadLink(robot);
+    stewartLegs = bindStewartLegs(robot, headLink);
     if (headLink) {
       robotRoot.attach(headLink);
       headLink.matrixAutoUpdate = false;
@@ -669,16 +981,24 @@ function bootRobot(canvas) {
     } else {
       console.warn('[robot_3d] head link not found; head will not animate');
     }
+    aimStewartRods(stewartLegs);
+    try {
+      const queued = window._reachyPreviewQueue;
+      if (queued && queued.length) startPreview(queued);
+    } catch (e) {}
 
     requestRender();
   }, undefined, (err) => {
     console.error('[robot_3d] URDF load failed:', err);
     overlayShowFailure();
   });
+  }
+  meshesAvailable().then((have) => {
+    if (!have) loader.loadMeshCb = placeholderMesh;
+    attachUrdf();
+  });
 
   // ---- sleep: center (home) then drop — matches SDK goto_sleep ------------
-  let lastLivePose = copyPose(INIT_HEAD_POSE);
-  let lastLiveAnt = INIT_ANTENNAS.slice();
   let sleepPhase = null; // null | 'center' | 'drop' | 'hold'
   let sleepT0 = 0;
   let sleepFrom = copyPose(INIT_HEAD_POSE);
@@ -715,6 +1035,7 @@ function bootRobot(canvas) {
   function applySleepSample(pose, ant) {
     if (headState) applyHeadPose(headState, pose, { followPos: true });
     if (robot) applyAntennaJoints(robot, ant);
+    aimStewartRods(stewartLegs);
     requestRender();
   }
 
@@ -806,16 +1127,19 @@ function bootRobot(canvas) {
       if (Array.isArray(jp.antennas) && jp.antennas.length >= 2) {
         lastLiveAnt = [jp.antennas[0], jp.antennas[1]];
       }
-      // Sleep owns the head: don't fight the center-then-drop with live joints.
+      // Live joints always win. A held rest pose used to ignore stand-up
+      // (Sleep tab or stale sleepPhase) while the physical robot was upright.
+      if (sleepPhase === 'hold' || sleepPhase === 'wake') sleepPhase = null;
       if (sleepPhase) return;
-      // Prefer the direct head pose (correct head motion). Fall back to the
-      // legacy leg-angle path only if no pose is streamed (older watchdog).
+      if (previewActive()) return;
+      // Pose the head plate from head_pose; still drive the 6 stewart motors
+      // so the horns rotate, then aim each rod at the plate.
       if (jp.head_pose && headState) {
         applyHeadPose(headState, jp.head_pose);
-      } else {
-        applyHeadJoints(robot, jp.head);
       }
+      if (jp.head) applyHeadJoints(robot, jp.head);
       applyAntennaJoints(robot, jp.antennas);
+      aimStewartRods(stewartLegs);
       requestRender();
     });
     ws.addEventListener('close', () => {
@@ -830,14 +1154,6 @@ function bootRobot(canvas) {
   connectWs();
 
   window.addEventListener('ws-state-update', syncSleep);
-  try {
-    const shell = document.querySelector('[data-testid="glance-mode"]');
-    if (shell) {
-      new MutationObserver(syncSleep).observe(shell, {
-        attributes: true, attributeFilter: ['data-mode'],
-      });
-    }
-  } catch (e) {}
   setInterval(syncSleep, 400);
   syncSleep();
 
@@ -960,7 +1276,7 @@ function init() {
   };
   try {
     new MutationObserver(watchBoot).observe(document.documentElement, {
-      attributes: true, attributeFilter: ['data-stage', 'data-ui-density'],
+      attributes: true, attributeFilter: ['data-stage', 'data-ui-density', 'data-overlay-puppet', 'data-r3d-popout', 'data-camera-stream', 'data-main-view'],
     });
     const shell = document.querySelector('[data-testid="glance-mode"]');
     if (shell) {
@@ -969,6 +1285,16 @@ function init() {
       });
     }
   } catch (e) {}
+}
+
+if (typeof window !== 'undefined') {
+  window.reachyApplyCameraStream = applyCameraStream;
+  window.reachyPlayPreview = function (frames) {
+    window._reachyPreviewQueue = frames;
+  };
+  window.reachyStopPreview = function () {
+    window._reachyPreviewQueue = null;
+  };
 }
 
 if (document.readyState === 'loading') {

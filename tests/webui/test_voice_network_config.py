@@ -256,7 +256,7 @@ def test_voice_tab_never_leaks_key_value_via_get(client, clean_family, env_file,
     assert SECRET[:-4] not in r.text
     assert SECRET[-4:] in r.text          # the rotation hint IS shown
     # the password input itself stays empty
-    assert 'name="key" value=""' in r.text
+    assert 'name="key" id="net-key" value=""' in r.text
 
 
 def test_voice_tab_unconfigured_shows_not_set(client, clean_family, env_file):
@@ -429,7 +429,7 @@ def enforce_auth(monkeypatch):
 @pytest.fixture
 def lan_client():
     """LAN-shaped client IP so the loopback bypass doesn't short-circuit auth."""
-    return TestClient(server.app, client=("10.0.0.5", 12345))
+    return TestClient(server.app, client=("192.0.2.5", 12345))
 
 
 def test_network_save_requires_admin_tier(enforce_auth, lan_client, clean_family, env_file):

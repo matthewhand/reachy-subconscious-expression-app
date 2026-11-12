@@ -40,6 +40,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ..audio import ambient_noise
+from ..audio import mic_inject
+from . import gating as wake_gating
 from . import registry as wakeword_registry
 from .sensitivity import WakeSensitivitySchedule
 
@@ -103,6 +105,19 @@ class WakeWordListener:
         # Back-compat: callers (tests, log lines) still read .model_name.
         self.model_name = self.model_names[0]
         self.on_detected = on_detected
+        # Optional in-process taps, both called from the audio thread with the
+        # block just read (never stored, never written to disk):
+        #   noise_tap(rms: float)   - per-block RMS (noise-to-Statue, #63)
+        #   frame_tap(pcm: bytes)   - raw int16 PCM of the block; only set for
+        #                             the short voice-release window (#62)
+        # Both must be cheap and must never raise (exceptions are swallowed).
+        self.noise_tap: Optional[Callable[[float], None]] = None
+        self.frame_tap: Optional[Callable[[bytes], None]] = None
+        # #201: reads where the driver reported dropped input (the dsnoop
+        # capture buffer is only ~48-64 ms, so a stalled reader loses audio).
+        self.overflow_count = 0
+        self._overflow_unreported = 0
+        self._overflow_reported_at = float("-inf")
         self.models_dir = models_dir or wakeword_registry.MODELS_DIR
         self.sample_rate = sample_rate
         self.block_size = block_size
@@ -119,6 +134,12 @@ class WakeWordListener:
         # listener's primary job is the mic-driven path out of SLEEPING.
         self._armed = threading.Event()
         self._armed.set()
+        # Exclusive RAM: detectors are resident only while Sleep holds the
+        # wakeword budget. Active/Guard unload them so YOLO can load. The
+        # audio loop + ambient RMS stay up either way.
+        self._models_wanted = threading.Event()
+        self._models_wanted.set()
+        self._models_resident = threading.Event()
         # M89 — sleep→wake sensitivity curve. ONE shared instance per listener,
         # engaged via on_sleep() the moment a sleep is committed (alongside the
         # M82 detector reset on re-arm) and cleared via on_wake() the instant a
@@ -185,6 +206,71 @@ class WakeWordListener:
         """True iff mic frames are currently routed to the wake detectors."""
         return self._armed.is_set()
 
+    # ---- exclusive RAM (wakeword XOR vision) -----------------------------
+
+    def models_wanted(self) -> bool:
+        """True iff Sleep policy wants TFLite/ONNX detectors resident."""
+        return self._models_wanted.is_set()
+
+    def models_resident(self) -> bool:
+        """True iff the audio loop currently holds loaded detectors."""
+        return self._models_resident.is_set()
+
+    def unload_models(self) -> None:
+        """Drop wake detectors so vision can take the RAM.
+
+        The mic stream and ambient-RMS publisher keep running. Also
+        disarms so a half-unloaded pool cannot fire. Idempotent.
+        """
+        if self._models_wanted.is_set():
+            log.info("wake-word models: unload requested (vision budget)")
+        self._models_wanted.clear()
+        self.pause()
+
+    def load_models(self) -> None:
+        """Ask the audio loop to load detectors again (Sleep budget).
+
+        Does not re-arm — :meth:`resume` is a separate policy decision.
+        Idempotent.
+        """
+        if not self._models_wanted.is_set():
+            log.info("wake-word models: load requested (sleep budget)")
+        self._models_wanted.set()
+
+    def _load_detector_pool(self) -> list[tuple[str, object, float | None]]:
+        """Load every configured model. Per-model failures are skipped."""
+        detectors: list[tuple[str, object, float | None]] = []
+        for name in self.model_names:
+            try:
+                det = wakeword_registry.load(name, self.models_dir)
+            except Exception as e:
+                log.warning(
+                    "could not load wake model %r: %s — skipping", name, e,
+                )
+                continue
+            base_cutoff = getattr(det, "probability_cutoff", None)
+            try:
+                base_cutoff = float(base_cutoff) if base_cutoff is not None else None
+            except (TypeError, ValueError):
+                base_cutoff = None
+            detectors.append((name, det, base_cutoff))
+        return detectors
+
+    def _classify_open_names(
+        self, detectors: list[tuple[str, object, float | None]],
+    ) -> set[str]:
+        open_names: set[str] = set()
+        try:
+            avail = wakeword_registry.list_models(self.models_dir)
+            for name, _, _ in detectors:
+                m = avail.get(name)
+                if m and m.library == "openWakeWord":
+                    open_names.add(name)
+        except Exception:
+            log.debug("could not classify open models for input dispatch",
+                      exc_info=True)
+        return open_names
+
     # ---- sleep→wake sensitivity curve (M89) ------------------------------
 
     def on_sleep(self, now: Optional[float] = None) -> None:
@@ -245,7 +331,46 @@ class WakeWordListener:
         """
         return self._sensitivity
 
+    def _realtime_exempt_names(self) -> frozenset[str]:
+        """Models that skip the post-sleep curve for this audio block.
+
+        Issue #88: one enabled+armed snapshot per block, then a cheap
+        per-model pipeline check only when the arm is live. Never opens
+        a session.
+        """
+        try:
+            from ..conversation import realtime_guard as rg
+            if not rg.realtime_test_live():
+                return frozenset()
+            return frozenset(
+                name for name in self.model_names
+                if rg.wants_realtime_chat(name)
+            )
+        except Exception:
+            return frozenset()
+
+    def _realtime_arm_exempt(self, name: str) -> bool:
+        """True when this model should ignore the post-sleep curve because a
+        realtime test is armed for it (hey_mycroft / openai pipeline)."""
+        return name in self._realtime_exempt_names()
+
     # ---- internal --------------------------------------------------------
+
+    OVERFLOW_REPORT_S = 5.0
+
+    def _note_overflow(self) -> None:
+        """Count and (rate-limited) log a read whose input was dropped."""
+        self.overflow_count += 1
+        self._overflow_unreported += 1
+        now = time.monotonic()
+        if now - self._overflow_reported_at >= self.OVERFLOW_REPORT_S:
+            log.warning(
+                "wake mic: input overflow, driver dropped audio "
+                "(%d overflowed read(s) since last report, %d total)",
+                self._overflow_unreported, self.overflow_count,
+            )
+            self._overflow_unreported = 0
+            self._overflow_reported_at = now
 
     def _run(self) -> None:
         try:
@@ -310,8 +435,9 @@ class WakeWordListener:
             log.error("required lib missing: %s — listener cannot run", e)
             return
 
-        # Load ALL configured detectors. Per-model failures are warn+skip; if
-        # nothing loaded we bail out (otherwise the loop would just burn CPU).
+        # Load detectors only when Sleep holds the wakeword budget.
+        # Active/Guard call unload_models() first so this stays empty and
+        # the ~tens-of-MB TFLite pool never sits next to YOLO.
         #
         # M89 — capture each detector's BASE threshold once at load. The
         # MicroWakeWord detectors (every bundled model) expose a settable
@@ -324,42 +450,22 @@ class WakeWordListener:
         # OpenWakeWord fallback, whose process_streaming yields raw floats);
         # those are gated on the yielded score directly further down.
         detectors: list[tuple[str, object, Optional[float]]] = []
-        for name in self.model_names:
-            try:
-                det = wakeword_registry.load(name, self.models_dir)
-            except Exception as e:
-                log.warning(
-                    "could not load wake model %r: %s — skipping", name, e,
+        if self._models_wanted.is_set():
+            detectors = self._load_detector_pool()
+            if not detectors:
+                log.error(
+                    "no wake models loaded successfully (tried %s) — listener exiting",
+                    self.model_names,
                 )
-                continue
-            base_cutoff = getattr(det, "probability_cutoff", None)
-            try:
-                base_cutoff = float(base_cutoff) if base_cutoff is not None else None
-            except (TypeError, ValueError):
-                base_cutoff = None
-            detectors.append((name, det, base_cutoff))
-        if not detectors:
-            log.error(
-                "no wake models loaded successfully (tried %s) — listener exiting",
-                self.model_names,
+                return
+            self._models_resident.set()
+            log.info(
+                "wake detectors active: %s", [name for name, _, _ in detectors],
             )
-            return
-        log.info(
-            "wake detectors active: %s", [name for name, _, _ in detectors],
-        )
+        else:
+            log.info("wake models deferred (vision budget); mic+RMS only")
 
-        # Classify which models are open so we can feed them raw PCM instead of
-        # micro features (open models expect different input from the pyopen
-        # loader).
-        open_names = set()
-        try:
-            avail = wakeword_registry.list_models(self.models_dir)
-            for name, _, _ in detectors:
-                m = avail.get(name)
-                if m and m.library == "openWakeWord":
-                    open_names.add(name)
-        except Exception:
-            log.debug("could not classify open models for input dispatch", exc_info=True)
+        open_names = self._classify_open_names(detectors)
 
         # MicroWakeWordFeatures internally owns the 10ms-chunk buffer + the
         # MicroFrontend. process_streaming(audio_bytes) is a generator that
@@ -395,6 +501,7 @@ class WakeWordListener:
         # M59.7 — track the disarm→arm edge so we can rebuild features_gen
         # (drop stale buffered audio) when the wake-word is re-armed.
         was_paused = False
+        last_reload = 0.0
         try:
             with sd.InputStream(
                 samplerate=self.sample_rate,
@@ -405,7 +512,7 @@ class WakeWordListener:
             ) as stream:
                 while not self._stop.is_set():
                     try:
-                        audio, _ = stream.read(self.block_size)
+                        audio, overflowed = stream.read(self.block_size)
                     except Exception:
                         # A transient mic/driver fault (PortAudioError) must not
                         # kill always-on detection. Back off briefly (no hot spin
@@ -415,6 +522,24 @@ class WakeWordListener:
                         if self._stop.wait(0.5):
                             break
                         continue
+                    if overflowed:
+                        self._note_overflow()
+                    # Test-only injection (off unless REACHY_TEST_MIC_INJECT_DIR).
+                    audio = mic_inject.mix("wake", audio.reshape(-1)).reshape(-1, 1)
+                    # Taps (#62/#63): fed from the same block, before anything
+                    # else can fail. Best-effort; never break detection.
+                    _ntap = self.noise_tap
+                    if _ntap is not None:
+                        try:
+                            _ntap(ambient_noise.compute_rms(audio.flatten()))
+                        except Exception:
+                            log.debug("noise tap raised", exc_info=True)
+                    _ftap = self.frame_tap
+                    if _ftap is not None:
+                        try:
+                            _ftap(audio.flatten().tobytes())
+                        except Exception:
+                            log.debug("frame tap raised", exc_info=True)
                     # M50.1 — compute + record RMS BEFORE feature extraction
                     # so even cheap-RMS failures cannot break wake detection.
                     if publisher is not None:
@@ -426,6 +551,43 @@ class WakeWordListener:
                                 "ambient-noise RMS update failed; continuing",
                                 exc_info=True,
                             )
+                    # Exclusive RAM: drop / reload the detector pool when the
+                    # Sleep vs Active/Guard budget flips. Mic + RMS stay live.
+                    if not self._models_wanted.is_set():
+                        if detectors:
+                            detectors = []
+                            open_names = set()
+                            features_gen = MicroWakeWordFeatures()
+                            self._models_resident.clear()
+                            log.info(
+                                "wake-word models unloaded (vision budget; "
+                                "mic+RMS stay)",
+                            )
+                        was_paused = True
+                        continue
+                    if not detectors:
+                        now = time.monotonic()
+                        if now - last_reload < 2.0:
+                            was_paused = True
+                            continue
+                        last_reload = now
+                        detectors = self._load_detector_pool()
+                        if not detectors:
+                            log.warning(
+                                "wake models reload failed (tried %s) — "
+                                "retrying; mic+RMS stay",
+                                self.model_names,
+                            )
+                            was_paused = True
+                            continue
+                        self._models_resident.set()
+                        features_gen = MicroWakeWordFeatures()
+                        open_names = self._classify_open_names(detectors)
+                        was_paused = False
+                        log.info(
+                            "wake detectors reloaded: %s",
+                            [name for name, _, _ in detectors],
+                        )
                     # M59.7 — disarmed: keep draining the stream (done above —
                     # the OS buffer won't overflow + ambient RMS stays live) but
                     # DON'T route frames to the detectors, so the wake-word
@@ -467,10 +629,15 @@ class WakeWordListener:
                     # which is what we were doing wrong by hand before.
                     pcm = audio.flatten().tobytes()
                     micro_frames = list(features_gen.process_streaming(pcm))
+                    # Issue #88 — one realtime-arm snapshot per audio block,
+                    # not once per model (and not once per feature frame).
+                    now = time.monotonic()
+                    exempt_names = self._realtime_exempt_names()
                     for name, detector, base_cutoff in detectors:
                         # Dispatch input by library: micro gets the feature frames
                         # (0..N per block), open gets the raw PCM block bytes.
                         inputs = [pcm] if name in open_names else micro_frames
+                        arm_exempt = name in exempt_names
                         for detector_input in inputs:
                             # M89 — sleep→wake sensitivity curve. When engaged we
                             # RAISE the detector's own probability_cutoff (the
@@ -479,13 +646,14 @@ class WakeWordListener:
                             # utterance no longer trips it; effective_threshold
                             # == base_cutoff while not engaged, so this restores
                             # the original value and the detector is byte-for-byte
-                            # unchanged on the default path. Read the clock once
-                            # per detector — same monotonic clock as the cooldown.
-                            now = time.monotonic()
+                            # unchanged on the default path. Clock + arm snapshot
+                            # are taken once per block — same monotonic clock as
+                            # the cooldown.
                             if base_cutoff is not None:
                                 try:
                                     detector.probability_cutoff = (
-                                        self._sensitivity.effective_threshold(
+                                        base_cutoff if arm_exempt
+                                        else self._sensitivity.effective_threshold(
                                             base_cutoff, now,
                                         )
                                     )
@@ -513,23 +681,36 @@ class WakeWordListener:
                             # already gated by its own cutoff, so it is
                             # untouched by _is_score_iterable returning False.
                             if base_cutoff is None and _is_score_iterable(detected):
-                                threshold = self._sensitivity.effective_threshold(
-                                    _DEFAULT_SCORE_BASE, now,
+                                threshold = (
+                                    _DEFAULT_SCORE_BASE if arm_exempt
+                                    else self._sensitivity.effective_threshold(
+                                        _DEFAULT_SCORE_BASE, now,
+                                    )
                                 )
                                 detected = any(s > threshold for s in detected)
                             if not detected:
                                 continue
+                            # Issue #85 — drop gated words (hey_mycroft unless
+                            # the realtime arm is live) before cooldown so a
+                            # false trigger cannot block a sibling word.
+                            if not wake_gating.accept_wake(name):
+                                log.info(
+                                    "WAKE ignored: %s (requires armed realtime test)",
+                                    name,
+                                )
+                                continue
                             # M89 — HARD LOCKOUT: inside the >=10s shut-out after
                             # sleep, drop the detection unconditionally regardless
-                            # of score. Re-read now is unnecessary; the cutoff
-                            # tick above used the same instant. Not engaged =>
-                            # is_locked is always False, so the default path is
-                            # untouched.
-                            if self._sensitivity.is_locked(now):
+                            # of score — except the armed realtime target
+                            # (hey_mycroft), which uses normal sensitivity for
+                            # the arm window only. Other models stay locked.
+                            if self._sensitivity.is_locked(now) and not arm_exempt:
                                 log.info(
                                     "WAKE suppressed (sleep lockout): %s", name,
                                 )
-                                # Lockout is global; no sibling can fire either.
+                                # This detector is locked; siblings still run so
+                                # an armed realtime model on the same frame can
+                                # fire.
                                 break
                             if now - self._last_detection_ts < COOLDOWN_S:
                                 # Another detector (or this one) just fired

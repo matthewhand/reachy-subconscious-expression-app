@@ -10,45 +10,50 @@ logger = logging.getLogger(__name__)
 def get_realtime_handler(deps: Any, gradio_mode: bool = False, instance_path: Optional[str] = None):
     """
     Returns the appropriate realtime handler based on CONVERSATION_BACKEND env var.
-    
-    Supported backends:
-    - "huggingface" (ONLY IMPLEMENTED BACKEND)
-    - "openai" (NOT IMPLEMENTED - will raise NotImplementedError)
-    - "gemini" (NOT IMPLEMENTED - will raise NotImplementedError)
-    
-    Default is "huggingface" since it's the only working backend.
-    Set CONVERSATION_BACKEND=huggingface explicitly to avoid confusion.
+    Supported values: local, local_pipeline, huggingface, openai, gemini
     """
-    backend = os.getenv("CONVERSATION_BACKEND", "huggingface").lower().strip()
+    backend = (os.getenv("CONVERSATION_BACKEND") or "").lower().strip()
+    if not backend:
+        logger.warning(
+            "CONVERSATION_BACKEND unset; using huggingface "
+            "(will not silently pick the stock OpenAI handler)"
+        )
+        backend = "huggingface"
+
+    try:
+        from ..core.processing_scope import prefer_local_pipeline
+        if prefer_local_pipeline() and backend not in ("local", "local_pipeline"):
+            logger.info(
+                "processing_scope forces local pipeline (was %s)", backend,
+            )
+            backend = "local_pipeline"
+    except Exception:
+        pass
+
+    if backend in ("local", "local_pipeline"):
+        from .local_pipeline import LocalPipelineHandler
+        logger.info("Using Local Pipeline backend")
+        return LocalPipelineHandler(deps, gradio_mode=gradio_mode, instance_path=instance_path)
 
     if backend == "huggingface":
         from .huggingface_realtime import HuggingFaceRealtimeHandler
         logger.info("Using HuggingFace Realtime backend")
         return HuggingFaceRealtimeHandler(deps, gradio_mode=gradio_mode, instance_path=instance_path)
 
-    elif backend == "gemini":
-        logger.error("CONVERSATION_BACKEND=gemini is not implemented. Use 'huggingface' instead.")
-        raise NotImplementedError(
-            "Gemini Live backend is not implemented. "
-            "Only 'huggingface' backend is currently supported. "
-            "Set CONVERSATION_BACKEND=huggingface in your .env file."
-        )
+    if backend == "gemini":
+        from reachy_mini_conversation_app.gemini_live import GeminiLiveHandler
+        logger.info("Using Gemini Live backend")
+        return GeminiLiveHandler(deps, gradio_mode=gradio_mode, instance_path=instance_path)
 
-    elif backend == "openai":
-        logger.error("CONVERSATION_BACKEND=openai is not implemented. Use 'huggingface' instead.")
-        raise NotImplementedError(
-            "OpenAI Realtime backend is not implemented. "
-            "Only 'huggingface' backend is currently supported. "
-            "Set CONVERSATION_BACKEND=huggingface in your .env file."
-        )
+    if backend == "openai":
+        from reachy_mini_conversation_app.openai_realtime import OpenaiRealtimeHandler
+        logger.info("Using OpenAI Realtime backend (explicit CONVERSATION_BACKEND=openai)")
+        return OpenaiRealtimeHandler(deps, gradio_mode=gradio_mode, instance_path=instance_path)
 
-    else:
-        logger.error("Unknown CONVERSATION_BACKEND=%s. Use 'huggingface'.", backend)
-        raise ValueError(
-            f"Unknown CONVERSATION_BACKEND={backend!r}. "
-            "Only 'huggingface' is supported. "
-            "Set CONVERSATION_BACKEND=huggingface in your .env file."
-        )
+    raise ValueError(
+        f"unknown CONVERSATION_BACKEND={backend!r}; "
+        "expected local, local_pipeline, huggingface, gemini, or openai"
+    )
 
 
 # ============================================================
@@ -59,25 +64,36 @@ def get_handler_module_class() -> tuple[str, str]:
     """
     Returns (module_name, class_name) based on CONVERSATION_BACKEND.
     Used by conv_inject.py to know which realtime handler classes to wrap.
-    
-    Only "huggingface" backend is implemented. Other backends will raise errors.
     """
-    backend = os.getenv("CONVERSATION_BACKEND", "huggingface").lower().strip()
+    backend = (os.getenv("CONVERSATION_BACKEND") or "").lower().strip() or "huggingface"
+    try:
+        from ..core.processing_scope import prefer_local_pipeline
+        if prefer_local_pipeline() and backend not in ("local", "local_pipeline"):
+            backend = "local_pipeline"
+    except Exception:
+        pass
 
+    if backend in ("local", "local_pipeline"):
+        return (
+            "reachy_subconscious_expression_app.conversation.local_pipeline",
+            "LocalPipelineHandler",
+        )
     if backend == "huggingface":
         return (
             "reachy_subconscious_expression_app.conversation.huggingface_realtime",
             "HuggingFaceRealtimeHandler",
         )
-    elif backend == "gemini":
-        raise NotImplementedError(
-            "Gemini Live backend is not implemented. Use CONVERSATION_BACKEND=huggingface"
+    if backend == "gemini":
+        return (
+            "reachy_mini_conversation_app.gemini_live",
+            "GeminiLiveHandler",
         )
-    elif backend == "openai":
-        raise NotImplementedError(
-            "OpenAI Realtime backend is not implemented. Use CONVERSATION_BACKEND=huggingface"
+    if backend == "openai":
+        return (
+            "reachy_mini_conversation_app.openai_realtime",
+            "OpenaiRealtimeHandler",
         )
-    else:
-        raise ValueError(
-            f"Unknown CONVERSATION_BACKEND={backend!r}. Use CONVERSATION_BACKEND=huggingface"
-        )
+    raise ValueError(
+        f"unknown CONVERSATION_BACKEND={backend!r}; "
+        "expected local, local_pipeline, huggingface, gemini, or openai"
+    )

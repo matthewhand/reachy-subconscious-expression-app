@@ -512,17 +512,25 @@ def current_playback_volume(*, volume_ctl: object | None = None) -> dict:
     }
 
 
-def set_sound_enabled(on: bool, *, volume_ctl: object | None = None) -> dict:
+def set_sound_enabled(
+    on: bool,
+    *,
+    volume_ctl: object | None = None,
+    mute_volume: bool = True,
+) -> dict:
     """Persist the global animation-SFX master toggle.
 
     Belt-and-braces for **completely silent** (``on=False``):
 
     * master gate off → no sidecars play
     * ALSA volume snapped to **0%**, previous level stored as
-      ``pre_silent_volume``
+      ``pre_silent_volume`` (when ``mute_volume=True``)
 
     Re-enabling (``on=True``) restores the latched volume (if any) and clears
-    the latch. Volume failures are best-effort (never raise).
+    the latch (when ``mute_volume=True``). Volume failures are best-effort (never raise).
+
+    When ``mute_volume=False``, toggling SFX affects only the animation sound gate
+    without touching the ALSA playback volume or the pre-silent latch.
 
     Returns a small status dict (``volume_pct``, ``pre_silent_volume``, …)
     for UI flash messages.
@@ -531,6 +539,16 @@ def set_sound_enabled(on: bool, *, volume_ctl: object | None = None) -> dict:
     was = bool(pol.get("enabled", False))
     on = bool(on)
     info: dict = {"enabled": on}
+
+    if not mute_volume:
+        pol["enabled"] = on
+        _write_policy(pol)
+        info["was_enabled"] = was
+        log.info(
+            "animation sound %s (volume preserved)",
+            "enabled" if on else "disabled",
+        )
+        return info
 
     if not on:
         # Completely silent: latch level once, always re-assert 0%.
@@ -649,17 +667,51 @@ def set_sound_allowed_bulk(updates: dict[str, bool]) -> int:
     return n
 
 
-def play_sound_for(name: str) -> bool:
+_CHAT_STATES = frozenset({"LISTENING", "THINKING", "SPEAKING", "MUTED"})
+
+
+def _sfx_ok_for_lifecycle(*, context: str | None) -> bool:
+    """SFX only in Active-not-chat, or an explicit Guard detection play.
+
+    Chat (LISTENING/THINKING/SPEAKING/MUTED) always mutes sidecars so they
+    don't talk over the conversation. Sleep is silent. Guard patrol motion
+    is silent unless ``context='guard_detect'``. Missing guardian state
+    fails open so unit tests / offline playback keep prior behaviour.
+    """
+    if context == "guard_detect":
+        return True
+    try:
+        from ..core.live_contracts import read_guardian_state
+        gs = read_guardian_state()
+    except Exception:
+        return True
+    if not isinstance(gs, dict) or not gs.get("state"):
+        return True
+    state = str(gs.get("state") or "").upper()
+    if state in _CHAT_STATES:
+        return False
+    if gs.get("guard_mode_engaged"):
+        return False
+    if state == "SLEEPING":
+        return False
+    return True
+
+
+def play_sound_for(name: str, *, context: str | None = None) -> bool:
     """Whether ``play_move(..., sound=…)`` should pass True for this name.
 
-    True only when the master gate is on, the move **has** a sidecar, and
-    the operator has not disabled that name. Silent moves always False.
+    True only when the master gate is on, the move **has** a sidecar, the
+    operator has not disabled that name, and the lifecycle allows SFX
+    (Active not-chat, or ``context='guard_detect'``). Silent moves always
+    False.
     """
     if not sound_enabled():
         return False
     if not has_sound(name):
         return False
-    return sound_allowed(name)
+    if not sound_allowed(name):
+        return False
+    return _sfx_ok_for_lifecycle(context=context)
 
 
 # ---------- pick filter (reusable for random / UI) -------------------------

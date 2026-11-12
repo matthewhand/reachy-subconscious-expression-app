@@ -1,22 +1,18 @@
-"""Background-agents admin routes (``/agents*``).
+"""Background-agents admin routes (/agents*).
 
-M53 — extracted verbatim from ``webui/server.py`` (PURE re-org, ZERO
-behaviour change). ADMIN-tier: the tab exposes the hermes URL + key-present
-flag and offers select/submit which can drive arbitrary tool calls through
-the LLM.
-
-Handler bodies are byte-identical; shared primitives are captured from the
-live ``server`` module inside ``register(app)`` (see
-``routers/mcp_bridges.py``).
+Pluggable multi-agent backend management and live execution dashboard.
+Exposes hermes_core, hermes_secondary, and legacy aliases (URLs from env).
 """
 
 from __future__ import annotations
 
-# `Request` at module scope (not a register()-local): FastAPI resolves the
-# `request: Request` handler annotation via the handler's __globals__ — see
-# routers/config_tabs.py for the full rationale.
+import logging
+import os
+import time
 from fastapi import Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse
+
+log = logging.getLogger(__name__)
 
 
 def register(app) -> None:
@@ -26,37 +22,43 @@ def register(app) -> None:
     _ADMIN = S._ADMIN
     _ERR_400 = S._ERR_400
 
-    # Agents tab is ADMIN — it exposes hermes URL + key-present flag and
-    # offers /agents/select + /agents/submit which can drive arbitrary tool
-    # calls through the LLM.
     @app.get("/agents", response_class=HTMLResponse, tags=["webui"],
              dependencies=_ADMIN)
     async def agents_tab(request: Request) -> HTMLResponse:
-        """M34 — pluggable background AI agents (none / hermes)."""
+        """Pluggable background AI agents management tab."""
         from reachy_subconscious_expression_app.agents import registry as ag_reg
         from reachy_subconscious_expression_app.agents.hermes import (
-            HERMES_URL_ENV, HERMES_KEY_ENV, hermes_url,
+            HERMES_URL_ENV, HERMES_KEY_ENV,
+            HERMES_CORE_URL_ENV, HERMES_CORE_KEY_ENV,
+            HERMES_SECONDARY_URL_ENV, HERMES_SECONDARY_KEY_ENV,
+            hermes_url,
         )
-        import os as _os
-        # UX pass 2 — lead with an answer, not an env dump: the status card
-        # REUSES the routing board's agents probe (routing.probe_row) so the
-        # verdict here can never drift from the Overview routing board.
         from . import routing as routing_mod
+        from reachy_subconscious_expression_app.core.credentials import DEFAULT_ENV_FILE
+
         agents_rows = ag_reg.list_agents()
         probe = routing_mod.probe_row("agents")
         selected_name = probe.get("active_backend", "none")
         selected_row = next(
             (a for a in agents_rows if a["name"] == selected_name), None)
-        from reachy_subconscious_expression_app.core.credentials import DEFAULT_ENV_FILE
+
         return _render(
             request, "agents",
             agents=agents_rows,
             probe=probe,
             selected_row=selected_row,
-            hermes_url=hermes_url() or "",
-            hermes_key_present=bool(_os.environ.get(HERMES_KEY_ENV)),
+            hermes_url=os.environ.get(HERMES_URL_ENV, ""),
+            hermes_key_present=bool(os.environ.get(HERMES_KEY_ENV)),
+            hermes_core_url=os.environ.get(HERMES_CORE_URL_ENV, ""),
+            hermes_core_key_present=bool(os.environ.get(HERMES_CORE_KEY_ENV)),
+            hermes_secondary_url=os.environ.get(HERMES_SECONDARY_URL_ENV, ""),
+            hermes_secondary_key_present=bool(os.environ.get(HERMES_SECONDARY_KEY_ENV)),
             url_env=HERMES_URL_ENV,
             key_env=HERMES_KEY_ENV,
+            core_url_env=HERMES_CORE_URL_ENV,
+            core_key_env=HERMES_CORE_KEY_ENV,
+            sec_url_env=HERMES_SECONDARY_URL_ENV,
+            sec_key_env=HERMES_SECONDARY_KEY_ENV,
             env_file=str(DEFAULT_ENV_FILE),
         )
 
@@ -76,25 +78,29 @@ def register(app) -> None:
     @app.post("/agents/submit", tags=["admin"], dependencies=_ADMIN,
               responses={400: _ERR_400})
     async def agents_submit(input: str = Form(...),
-                             session_id: str = Form("")) -> JSONResponse:
-        """M34 — fire a one-shot agent run against the currently-selected agent.
-        Returns the run handle immediately; doesn't drive to completion (the
-        completion handler is meant to run in the subconscious thread)."""
+                            session_id: str = Form(""),
+                            agent_name: str = Form("")) -> JSONResponse:
+        """Fire a one-shot agent run against a target or currently-selected agent."""
         from reachy_subconscious_expression_app.agents import registry as ag_reg
-        agent = ag_reg.selected_agent()
+        if agent_name:
+            agent = ag_reg.get_agent(agent_name) or ag_reg.selected_agent()
+        else:
+            agent = ag_reg.selected_agent()
+
         try:
             handle = await agent.submit(input=input,
-                                         session_id=session_id or None)
+                                        session_id=session_id or None)
         except Exception as e:
             return JSONResponse(
                 {"ok": False, "agent": agent.name, "error": str(e)},
                 status_code=400,
             )
-        # Register in pending_runs so the guardian watcher delivers the
-        # result as a spoken notification (same path as the conv tool).
+
         try:
             from reachy_subconscious_expression_app.agents.pending_runs import append
             append(handle.run_id, (input or "")[:120])
+            from reachy_subconscious_expression_app.agents.tracker import track_start
+            track_start(handle.run_id, agent.name, input, mode="async")
         except Exception as _e:
             log.warning("agents/submit: pending_runs.append failed: %s", _e)
 
@@ -105,3 +111,38 @@ def register(app) -> None:
             "initial_status": handle.initial_status,
             "submitted_at": handle.submitted_at,
         })
+
+    @app.post("/agents/run_sync", tags=["admin"], dependencies=_ADMIN,
+              responses={400: _ERR_400})
+    async def agents_run_sync(input: str = Form(...),
+                              agent_name: str = Form("")) -> JSONResponse:
+        """Directly execute a prompt against an agent and await the completed response."""
+        from reachy_subconscious_expression_app.conscious.conv_agent_tool import (
+            _create_agent_runner, _core_agent_runner, _secondary_agent_runner, _default_agent_runner
+        )
+        from reachy_subconscious_expression_app.agents import registry as ag_reg
+
+        t0 = time.time()
+        target = agent_name.strip()
+        if target == "hermes_core":
+            res = await _core_agent_runner(input)
+        elif target == "hermes_secondary":
+            res = await _secondary_agent_runner(input)
+        elif target:
+            runner = _create_agent_runner(target)
+            res = await runner(input)
+        else:
+            res = await _default_agent_runner(input)
+
+        elapsed = round(time.time() - t0, 2)
+        return JSONResponse({
+            "ok": True,
+            "target": target or ag_reg.selected_agent().name,
+            "elapsed_seconds": elapsed,
+            "result": res,
+        })
+
+    @app.get("/agents/live", tags=["admin"], dependencies=_ADMIN)
+    async def agents_live() -> JSONResponse:
+        """Return live snapshot of active and running background agents."""
+        return JSONResponse({"ok": True, "agents": S._state_agents()})

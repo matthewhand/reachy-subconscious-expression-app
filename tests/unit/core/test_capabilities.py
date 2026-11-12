@@ -84,3 +84,17 @@ def test_announcement_custom_help_model():
     # ...but is advertised as the help word
     assert "hey luna" in text
     assert "hear this list again" in text
+
+
+def test_alexa_routes_to_lex_chat_when_guard_wake_disabled(monkeypatch):
+    import importlib
+    from reachy_subconscious_expression_app.core import capabilities
+
+    monkeypatch.setenv("REACHY_GUARD_WAKE_MODEL", "none")
+    importlib.reload(capabilities)
+    try:
+        assert capabilities.GUARD_WAKE_MODEL == ""
+        assert capabilities.wake_mode_for("alexa") == "chat — Lex"
+    finally:
+        monkeypatch.delenv("REACHY_GUARD_WAKE_MODEL", raising=False)
+        importlib.reload(capabilities)

@@ -18,7 +18,7 @@ Why MQTT instead of in-memory only:
     queue
 
 Config (env vars):
-  MQTT_HOST       broker host (default: homeassistant.local)
+  MQTT_HOST       broker host (unset = MQTT queue not used)
   MQTT_PORT       default 1883
   MQTT_USERNAME   optional
   MQTT_PASSWORD   optional
@@ -52,7 +52,7 @@ log = logging.getLogger("notifications.mqtt")
 
 
 def mqtt_host() -> str:
-    return os.environ.get("MQTT_HOST", "homeassistant.local")
+    return (os.environ.get("MQTT_HOST") or "").strip()
 
 
 def mqtt_port() -> int:
@@ -112,8 +112,12 @@ class MQTTNotificationQueue:
     # ---- lifecycle -------------------------------------------------------
 
     def connect(self, timeout_s: float = 5.0) -> bool:
+        host = mqtt_host()
+        if not host:
+            log.info("MQTT host not configured; skip")
+            return False
         try:
-            self._client.connect(mqtt_host(), mqtt_port(), keepalive=60)
+            self._client.connect(host, mqtt_port(), keepalive=60)
             self._client.loop_start()
         except Exception as e:
             log.warning("MQTT connect failed: %s", e)

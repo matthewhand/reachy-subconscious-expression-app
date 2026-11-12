@@ -65,6 +65,14 @@ EPHEMERAL_PATHS: dict[str, dict[str, Any]] = {
         "purpose": "Active conversation backend identity (model, mode)",
         "ephemeral": True,
     },
+    "voice_path": {
+        "default": "/tmp/reachy-voice-path.json",
+        "env": "REACHY_VOICE_PATH_FILE",
+        "writer": "conversation pipeline (live_contracts.write_voice_path)",
+        "reader": "webui routing/state (live_contracts.read_voice_path)",
+        "purpose": "Live voice path + reason + writer pid (missing/dead → configured label)",
+        "ephemeral": True,
+    },
     "conv_pid": {
         "default": "/tmp/reachy-conv.pid",
         "env": "REACHY_CONV_PIDFILE",
@@ -87,6 +95,22 @@ EPHEMERAL_PATHS: dict[str, dict[str, Any]] = {
         "writer": "guardian guard patrol (live_contracts.write_camera_frame)",
         "reader": "webui guard stream + wake_models",
         "purpose": "Latest JPEG for Guard live view / look-at / kiosk",
+        "ephemeral": True,
+    },
+    "rtsp_pid": {
+        "default": "/tmp/reachy-rtsp.pid",
+        "env": "REACHY_RTSP_PID_FILE",
+        "writer": "behaviours.camera_stream (in-repo RTSP publisher)",
+        "reader": "behaviours.camera_stream.publisher_running",
+        "purpose": "PID of the in-repo RTSP publisher process",
+        "ephemeral": True,
+    },
+    "rtsp_fps": {
+        "default": "/tmp/reachy-rtsp-fps",
+        "env": "REACHY_RTSP_FPS_FILE",
+        "writer": "behaviours.camera_stream.set_publish_fps",
+        "reader": "behaviours.rtsp_publisher (live fps, 0.2 Sleep hold / 1 Statue / 5 awake)",
+        "purpose": "Requested RTSP republish rate; publisher re-reads without restart",
         "ephemeral": True,
     },
     "look_at_request": {

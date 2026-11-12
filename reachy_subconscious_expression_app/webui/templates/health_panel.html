@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Reachy · Health</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#0f1115;--card:#171a21;--line:#2a2f3a;--fg:#e6e8ee;--muted:#8a91a3;--ok:#3ecf8e;--warn:#f5a524;--bad:#f2555a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.card{max-width:560px;margin:8px auto;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+h1{font-size:15px;margin:0 0 6px;display:flex;justify-content:space-between;align-items:center}
+h1 small{font-weight:400;color:var(--muted);font-size:11px}
+h2{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:10px 0 4px}
+.kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:4px 10px}
+.kv div{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.kv b{display:block;font-size:10px;color:var(--muted);font-weight:500}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.muted{color:var(--muted)}
+.pvw{font-size:10px;border:1px solid var(--line);border-radius:6px;padding:0 4px;color:var(--muted);margin-left:4px}
+.turn{border-top:1px solid var(--line);padding:5px 0;word-break:break-word}.turn:first-child{border-top:0}
+.turn .t{font-size:11px;color:var(--muted)}.turn .q{color:var(--fg)}.turn .a{color:#b9c2d6}
+a{color:#8ab4ff}
+</style>
+</head>
+<body>
+<div class="card" id="hp">
+  <h1>Health <small id="hp-ts">loading…</small></h1>
+  <h2>Guardian</h2><div class="kv" id="hp-g"></div>
+  <h2>Pipecat session <span class="pvw" id="hp-pvw" hidden>preview</span></h2><div class="kv" id="hp-p"></div>
+  <h2>Last 5 turns</h2><div id="hp-t"></div>
+  <h2>Audio</h2><div class="kv" id="hp-a"></div>
+  <h2>Robot load</h2><div class="kv" id="hp-l"></div>
+  <p class="muted" style="font-size:11px;margin:8px 0 0">Polls every 2 s while this tab is visible. Read-only. <a href="/workspace">Workspace</a></p>
+</div>
+<script>
+(function(){
+var POLL_MS=2000,timer=null;
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function dur(s){if(s==null)return '—';s=Math.round(s);if(s<90)return s+'s';if(s<5400)return Math.round(s/60)+'m';return (s/3600).toFixed(1)+'h';}
+function sec(v){return v==null?'—':(+v).toFixed(2)+'s';}
+function kv(rows){return rows.map(function(r){return '<div><b>'+esc(r[0])+'</b><span class="'+(r[2]||'')+'">'+esc(r[1])+'</span></div>';}).join('');}
+function onoff(v){return v==null?['—','muted']:[v,v==='on'?'ok':v==='estop'?'bad':'warn'];}
+function render(d){
+ var g=d.guardian||{},p=d.pipecat||{},a=d.audio||{},l=d.load||{};
+ document.getElementById('hp-ts').textContent=new Date(d.ts*1000).toLocaleTimeString();
+ var st=g.state+(g.statue?' (statue)':'');var m=onoff(g.motors),an=onoff(g.antenna_torque);
+ document.getElementById('hp-g').innerHTML=kv([
+  ['State',g.online?st:'offline',g.online?'':'bad'],['For',dur(g.for_s)],
+  ['Sleep lock',g.sleep_locked?'locked':'off',g.sleep_locked?'warn':''],
+  ['E-stop',g.estop?'ENGAGED':'clear',g.estop?'bad':'ok'],
+  ['Motor torque',m[0],m[1]],['Antenna torque',an[0],an[1]]]);
+ document.getElementById('hp-pvw').hidden=!!d.live_feed;
+ document.getElementById('hp-p').innerHTML=d.pipecat?kv([
+  ['Server',p.label],['Session',p.connected?'connected':(p.state||'idle'),p.connected?'ok':'warn'],
+  ['Connected',p.connected_at?new Date(p.connected_at*1000).toLocaleTimeString():'—'],
+  ['Up for',dur(p.connected_for_s)],['Chat age',dur(p.session_age_s)],
+  ['Drops (chat)',p.drops,p.drops?'warn':''],['Reconnects',p.reconnects],['Drops (total)',p.drops_total]]):
+  '<div class="muted">No live feed from the guardian (not running, or an older build).</div>';
+ var ts=d.turns||[];
+ document.getElementById('hp-t').innerHTML=ts.length?ts.map(function(t){
+  return '<div class="turn"><div class="t">'+new Date(t.at*1000).toLocaleTimeString()+' · STT '+sec(t.stt_s)+' · LLM 1st '+sec(t.llm_ttft_s)+' · audio 1st '+sec(t.first_audio_s)+' · total '+sec(t.total_s)+' · '+
+  (t.error?'<span class="bad">ERROR: '+esc(t.error)+'</span>':'<span class="ok">OK</span>')+'</div>'+
+  '<div class="q">🗣 '+esc(t.heard||'—')+'</div><div class="a">🤖 '+esc(t.reply||'—')+'</div></div>';}).join(''):'<div class="muted">No turns since the guardian started.</div>';
+ document.getElementById('hp-a').innerHTML=kv([
+  ['Mic level',a.mic_rms==null?'—':(+a.mic_rms).toFixed(3)],['Mic resyncs',a.mic_resyncs==null?'—':a.mic_resyncs],
+  ['Speech dropped',a.mic_dropped_speech_ms==null?'—':a.mic_dropped_speech_ms+'ms'],
+  ['Spk underruns',a.speaker_underruns==null?'not counted':a.speaker_underruns,a.speaker_underruns==null?'muted':''],
+  ['Reply rx',sec(a.reply_rx_s)],['Reply played',sec(a.reply_played_s)],['Reply skipped',sec(a.reply_skipped_s)]]);
+ var th=l.throttled;var thTxt=th?(th.now.length?th.now.join(', '):'no')+(th.since_boot.length?' (boot: '+th.since_boot.join(', ')+')':''):'—';
+ document.getElementById('hp-l').innerHTML=kv([
+  ['CPU %/core',l.cpu_per_core?l.cpu_per_core.map(function(x){return Math.round(x);}).join(' '):'…'],
+  ['Load avg',l.load_avg?l.load_avg.join(' '):'—'],['Temp',l.temp_c==null?'—':l.temp_c+'°C',l.temp_c>75?'bad':l.temp_c>65?'warn':''],
+  ['Throttled',thTxt,th&&th.now.length?'bad':''],['RAM',l.ram_mb?l.ram_mb.used+' / '+l.ram_mb.total+' MB':'—']]);
+}
+function tick(){
+ if(document.visibilityState!=='visible'){timer=null;return;}
+ fetch('/health/panel.json',{credentials:'same-origin'}).then(function(r){return r.ok?r.json():Promise.reject(r.status);})
+  .then(render).catch(function(e){document.getElementById('hp-ts').textContent='error '+e;})
+  .then(function(){timer=document.visibilityState==='visible'?setTimeout(tick,POLL_MS):null;});
+}
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&!timer){tick();}else if(timer&&document.visibilityState!=='visible'){clearTimeout(timer);timer=null;}});
+tick();
+})();
+</script>
+</body>
+</html>

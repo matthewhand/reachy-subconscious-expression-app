@@ -235,6 +235,27 @@ DEFAULT_ALERT_EMOTIONS: tuple[str, ...] = (
 )
 
 
+def _spoken_from_verdict(verdict: Any) -> str:
+    """Spoken line from a deep-pass verdict (Verdict, dict, or None)."""
+    if verdict is None:
+        return ""
+    if isinstance(verdict, dict):
+        spoken = str(
+            verdict.get("spoken") or verdict.get("description") or ""
+        ).strip()
+        labels = verdict.get("labels") or []
+    else:
+        spoken = str(getattr(verdict, "description", "") or "").strip()
+        labels = getattr(verdict, "labels", None) or []
+    if spoken:
+        return spoken
+    try:
+        from .vision_llm import compose_alert_line
+        return compose_alert_line(list(labels))
+    except Exception:
+        return ""
+
+
 # Hard cap on the inter-move backoff delay. A perfectly quiet room must not
 # wedge the patrol forever, but it should idle down to roughly once a day so
 # the robot isn't sweeping pointlessly through the night.
@@ -258,6 +279,21 @@ class Detection(Protocol):
 
     label: str
     confidence: float
+
+
+# person / Haar face / body box are the same lock-on target (issue #40).
+_PERSON_TRACK_LABELS = frozenset({"person", "face", "body", "human"})
+
+
+def same_track_label(want, got) -> bool:
+    """True when two detection labels are the same track identity."""
+    a = str(want or "").strip().lower()
+    b = str(got or "").strip().lower()
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    return a in _PERSON_TRACK_LABELS and b in _PERSON_TRACK_LABELS
 
 
 # A single look position: (body_yaw_rad, head_tilt_hint). The head hint is an
@@ -426,13 +462,14 @@ class PatrolController:
     center_to_neutral: Optional[Callable[[], None]] = None
     # ---- M99 guard vision DEEP PASS --------------------------------------
     # deep_pass — best-effort hook fired on a detector hit that's worth the
-    #   expensive LLM-vision pass: deep_pass(detections) -> None. The injected
-    #   closure (guardian) sends the frame to the configured endpoint and writes
-    #   the detector+LLM consensus to the gallery sidecar. None (default + unit
-    #   tests) = NO deep pass: the patrol is detector-only, unchanged. A failure
+    #   expensive LLM-vision pass: deep_pass(detections) -> verdict | None.
+    #   The injected closure (guardian) sends the frame to the configured
+    #   endpoint, writes consensus to the gallery, and MAY return a verdict
+    #   (labels + spoken line) so the lock-on announce can mention a weapon
+    #   or a group. None (default + unit tests) = NO deep pass. A failure
     #   is swallowed so a deep pass can NEVER wedge the patrol or disturb the
     #   M98 alarm / alert / expression in _on_detection.
-    deep_pass: Optional[Callable[[Sequence[Detection]], None]] = None
+    deep_pass: Optional[Callable[[Sequence[Detection]], Any]] = None
     # is_deep_pass_worthy — predicate deciding whether a frame's detections
     #   warrant the deep pass (e.g. a 'quiet'-only frame — a parked car — is NOT
     #   worthy). None defaults to "every hit is worthy". The guardian injects
@@ -653,13 +690,19 @@ class PatrolController:
         """
         return max(detections, key=lambda d: d.confidence)
 
-    def _alert_text(self, detections: Sequence[Detection]) -> str:
-        """A randomly-chosen intruder-alert line for this sighting.
+    def _alert_text(
+        self, detections: Sequence[Detection], *, verdict: Any = None,
+    ) -> str:
+        """Spoken lock-on line for this sighting.
 
-        Picks one phrase from ``alert_phrases`` and fills in ``{label}`` (the
-        best detection's label) / ``{n}`` (how many things were seen) where the
-        phrase uses them; phrases without placeholders are spoken verbatim.
+        Prefers the vision deep-pass ``spoken`` line (or a composed line from
+        its indoor-security labels: weapon / 2+ people). Falls back to the
+        operator ``alert_text`` override, then a random phrase from
+        ``alert_phrases`` with ``{label}`` / ``{n}`` filled in.
         """
+        tailored = _spoken_from_verdict(verdict)
+        if tailored:
+            return tailored
         best = self._best(detections)
         if self.alert_text:
             phrases = [self.alert_text]
@@ -730,11 +773,11 @@ class PatrolController:
 
         if detections:
             # M99 — fire the deep pass FIRST (best-effort, budgeted), so the
-            # gallery sidecar gets the detector+LLM consensus, then lock on. The
-            # deep pass is OFF the alert path: a failure here never reaches the
-            # announce/emotion/alarm in _on_detection (which fires unchanged).
-            self._maybe_deep_pass(detections)
-            self._on_detection(detections)
+            # gallery sidecar gets the detector+LLM consensus AND the spoken
+            # line (weapon / 2+ people) is available for the lock-on announce.
+            # A failure here never blocks the alert/emotion/alarm.
+            verdict = self._maybe_deep_pass(detections)
+            self._on_detection(detections, verdict=verdict)
             return
 
         # Nothing seen — idle bookkeeping, then advance the sweep (only when the
@@ -792,7 +835,9 @@ class PatrolController:
             log.debug("tracked %r lost — back to sweep", self._tracked_label)
             self._exit_tracking()
 
-    def _on_detection(self, detections: Sequence[Detection]) -> None:
+    def _on_detection(
+        self, detections: Sequence[Detection], *, verdict: Any = None,
+    ) -> None:
         """Lock on to the best detection: sound a random alert, express a
         random alert emotion, then enter head-tracking + reset backoff.
 
@@ -811,7 +856,7 @@ class PatrolController:
         # initial track self-heals on the next step.)
         if self.announce_on_detection:
             try:
-                self.announce(self._alert_text(detections))
+                self.announce(self._alert_text(detections, verdict=verdict))
             except Exception:  # noqa: BLE001
                 log.warning("guard patrol: announce failed on lock-on (non-fatal)",
                             exc_info=True)
@@ -905,7 +950,10 @@ class PatrolController:
         self, detections: Sequence[Detection]
     ) -> Optional[Detection]:
         """Best detection matching the tracked label, or None if absent."""
-        candidates = [d for d in detections if d.label == self._tracked_label]
+        candidates = [
+            d for d in detections
+            if same_track_label(self._tracked_label, getattr(d, "label", None))
+        ]
         if not candidates:
             return None
         return self._best(candidates)
@@ -927,7 +975,7 @@ class PatrolController:
         self._tracked_label = None
         self._lost_cycles = 0
 
-    def _maybe_deep_pass(self, detections: Sequence[Detection]) -> None:
+    def _maybe_deep_pass(self, detections: Sequence[Detection]) -> Any:
         """M99 — run the deep pass on a detector hit, budgeted + best-effort.
 
         No-op unless a ``deep_pass`` hook is injected AND the per-sweep budget
@@ -937,23 +985,24 @@ class PatrolController:
         swallowed — the deep pass must NEVER wedge the patrol or disturb the
         alert/expression/alarm that follows in ``_on_detection``."""
         if self.deep_pass is None or self.deep_pass_per_sweep <= 0:
-            return
+            return None
         if self._deep_pass_count >= self.deep_pass_per_sweep:
-            return
+            return None
         worthy = self.is_deep_pass_worthy
         if worthy is not None:
             try:
                 if not worthy(detections):
-                    return  # quiet-only (e.g. a parked car) — defer, no deep pass
+                    return None  # quiet-only (e.g. a parked car) — defer
             except Exception:  # noqa: BLE001 — a broken predicate must not wedge the patrol
                 log.debug("guard deep-pass worthiness check failed (non-fatal)",
                           exc_info=True)
-                return
+                return None
         self._deep_pass_count += 1
         try:
-            self.deep_pass(detections)
+            return self.deep_pass(detections)
         except Exception:  # noqa: BLE001 — the deep pass must never wedge the patrol
             log.debug("guard deep pass failed (non-fatal)", exc_info=True)
+            return None
 
     def _pan_target_index(self, direction: str) -> Optional[int]:
         """Sweep-plan index for a manual pan ``direction``, or None.
