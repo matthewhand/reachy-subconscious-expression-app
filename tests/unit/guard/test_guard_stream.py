@@ -104,10 +104,9 @@ def test_stream_yields_frame_when_guard_on(client, monkeypatch):
     so the generator BREAKS and the stream ends — proving both the happy
     path and that a disengage kills an in-flight stream.
     """
-    # First call (the endpoint's pre-flight gate) + second call (first loop
-    # iteration) report engaged; everything after reports disengaged so the
-    # generator terminates after emitting exactly one frame.
-    seq = iter([_state(True), _state(True)])
+    # The route preflight, first read, and pre-yield check see Guard on.
+    # The next iteration sees it off and closes the stream.
+    seq = iter([_state(True)] * 3)
 
     def _read_state(*a, **k):
         try:

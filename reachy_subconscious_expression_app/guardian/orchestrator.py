@@ -157,6 +157,7 @@ from .wake_models import (  # noqa: F401
 )
 
 log = logging.getLogger("guardian")
+_camera_frame_lock = threading.Lock()
 
 
 # ---- pure helpers for active-mode person yaw + face pitch (TDD-exercised) ----
@@ -931,6 +932,14 @@ class Guardian:
         self._statue_camera_ts = now
         return True
 
+    def _publish_camera_frame(self, jpeg: bytes) -> bool:
+        # Serialize the final write with Sleep's unlink. A camera grab or
+        # encode that finishes after Sleep cannot recreate the live JPEG.
+        with _camera_frame_lock:
+            if self._sleeping():
+                return False
+            return live_contracts.write_camera_frame(jpeg)
+
     def _sleeping(self) -> bool:
         try:
             return self.state.current == State.SLEEPING
@@ -990,7 +999,7 @@ class Guardian:
                 return
             jpeg = self._grab_live_jpeg()
             if jpeg:
-                live_contracts.write_camera_frame(jpeg)
+                self._publish_camera_frame(jpeg)
         except Exception:
             log.debug("camera_stream reconcile failed", exc_info=True)
 
@@ -2302,6 +2311,8 @@ class Guardian:
                 log.debug("anim-handoff abort on sleep failed", exc_info=True)
             if self.state.current == State.SLEEPING:
                 log.info("sleep: already SLEEPING")
+                with _camera_frame_lock:
+                    live_contracts.clear_camera_frame()
                 # Sleep lock (docs/SLEEP_LOCK.md): an explicit sleep while
                 # already asleep still (re-)locks.
                 if lock is not False and not sleep_lock.is_locked():
@@ -2347,6 +2358,8 @@ class Guardian:
             # 3. Mark SLEEPING first so wake-word Sleep-only policy allows arm.
             if not self.state.transition(State.SLEEPING, reason=f"sleep:{reason}"):
                 return False
+            with _camera_frame_lock:
+                live_contracts.clear_camera_frame()
             self._notify_wave_loop()
             self._sleep_since_mono = time.monotonic()
             # 3a. Sleep lock (docs/SLEEP_LOCK.md): persist BEFORE arming so the
@@ -3667,7 +3680,7 @@ class Guardian:
                 ok, buf = cv2.imencode(".jpg", frame)
                 if ok:
                     jpeg = buf.tobytes()
-                    live_contracts.write_camera_frame(jpeg)
+                    self._publish_camera_frame(jpeg)
                     _glast["jpeg"] = jpeg  # M99 — deep pass reuses these bytes
                     # Also persist this frame (at the current look position) to
                     # the durable gallery — same bytes, no re-encode.
@@ -3705,7 +3718,7 @@ class Guardian:
                 import cv2
                 ok, buf = cv2.imencode(".jpg", frame)
                 if ok:
-                    live_contracts.write_camera_frame(buf.tobytes())
+                    self._publish_camera_frame(buf.tobytes())
             except Exception:
                 log.debug("guard stream refresh failed (non-fatal)", exc_info=True)
 
@@ -7050,10 +7063,11 @@ class Guardian:
                 return
         except Exception:
             pass
+        if self._sleeping():
+            return
         try:
             jpeg = self._grab_live_jpeg()
-            if jpeg:
-                live_contracts.write_camera_frame(jpeg)
+            if jpeg and self._publish_camera_frame(jpeg):
                 log.info("capture verb: published %d-byte frame", len(jpeg))
             else:
                 log.warning("capture verb: no frame")
@@ -7360,7 +7374,7 @@ class Guardian:
                 time.sleep(0.35)
                 _frame2, jpeg2 = self._grab_live_frame()
                 if jpeg2:
-                    live_contracts.write_camera_frame(jpeg2)
+                    self._publish_camera_frame(jpeg2)
             self._look_at_finish(
                 q, ok=True, reason="centered", looks=looks_tried,
                 fw=fw, fh=fh, extra={
@@ -7394,7 +7408,7 @@ class Guardian:
         """Grab + publish + locate. Returns (hit|None, fw, fh)."""
         frame, jpeg = self._grab_live_frame()
         if jpeg:
-            live_contracts.write_camera_frame(jpeg)
+            self._publish_camera_frame(jpeg)
         if frame is None:
             return None, 1280, 720
         try:

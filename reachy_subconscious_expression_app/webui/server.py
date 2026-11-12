@@ -1436,7 +1436,12 @@ def _guard_mode_engaged() -> bool:
     offline, or pre-M86 file) reads back as not-engaged so the privacy gate
     fails closed."""
     snap = live_contracts.read_live_guardian_state()
-    return bool(isinstance(snap, dict) and snap.get("guard_mode_engaged") is True)
+    return bool(
+        isinstance(snap, dict)
+        and snap.get("guard_mode_engaged") is True
+        and snap.get("state") != "SLEEPING"
+        and not snap.get("motor_estop")
+    )
 
 
 def _state_guard_frame() -> dict:
@@ -1491,7 +1496,7 @@ def _guard_position() -> tuple[float | None, float | None]:
     return _num("guard_body_yaw"), _num("guard_yaw_extent")
 
 
-def _guard_frame_generator():
+def _guard_frame_generator(*, boundary=None, poll_s=None, allowed=None):
     """Yield MJPEG multipart parts from the latest published camera frame.
 
     Re-reads ``guard_mode_engaged`` every iteration and BREAKS (ends the
@@ -1500,23 +1505,26 @@ def _guard_frame_generator():
     ``None`` (no frame yet) is skipped rather than emitted. Polls at
     ``_GUARD_STREAM_POLL_S`` (~12 Hz) and only emits a part when the frame
     bytes change, so a static frame isn't re-pushed every tick."""
-    boundary = f"--{_GUARD_STREAM_BOUNDARY}".encode("ascii")
+    delimiter = f"--{boundary or _GUARD_STREAM_BOUNDARY}".encode("ascii")
+    if poll_s is None:
+        poll_s = _GUARD_STREAM_POLL_S
+    if allowed is None:
+        allowed = _guard_mode_engaged
     last: bytes | None = None
-    while True:
-        # Privacy gate, re-checked every loop: the moment guard mode is
-        # disengaged we stop the stream cold.
-        if not _guard_mode_engaged():
-            break
+    while allowed():
         frame = live_contracts.read_camera_frame()
         if frame and frame != last:
+            # The gate may have closed during the file read.
+            if not allowed():
+                break
             last = frame
             yield (
-                boundary + b"\r\n"
+                delimiter + b"\r\n"
                 + b"Content-Type: image/jpeg\r\n"
                 + b"Content-Length: " + str(len(frame)).encode("ascii") + b"\r\n\r\n"
                 + frame + b"\r\n"
             )
-        time.sleep(_GUARD_STREAM_POLL_S)
+        time.sleep(poll_s)
 
 
 # ---------- M49.1 — surface NotificationClassification in components/schemas

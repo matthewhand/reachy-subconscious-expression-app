@@ -121,3 +121,58 @@ def test_status_no_frame_still_starts_publisher(tmp_path, monkeypatch):
     assert cmds, "publisher must start without a prior camera frame"
     assert "ffmpeg" not in (st.get("rtsp_error") or "").lower()
     camera_stream.stop_publisher()
+
+
+@pytest.mark.parametrize("guardian", [
+    None,
+    {"state": "IDLE", "guard_mode_engaged": False},
+    {"state": "SLEEPING", "guard_mode_engaged": True},
+    {"state": "IDLE", "guard_mode_engaged": True, "motor_estop": True},
+])
+def test_live_camera_requires_engaged_awake_guard(client, monkeypatch, guardian):
+    lc = server.live_contracts
+    monkeypatch.setattr(lc, "read_live_guardian_state", lambda: guardian)
+
+    def unexpected_read(*args):
+        pytest.fail("blocked WebUI request read the live frame or enqueued a capture")
+
+    monkeypatch.setattr(lc, "read_camera_frame", unexpected_read)
+    monkeypatch.setattr(lc, "write_guardian_request", unexpected_read)
+    assert camera_stream.enabled()
+    for path in ("/camera/stream.mjpg", "/camera/latest.jpg", "/guard/stream"):
+        assert client.get(path).status_code == 403, path
+    assert client.post("/camera/capture").status_code == 403
+    meta = client.get("/camera/latest").json()
+    assert meta["ok"] is False and meta["bytes"] == 0 and meta["age_s"] is None
+
+
+@pytest.mark.parametrize("path", ["/camera/latest.jpg", "/camera/stream.mjpg", "/guard/stream"])
+def test_guard_revoked_during_frame_read(client, monkeypatch, path):
+    guardian = {"state": "IDLE", "guard_mode_engaged": True}
+    lc = server.live_contracts
+    monkeypatch.setattr(lc, "read_live_guardian_state", lambda: guardian)
+
+    def late_frame():
+        guardian["guard_mode_engaged"] = False
+        return b"late-frame"
+
+    monkeypatch.setattr(lc, "read_camera_frame", late_frame)
+    response = client.get(path)
+    if path.endswith(".jpg"):
+        assert response.status_code == 403
+    else:
+        assert response.status_code == 200 and response.content == b""
+    assert b"late-frame" not in response.content
+
+
+def test_guard_allows_webcam_jpeg(client, monkeypatch):
+    lc = server.live_contracts
+    monkeypatch.setattr(lc, "read_live_guardian_state", lambda: {
+        "state": "IDLE", "guard_mode_engaged": True,
+    })
+    monkeypatch.setattr(lc, "read_camera_frame", lambda: b"current frame")
+    response = client.get("/camera/latest.jpg")
+    assert response.status_code == 200 and response.content == b"current frame"
+    assert response.headers["cache-control"] == "no-store"
+    client.post("/camera/stream", json={"enabled": False})
+    assert client.get("/camera/latest.jpg").status_code == 403
