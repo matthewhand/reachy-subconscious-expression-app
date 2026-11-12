@@ -96,7 +96,8 @@ class _FakeShell:
         self.served_reachy: object | None = None
         _FakeShell.last = self
 
-    def run_injected(self, reachy: object) -> int:
+    def run_injected(self, reachy: object, *, lock_already_held=False) -> int:
+        assert lock_already_held
         self.served_reachy = reachy
         if self.block:
             assert self.stopped.wait(timeout=10.0), "stop() never arrived"
@@ -119,7 +120,9 @@ def _quiet_app(monkeypatch, shell_factory):
     monkeypatch.setattr(
         app_mod, "_stop_webui", lambda h: calls.append("webui-stop"))
     monkeypatch.setattr(folded_mod, "FoldedApp", shell_factory)
-    return app_mod.ReachySubconsciousExpressionApp(), calls
+    app = app_mod.ReachySubconsciousExpressionApp()
+    app._holds_motor_lock = True
+    return app, calls
 
 
 def test_run_serves_on_the_injected_connection_only(monkeypatch):
@@ -139,7 +142,7 @@ def test_run_serves_on_the_injected_connection_only(monkeypatch):
     assert _FakeShell.last is not None
     assert _FakeShell.last.served_reachy is injected
     # Unit-parity helpers ran before serving; webui stopped after.
-    assert calls == ["env", "unmute", "webui-start", "webui-stop"]
+    assert calls == ["unmute", "webui-start", "webui-stop"]
 
 
 def test_run_stop_event_triggers_clean_shutdown(monkeypatch):
@@ -423,3 +426,48 @@ def test_boot_trigger_unit_prepared_but_targets_the_daemon_api():
     assert ("/api/apps/start-app/reachy_subconscious_expression_app"
             in unit)
     assert "reachy-mini-daemon.service" in unit
+
+
+def test_framework_is_never_entered_when_motor_lock_is_held(monkeypatch):
+    from reachy_subconscious_expression_app.core.motor_lock import MotorLockHeld
+
+    app, calls = _quiet_app(monkeypatch, _FakeShell)
+    app._holds_motor_lock = False
+
+    def held(name, *, expected_app):
+        assert expected_app == "reachy_subconscious_expression_app"
+        raise MotorLockHeld("standalone guardian owns motors")
+
+    monkeypatch.setattr(app_mod, "motor_lock", held)
+    monkeypatch.setattr(app_mod.ReachyMiniApp, "wrapped_run", lambda *a, **kw: calls.append("sdk"))
+    with pytest.raises(MotorLockHeld, match="standalone guardian"):
+        app.wrapped_run()
+    assert calls == ["env"]
+
+
+def test_sdk_handle_lifetime_is_inside_shared_motor_lock(monkeypatch):
+    from contextlib import contextmanager
+
+    app, calls = _quiet_app(monkeypatch, _FakeShell)
+    app._holds_motor_lock = False
+    injected = object()
+
+    @contextmanager
+    def motor_lock(name, *, expected_app):
+        assert expected_app == "reachy_subconscious_expression_app"
+        calls.append("lock")
+        yield
+        calls.append("release")
+
+    def sdk(self):
+        calls.append("sdk-enter")
+        self.run(injected, threading.Event())
+        calls.append("sdk-exit")
+
+    monkeypatch.setattr(app_mod, "motor_lock", motor_lock)
+    monkeypatch.setattr(app_mod.ReachyMiniApp, "wrapped_run", sdk)
+    app.wrapped_run()
+    assert _FakeShell.last.served_reachy is injected
+    assert calls == ["env", "lock", "sdk-enter", "unmute", "webui-start",
+                     "webui-stop", "sdk-exit", "release"]
+    assert not app._holds_motor_lock
