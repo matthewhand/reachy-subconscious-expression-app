@@ -189,10 +189,16 @@ def main(argv: list[str] | None = None) -> None:
     except ImportError as exc:
         parser.error(f"ROS 2 rclpy / sensor_msgs unavailable: {exc}")
 
-    rclpy.init(args=None)
+    if rclpy.ok():
+        raise RuntimeError("the read-only bridge needs a separate ROS process")
     node = None
     try:
-        node = Node("reachy_mini_read_only_bridge")
+        rclpy.init(args=None)
+        node = Node(
+            "reachy_mini_read_only_bridge",
+            use_global_arguments=False,
+            start_parameter_services=False,
+        )
         publisher = node.create_publisher(JointState, "/reachy_mini/joint_states", 10)
         last_stamp: tuple[int, int] | None = None
         last_failure = None

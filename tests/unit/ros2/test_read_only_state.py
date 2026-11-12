@@ -151,7 +151,7 @@ def test_bounded_fake_response_no_real_network():
     assert op.calls[0][2] == "application/json"
 
 
-@pytest.mark.parametrize("content", [b"x" * 32_769, b"[]", b"{", b"null"])
+@pytest.mark.parametrize("content", [b"x" * 32_769, b"[]", b"{", b"null", b"[" * 2000 + b"]" * 2000])
 def test_bounded_responses_fail_closed(content):
     with pytest.raises(ValueError):
         bridge.fetch_full_state("http://127.0.0.1:8000",
@@ -175,7 +175,9 @@ def fake_ros(monkeypatch):
             self.position = []
 
     class Node:
-        def __init__(self, name):
+        def __init__(self, name, *, use_global_arguments, start_parameter_services):
+            assert not use_global_arguments
+            assert not start_parameter_services
             self.name = name
             self.timer = None
             self.warnings = []
@@ -205,7 +207,8 @@ def fake_ros(monkeypatch):
             raise AssertionError("Read-only node must never expose motor services")
 
     mod = types.ModuleType("rclpy")
-    mod.init = lambda **kwargs: None
+    mod.ok = lambda: False
+    mod.init = lambda args=None: None
     mod.spin = lambda node: node.timer()
     mod.try_shutdown = lambda: None
     node_mod = types.ModuleType("rclpy.node")
@@ -310,3 +313,33 @@ def test_publisher_startup_failure_releases_ros_context(monkeypatch):
 
     assert nodes[0].destroyed
     assert releases == [True]
+
+
+def test_partial_ros_initialization_failure_releases_context(monkeypatch):
+    _, nodes = fake_ros(monkeypatch)
+    releases = []
+
+    def fail_to_init(args=None):
+        raise RuntimeError("initialization failed after allocating a context")
+
+    monkeypatch.setattr(sys.modules["rclpy"], "init", fail_to_init)
+    monkeypatch.setattr(sys.modules["rclpy"], "try_shutdown", lambda: releases.append(True))
+
+    with pytest.raises(RuntimeError, match="initialization failed"):
+        bridge.main(["--daemon-url", "http://127.0.0.1:8000"])
+
+    assert nodes == []
+    assert releases == [True]
+
+
+def test_already_initialized_ros_context_is_never_shutdown(monkeypatch):
+    _, nodes = fake_ros(monkeypatch)
+    releases = []
+    monkeypatch.setattr(sys.modules["rclpy"], "ok", lambda: True)
+    monkeypatch.setattr(sys.modules["rclpy"], "try_shutdown", lambda: releases.append(True))
+
+    with pytest.raises(RuntimeError, match="separate ROS process"):
+        bridge.main(["--daemon-url", "http://127.0.0.1:8000"])
+
+    assert nodes == []
+    assert releases == []
