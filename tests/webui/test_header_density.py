@@ -22,6 +22,8 @@ def test_density_notification_badge_and_diary(settings_browser, monkeypatch, wid
     for density, label in [("simple", "Simple"), ("operate", "Full")]:
         expect(page.locator("html")).to_have_attribute("data-ui-density", density)
         expect(toggle).to_have_text(label)
+        other = "Full" if density == "simple" else "Simple"
+        expect(toggle).to_have_accessible_name(f"{label} view. Switch to {other}.")
         expect(bell.locator(".notif-badge")).to_have_text("2")
         expect(bell.locator(".notif-badge")).to_be_visible()
         expect(diary).to_be_visible()

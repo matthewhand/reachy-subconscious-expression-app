@@ -1116,7 +1116,7 @@
       <div class="ui-density" data-testid="ui-density" role="group" aria-label="Interface density">
         <button type="button" class="ui-density__btn ui-density__btn--toggle ui-density__btn--on"
                 data-testid="ui-density-simple"
-                :aria-pressed="uiDensity === 'simple' ? 'false' : 'true'"
+                :aria-label="uiDensity === 'simple' ? 'Simple view. Switch to Full.' : 'Full view. Switch to Simple.'"
                 :title="uiDensity === 'simple' ? 'Simple — tap for full features' : 'Full — tap for simple'"
                 @click="setUiDensity(uiDensity === 'simple' ? 'operate' : 'simple')"
                 x-text="uiDensity === 'simple' ? 'Simple' : 'Full'">Simple</button>
