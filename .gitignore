@@ -20,11 +20,13 @@ external_profiles/subconscious_expression/agent_state.json
 # secrets — never publish (HF/GitHub push safety)
 .env
 .env.*
+!.env.example
 *.token
 *-credentials.json
 
 # Large binary model files
 *.tflite
+/yolov8n.pt
 # YOLO-World weights live in ~/reachy-boot (symlink only if present)
 yolov8s-worldv2.pt
 

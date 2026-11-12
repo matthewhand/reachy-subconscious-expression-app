@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -18,16 +19,48 @@ log = logging.getLogger("ha_client")
 DEFAULT_TIMEOUT_S = 6.0
 
 
+def _dotenv_get(key: str) -> str | None:
+    """HA_* from the credentials .env if the process env is empty (WebUI)."""
+    paths: list[Path] = []
+    override = (os.environ.get("REACHY_ENV_FILE") or "").strip()
+    if override:
+        paths.append(Path(override).expanduser())
+    paths.append(Path.home() / ".config" / "reachy" / ".env")
+    paths.append(Path.home() / "reachy-boot" / ".env")
+    seen: set[Path] = set()
+    for p in paths:
+        try:
+            p = p.resolve()
+        except Exception:
+            continue
+        if p in seen or not p.is_file():
+            continue
+        seen.add(p)
+        try:
+            for line in p.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                if k.strip() != key:
+                    continue
+                val = v.strip().strip('"').strip("'")
+                return val or None
+        except Exception:
+            continue
+    return None
+
+
 def ha_url() -> str | None:
     """Return HA base URL with any trailing slash removed, or None if unset."""
-    u = os.environ.get("HA_URL")
+    u = os.environ.get("HA_URL") or _dotenv_get("HA_URL")
     if not u:
         return None
     return u.rstrip("/")
 
 
 def ha_token() -> str | None:
-    return os.environ.get("HA_TOKEN") or None
+    return os.environ.get("HA_TOKEN") or _dotenv_get("HA_TOKEN") or None
 
 
 def _ensure_env() -> tuple[str | None, dict | None]:

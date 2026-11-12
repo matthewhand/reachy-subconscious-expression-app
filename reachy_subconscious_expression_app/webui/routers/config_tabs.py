@@ -16,6 +16,7 @@ are captured from the live ``server`` module inside ``register(app)`` — see
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from pathlib import Path
@@ -155,9 +156,9 @@ def register(app) -> None:
         """Effective armed-set view shared by the tab render + the JSON GET.
 
         ``armed``/``default`` come from the FULL precedence chain
-        (file > REACHY_WAKE_MODELS env > DEFAULT_WAKE_MODELS) via
-        ``resolve_wake_models``; ``source`` says which layer won so the UI
-        can explain itself.
+        (file > user setting > REACHY_WAKE_WORDS / REACHY_WAKE_MODELS
+        > DEFAULT_WAKE_MODELS) via ``resolve_wake_models``; ``source``
+        says which layer won so the UI can explain itself.
         """
         import os as _os
         from reachy_subconscious_expression_app.guardian.orchestrator import (
@@ -172,10 +173,15 @@ def register(app) -> None:
         default = armed_set.effective_default(resolved)
         if armed_set.armed_override() is not None:
             source = "file"
-        elif (_os.environ.get("REACHY_WAKE_MODELS") or "").strip():
-            source = "env"
         else:
-            source = "defaults"
+            from reachy_subconscious_expression_app.core import user_settings as _us
+            if (_us.get("wake_words") or "").strip():
+                source = "user"
+            elif ((_os.environ.get("REACHY_WAKE_WORDS")
+                   or _os.environ.get("REACHY_WAKE_MODELS") or "").strip()):
+                source = "env"
+            else:
+                source = "defaults"
         lib = armed_set.effective_library()
         lib_source = "file" if armed_set.library_override() is not None else "default"
         names = sorted(list_models(library=lib).keys())
@@ -192,7 +198,7 @@ def register(app) -> None:
             label = wake_mode_for(n)
             if n == HELP_WAKE_MODEL:
                 kind, short = "help", "Help / announce"
-            elif n == GUARD_WAKE_MODEL:
+            elif GUARD_WAKE_MODEL and n == GUARD_WAKE_MODEL:
                 kind, short = "guard", "Guard toggle"
             elif n == STOP_WORD_NAME:
                 kind, short = "stop", "Stop word"
@@ -571,7 +577,10 @@ def register(app) -> None:
 
     @app.get("/voice/matrix", tags=["webui"], dependencies=_FAMILY)
     async def voice_matrix_api() -> JSONResponse:
-        """Read-only chat vs announcement voice matrix (Voice Unification Phase 1)."""
+        """Read-only chat vs announcement voice matrix (Voice Unification Phase 1).
+
+        API-only; not consumed by the tab.
+        """
         from reachy_subconscious_expression_app.tts.voice_matrix import build_voice_matrix
         return JSONResponse({"ok": True, **build_voice_matrix()})
 
@@ -593,7 +602,8 @@ def register(app) -> None:
         """
         from reachy_subconscious_expression_app.tts import packages as tts_pkgs
         try:
-            result = tts_pkgs.install(body.engine.strip().lower())
+            result = await asyncio.to_thread(
+                tts_pkgs.install, body.engine.strip().lower())
             return JSONResponse(result)
         except tts_pkgs.PackageError as e:
             return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
@@ -611,7 +621,8 @@ def register(app) -> None:
         """
         from reachy_subconscious_expression_app.tts import packages as tts_pkgs
         try:
-            result = tts_pkgs.uninstall(
+            result = await asyncio.to_thread(
+                tts_pkgs.uninstall,
                 body.engine.strip().lower(),
                 clear_models=bool(body.clear_models),
             )
@@ -778,14 +789,16 @@ def register(app) -> None:
                 {"ok": False, "error": "network TTS not configured",
                  "hint": "Set URL and KEY in the panel above, then save."},
                 status_code=400)
-        wav = eng.synthesize_to_wav(text)
+        wav = await asyncio.to_thread(eng.synthesize_to_wav, text)
         if wav is None:
             return JSONResponse(
                 {"ok": False, "error": "network synthesis failed",
                  "hint": "Check the URL, key, and model name; see the tts log "
                          "for the upstream error."},
                 status_code=502)
-        ok = get_sink().play_blocking(wav)
+        def _play() -> bool:
+            return bool(get_sink().play_blocking(wav))
+        ok = await asyncio.to_thread(_play)
         return JSONResponse({"ok": bool(ok), "engine_id": "network"})
 
     # M99 — guard vision DEEP-PASS config (user-provided LLM-vision endpoint).

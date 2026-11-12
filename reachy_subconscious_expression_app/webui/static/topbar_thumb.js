@@ -7,7 +7,7 @@
 //   GET /guard/latest_capture?prefer_detection={0|1}
 //       metadata for the frame to show — newest capture, or (prefer=1, the
 //       `topbar_thumb_prefer_cv` registry toggle) the newest capture with an
-//       M86 CV detection, falling back to plain newest. 404 when the gallery
+//       M86 CV detection, falling back to plain newest. 204 when the gallery
 //       is empty — the component hides itself and keeps only this cheap poll.
 //   GET /guard/gallery/image/{id}
 //       the actual JPEG bytes (the <img> src comes back as `url`).
@@ -56,7 +56,7 @@
         try {
           var r = await fetch(this._url(
             "/guard/latest_capture?prefer_detection=" + (preferCv ? 1 : 0)));
-          if (!r.ok) { this.cap = null; return; }  // empty or refused -> hide
+          if (r.status === 204 || !r.ok) { this.cap = null; return; }  // empty or refused -> hide
           var b = await r.json();
           // FAMILY image route needs ?token= under auth enforce.
           if (b && b.ok && b.url) b.url = this._url(b.url);

@@ -130,7 +130,7 @@ def test_loud_notify_desire_has_null_voice_then_resolve_persona(iso, monkeypatch
     assert content, "loud path must produce announce_text"
     d = content[0]
     assert d.announce_voice is None  # no sender pin → shared resolve
-    assert d.announce_engine == "piper"
+    assert d.announce_engine == dr.DEFAULT_CONTENT_ENGINE
     # Shared resolve is what the executor/speak use
     eff = eng.resolve_announce_voice(
         engine_id=d.announce_engine or "piper", explicit=d.announce_voice,

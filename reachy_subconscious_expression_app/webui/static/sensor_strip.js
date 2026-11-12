@@ -288,11 +288,27 @@
       redraw();
     }
 
+    function onOverlay() { setTimeout(redraw, 40); }
     window.addEventListener("ws-state-update", onWs);
     window.addEventListener("resize", redraw);
+    window.addEventListener("reachy-overlay", onOverlay);
+    if (typeof ResizeObserver === "function") {
+      try { new ResizeObserver(redraw).observe(root); } catch (e) {}
+    }
     pullHistory();
-    setInterval(pullHistory, POLL_MS);
+    const historyTimer = setInterval(pullHistory, POLL_MS);
     if (window.__lastWsState) onWs({ detail: window.__lastWsState });
+
+    const observer = new MutationObserver(function () {
+      if (!document.body.contains(root)) {
+        clearInterval(historyTimer);
+        window.removeEventListener("ws-state-update", onWs);
+        window.removeEventListener("resize", redraw);
+        window.removeEventListener("reachy-overlay", onOverlay);
+        observer.disconnect();
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
   }
 
   window.reachyMountSensorStrip = boot;

@@ -149,12 +149,11 @@ def test_settings_template_disables_enabled_by_bools(client):
 # --- 3. /guard/latest_capture route contract ---------------------------------
 
 
-def test_latest_capture_404_when_gallery_empty(client):
+def test_latest_capture_204_when_gallery_empty(client):
     r = client.get("/guard/latest_capture")
-    assert r.status_code == 404
-    assert r.json()["ok"] is False
+    assert r.status_code == 204
     r = client.get("/guard/latest_capture?prefer_detection=1")
-    assert r.status_code == 404
+    assert r.status_code == 204
 
 
 def test_latest_capture_default_is_newest_by_time(client):
@@ -250,7 +249,7 @@ def test_auth_refusal_parity_lan_client_enforce(monkeypatch, path):
     monkeypatch.setenv("REACHY_AUTH_MODE", "enforce")
     monkeypatch.setenv("REACHY_TOKEN", "fam-token-m94")
     GuardGallery().save(FAKE_JPEG, ts=1.0)
-    lan = TestClient(server.app, client=("10.0.0.5", 12345))
+    lan = TestClient(server.app, client=("192.0.2.5", 12345))
 
     r = lan.get(path, follow_redirects=False)
     assert r.status_code == 401                       # refused without token

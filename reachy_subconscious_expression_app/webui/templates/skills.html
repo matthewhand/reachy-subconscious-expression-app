@@ -31,7 +31,7 @@
   <h3>{{ skills | length }} skill(s) loaded</h3>
   {% for s in skills %}
     {% call collapsible(s.frontmatter.name, 'skill-' ~ s.frontmatter.name, hint=s.frontmatter.description, open=False, testid='skill-' ~ s.frontmatter.name) %}
-    <div x-data='{ "showBody": false, "body": null, "busy": false, "fetchError": "", "skillName": {{ s.frontmatter.name | tojson }} }'>
+    <div x-data='{ "showBody": false, "body": null, "busy": false, "fetchError": "", "skillName": {{ s.frontmatter.name | tojson | forceescape }} }'>
       <p class="muted" style="font-size:11px;font-weight:normal;margin:0 0 6px 0">
         <code>{{ s.frontmatter.name }}</code>
         v{{ s.frontmatter.version }}{% if s.frontmatter.author %} · {{ s.frontmatter.author }}{% endif %}
@@ -56,7 +56,7 @@
             })
             .catch(e => { busy = false; body = 'Request failed — check network'; showBody = true; });
         " x-text="busy ? 'Loading…' : (showBody ? 'Hide body' : 'Preview body (what the LLM sees)')"></button>
-        <span class="t-danger" style="font-size:12px" x-show="fetchError" x-text="fetchError"></span>
+        <span class="t-danger" style="font-size:12px" x-show="fetchError" x-text="fetchError" role="status" aria-live="polite"></span>
       </div>
       <template x-if="showBody">
         <pre class="ascii" style="font-size:11px;margin-top:6px;max-height:360px;overflow:auto" x-text="body"></pre>

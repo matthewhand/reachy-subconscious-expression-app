@@ -265,3 +265,36 @@ def register(app) -> None:
         ok = bool(result.get("ok"))
         return JSONResponse({"ok": ok, "key": key,
                              "error": None if ok else result.get("error")})
+
+    @app.get("/urgent_media", tags=["control"], dependencies=_FAMILY)
+    async def get_urgent_media() -> dict:
+        """HA media_players + the ones paused during high/critical notifies."""
+        from reachy_subconscious_expression_app.integrations import (
+            ha_client, urgent_media,
+        )
+        configured = bool(ha_client.ha_url() and ha_client.ha_token())
+        return {
+            "ha_configured": configured,
+            "entity_ids": urgent_media.entity_ids(),
+            "players": urgent_media.list_ha_media_players() if configured else [],
+        }
+
+    @app.post("/urgent_media", tags=["control"], dependencies=_FAMILY,
+              responses={400: _ERR_400})
+    async def set_urgent_media(body: dict) -> JSONResponse:
+        """Replace the HA media_player list used for urgent-notify duck."""
+        from reachy_subconscious_expression_app.integrations import urgent_media
+        raw = body.get("entity_ids") if isinstance(body, dict) else None
+        if raw is None:
+            return JSONResponse(
+                {"ok": False, "error": "expected {entity_ids: [str, ...]}"},
+                status_code=400)
+        if not isinstance(raw, list) or any(not isinstance(x, str) for x in raw):
+            return JSONResponse(
+                {"ok": False, "error": "entity_ids must be a list of strings"},
+                status_code=400)
+        urgent_media.set_entity_ids(raw)
+        return JSONResponse({
+            "ok": True,
+            "entity_ids": urgent_media.entity_ids(),
+        })

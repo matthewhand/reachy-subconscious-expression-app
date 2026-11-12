@@ -10,6 +10,8 @@ starts:
   * ``ha_assist``       — the Home-Assistant assist pipeline (M65, NOT built
     yet; the guardian's dispatch stub WARNs + falls back to expressive_chat
     so the wake is never swallowed).
+  * ``idle``            — energise / animate / listen, do NOT start
+    conversation or the HF dialog. Antenna-noise is left untouched.
 
 ACTION wake-words are deliberately NOT in this map. The help word
 (``capabilities.HELP_WAKE_MODEL`` → announce) and the guard word
@@ -64,8 +66,48 @@ BASENAME = "wake-modes.json"
 
 MODE_EXPRESSIVE_CHAT = "expressive_chat"
 MODE_HA_ASSIST = "ha_assist"
+MODE_IDLE = "idle"
 # Ordered for UI dropdowns; membership checks use this too.
-MODES: tuple[str, ...] = (MODE_EXPRESSIVE_CHAT, MODE_HA_ASSIST)
+MODES: tuple[str, ...] = (MODE_EXPRESSIVE_CHAT, MODE_HA_ASSIST, MODE_IDLE)
+
+# Close variants the detector / UI / logs may use for the chat wake-word.
+_NABU_ALIASES = frozenset({"okay_nabu", "ok_nabu", "okaynabu", "oknabu"})
+
+
+def normalize_wake_model(model: str) -> str:
+    """Case-insensitive model id; map ok/okay nabu variants to okay_nabu."""
+    key = str(model).strip().lower().replace("-", "_")
+    key = "_".join(key.split())
+    if key in _NABU_ALIASES:
+        return "okay_nabu"
+    return key
+
+
+def known_wake_model_names() -> set[str]:
+    """Catalog for /simulate/wake: disk models plus shipped ids/aliases.
+
+    ``list_models()`` can be empty in a checkout without the ``.tflite``
+    weights; ``okay_nabu`` and the persona wake ids still count.
+    """
+    names = {wakeword_registry.DEFAULT_WAKE}
+    names.update(_NABU_ALIASES)
+    names.update(DEFAULT_MODE_MAP)
+    try:
+        names.update(wakeword_registry.list_models())
+    except Exception:
+        log.debug("list_models failed while building wake catalog", exc_info=True)
+    try:
+        from ..identity.personas import WAKE_TO_PERSONA
+        names.update(WAKE_TO_PERSONA)
+    except Exception:
+        log.debug("persona catalog unavailable for wake names", exc_info=True)
+    return {normalize_wake_model(n) for n in names if n}
+
+
+def is_known_wake_model(model: str) -> bool:
+    """True for a real wake-word id (after nabu-alias normalisation)."""
+    key = normalize_wake_model(model)
+    return bool(key) and key in known_wake_model_names()
 
 # Built-in defaults (file entries override). Anything absent here routes to
 # expressive_chat. ``hey_home_assistant`` ships pointing at the (pending)
@@ -90,7 +132,7 @@ def _action_words() -> set[str]:
     """
     try:
         from ..core import capabilities
-        return {capabilities.HELP_WAKE_MODEL, capabilities.GUARD_WAKE_MODEL}
+        return {w for w in (capabilities.HELP_WAKE_MODEL, capabilities.GUARD_WAKE_MODEL) if w}
     except Exception:  # pragma: no cover - defensive, capabilities is local
         log.exception("could not resolve action wake-words")
         return set()
@@ -175,11 +217,17 @@ def mode_for(model: str, available: dict | None = None) -> str:
 
     Never raises — the guardian calls this inside the live wake path, so any
     surprise degrades to the historical expressive_chat behaviour.
+    Model ids are matched case-insensitively; ``ok nabu`` / ``ok_nabu``
+    resolve as ``okay_nabu``.
     """
     try:
+        model = normalize_wake_model(model)
         overrides = mode_overrides(available=available)
         if model in overrides:
             return overrides[model]
+        overrides_norm = {normalize_wake_model(k): v for k, v in overrides.items()}
+        if model in overrides_norm:
+            return overrides_norm[model]
         return DEFAULT_MODE_MAP.get(model, MODE_EXPRESSIVE_CHAT)
     except Exception:
         log.exception("mode_for(%r) failed — defaulting to expressive_chat",

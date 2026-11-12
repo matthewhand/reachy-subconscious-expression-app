@@ -25,6 +25,7 @@ from ..core.state_paths import persistent_path as _persistent_path
 
 
 SILENT_URGENCIES = {"low", "medium"}
+URGENT_URGENCIES = {"high", "critical"}
 
 
 def _pkg():
@@ -51,6 +52,48 @@ def should_signal_silently(req: NotificationRequest,
         classified.urgency if classified else None,
     )
     return urgency in SILENT_URGENCIES
+
+
+def is_urgent(req: NotificationRequest | None = None,
+              classified: NotificationClassification | None = None,
+              *,
+              request_urgency: str | None = None,
+              classified_urgency: str | None = None) -> bool:
+    """High/critical must stand + speak at max volume."""
+    ru = request_urgency
+    cu = classified_urgency
+    if req is not None:
+        ru = ru if ru is not None else req.urgency
+    if classified is not None:
+        cu = cu if cu is not None else classified.urgency
+    return effective_urgency(ru, cu) in URGENT_URGENCIES
+
+
+def queued_is_urgent(item) -> bool:
+    """Urgent predicate for a ``QueuedNotification`` (request is a dict)."""
+    req = getattr(item, "request", None) or {}
+    cls = getattr(item, "classified", None) or {}
+    if not isinstance(req, dict):
+        req = {}
+    if not isinstance(cls, dict):
+        cls = {}
+    return is_urgent(
+        request_urgency=req.get("urgency"),
+        classified_urgency=cls.get("urgency"),
+    )
+
+
+def peek_has_urgent(queue=None) -> bool:
+    """True if the notify queue has a high/critical item still due."""
+    try:
+        from .nqueue import default_queue
+        q = queue if queue is not None else default_queue()
+        for item in q.peek_due_for_announce():
+            if queued_is_urgent(item):
+                return True
+    except Exception:
+        return False
+    return False
 
 
 def primitive_for_silent_signal(req: NotificationRequest,

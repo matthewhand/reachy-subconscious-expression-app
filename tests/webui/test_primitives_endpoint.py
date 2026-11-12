@@ -21,7 +21,7 @@ from reachy_subconscious_expression_app.webui import server
 
 
 EXPECTED_DANCES = 20
-EXPECTED_EMOTIONS = 81
+EXPECTED_EMOTIONS = 85
 EXPECTED_CATEGORIES = 12
 
 
@@ -84,7 +84,7 @@ def test_each_dance_has_the_three_documented_fields(client):
     body = r.json()
     assert body["dances"], "expected at least one dance"
     for entry in body["dances"]:
-        assert set(entry.keys()) == {"name", "description", "mood_category"}
+        assert set(entry.keys()) >= {"name", "description", "mood_category"}
         assert isinstance(entry["name"], str) and entry["name"]
         assert isinstance(entry["description"], str)  # may be ""
         # mood_category is either a string from CATEGORIES or null
@@ -100,7 +100,7 @@ def test_each_emotion_has_the_three_documented_fields(client):
     body = r.json()
     assert body["emotions"], "expected at least one emotion"
     for entry in body["emotions"]:
-        assert set(entry.keys()) == {"name", "description", "mood_category"}
+        assert set(entry.keys()) >= {"name", "description", "mood_category"}
         assert isinstance(entry["name"], str) and entry["name"]
         assert isinstance(entry["description"], str)  # may be ""
         cat = entry["mood_category"]

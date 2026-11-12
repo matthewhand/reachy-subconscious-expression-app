@@ -28,9 +28,12 @@ do not re-hardcode the same default string in new code.
 | `/tmp/reachy-guardian-state.json` | `REACHY_GUARDIAN_STATE_FILE` | guardian orchestrator (`live_contracts.write_guardian_state`) | webui, mcp, conv tools | Lifecycle state snapshot | yes |
 | `/tmp/reachy-transcript.jsonl` | `REACHY_TRANSCRIPT_FILE` | transcript bridge (`append_transcript_event`) | webui state / activations | Bounded live transcript feed | yes |
 | `/tmp/reachy-conv-backend.json` | `REACHY_CONV_BACKEND_FILE` | conv app (`write_conv_backend`) | webui routing / state | Active conv backend identity | yes |
+| `/tmp/reachy-voice-path.json` | `REACHY_VOICE_PATH_FILE` | conversation pipeline (`write_voice_path`) | webui routing / state | Live voice path + reason + writer pid (live pid stays visible; missing/dead → configured label) | yes |
 | `/tmp/reachy-conv.pid` | `REACHY_CONV_PIDFILE` | conv app (`write_conv_pid`) | guardian (terminate_conv) | Conv process PID | yes |
 | `/tmp/reachy-guardian-request.txt` | `REACHY_GUARDIAN_REQUEST_FILE` | webui control routes | guardian poll loop | One-shot control verbs | yes |
 | `/tmp/reachy-camera-frame.jpg` | `REACHY_CAMERA_FRAME_FILE` | guard patrol (`write_camera_frame`) | webui stream, wake models | Latest Guard JPEG | yes |
+| `/tmp/reachy-rtsp.pid` | `REACHY_RTSP_PID_FILE` | camera_stream publisher | camera_stream.publisher_running | In-repo RTSP publisher PID | yes |
+| `/tmp/reachy-rtsp-fps` | `REACHY_RTSP_FPS_FILE` | camera_stream.set_publish_fps | rtsp_publisher | Live RTSP fps (0.2 Sleep hold / 1 Statue / 5 awake) | yes |
 | `/tmp/reachy-guard-pan-request` | `REACHY_GUARD_PAN_REQUEST_FILE` | webui guard routes | PatrolController consume | One-shot pan token | yes |
 | `/tmp/reachy-guard-head-pitch` | `REACHY_GUARD_HEAD_PITCH_FILE` | webui guard routes | PatrolController read | Sticky head pitch (deg) | yes |
 | `/tmp/reachy-guard-patrol-enabled` | `REACHY_GUARD_PATROL_ENABLED_FILE` | webui guard routes | PatrolController read | Sticky patrol on/off | yes |

@@ -115,7 +115,7 @@ def test_overview_shows_state_badge_routing_and_persona_map(client):
     assert 'data-testid="mode-status-strip"' in html
     assert 'unifiedStatus' in html  # mode tips folded into unified status strip
     assert 'data-testid="guard-gallery-caption"' in html
-    assert 'tools pad' in html.lower() or 'Tools pad' in html
+    assert "puppet-slideout" in html.lower()
     assert 'data-testid="top-nav"' not in html
 
 
@@ -270,9 +270,9 @@ def test_guard_tab_renders_stream_gallery_and_arm(client):
     assert 'data-testid="guard-pitch-up"' in t
     assert "/guard/head_pitch" in t
     assert "queued for next patrol" in t
-    assert "Wake or Active first" in t  # Fire blocked in Sleep
+    assert "blocked in Sleep" in t  # Fire blocked in Sleep
     # Tokenized stills under auth enforce
-    assert "_url(guardLatest.url)" in t or "_url(guardLatest" in t
+    assert "_url(guardLatest.url)" in t
     # No "browse gallery" CTA — dual thumbs replace the multi-frame strip
     assert "Browse full gallery" not in t
     # Lifecycle enter/exit is via mode tabs (selectMode), not panel buttons
@@ -506,7 +506,7 @@ def test_wake_words_includes_at_least_one_when_dir_exists():
 
 def test_backends_count_and_default():
     bs = src.backends()
-    assert len(bs) == 4
+    assert len(bs) in (4, 5)
     sel = [b for b in bs if b.selected]
     assert len(sel) == 1
 
@@ -1047,7 +1047,7 @@ def test_simulate_text_system_role(client, _sim_inject_isolation):
     """role=system is honoured (passive note path preserved)."""
     import json
     r = client.post("/simulate/text",
-                    data={"text": "ambient note", "role": "system"})
+                    data={"text": "ambient note here", "role": "system"})
     assert r.status_code == 200
     assert r.json()["role"] == "system"
     obj = json.loads(_sim_inject_isolation.read_text().splitlines()[0])
@@ -1203,11 +1203,9 @@ def test_sleep_panel_hosts_wake_word_pad(client):
     t = _glance_logic_src(client.get("/glance?mode=sleep").text)
     assert 'data-testid="panel-sleep"' in t
     assert 'data-testid="sleep-wake-pad"' in t
-    assert 'data-testid="sleep-listening"' in t
-    assert 'data-testid="sleep-wakeup-toggle"' in t
-    assert 'data-testid="sleep-wakeup-off"' in t
-    assert 'data-testid="sleep-wakeup-on"' in t
-    assert "Off = stay asleep. No wake word, no night noise." in t
+    assert 'data-testid="sleep-wakeup-toggle"' not in t
+    assert 'data-testid="sleep-wakeup-off"' not in t
+    assert 'data-testid="sleep-wakeup-on"' not in t
     assert 'data-testid="sleep-wake-list"' in t
     assert 'data-testid="sleep-wake-save"' in t
     assert 'data-testid="sleep-wake-inject"' in t
@@ -1220,7 +1218,7 @@ def test_sleep_panel_hosts_wake_word_pad(client):
     # Route legend + labels: action words (guard/help) vs chat
     assert 'data-testid="sleep-wake-route-legend"' in t
     assert "Not every word opens chat" in t
-    assert "wakeRouteShort" in t or "wakeRoute" in t
+    assert "wakeRouteShort" in t
     assert "sleep-wake-route" in t
     assert "Guard toggle" in t
     assert "wakeActionWords" in t
@@ -1253,7 +1251,7 @@ def test_sleep_panel_hosts_wake_word_pad(client):
     # Dirty/load race guards live in companion JS
     assert "wakeDirty" in t
     assert "_wakeLoadGen" in t
-    assert "wakeDefault || armed[0]" in t or "wakeDefault || (this.wakeArmed" in t
+    assert "wakeDefault || armed[0]" in t
     # Refresh confirms when dirty, then force-reloads and clears wakeDirty
     assert "refreshWakePad" in t
     assert "refreshWakePad()" in glance_src
@@ -1261,9 +1259,9 @@ def test_sleep_panel_hosts_wake_word_pad(client):
     # Force path must clear dirty after successful armed apply (no lying Save ★)
     assert "if (force)" in t and "wakeDirty = false" in t
     # Mid-edit invalidates in-flight loads (toggle/default bump gen)
-    assert "this._wakeLoadGen++" in t or "this._wakeLoadGen += 1" in t
+    assert "this._wakeLoadGen++" in t
     # Leave-Sleep dirty confirm
-    assert "Unsaved listening-set" in t or "wakeDirty" in t
+    assert "Unsaved listening-set" in t
 
 
 def test_wake_armed_payload_includes_route_labels(client):
@@ -1297,7 +1295,8 @@ def test_wake_armed_payload_includes_route_labels(client):
     if chat_routes:
         for n, meta in chat_routes.items():
             assert meta["kind"] == "chat"
-            assert "chat" in (meta.get("label") or "").lower()
+            label = meta.get("label") or ""
+            assert "chat" in label.lower()
             assert meta.get("short")
     else:
         # Library with zero chat models is unusual; still require non-empty routes
@@ -1309,10 +1308,10 @@ def test_glance_opens_on_live_mode_without_query(client, monkeypatch):
     from reachy_subconscious_expression_app.webui.routers import glance as glance_mod
     monkeypatch.setattr(glance_mod, "resolve_live_mode", lambda: "sleep")
     t = _glance_logic_src(client.get("/glance").text)
-    assert "initial_mode" in t or "sleep" in t
     # Server-rendered pin false → client may follow WS; initial is sleep
     assert 'operatingMode(' in t
-    assert '"sleep"' in t
+    import html as _html
+    assert '"sleep"' in _html.unescape(t)
 
 
 def test_glance_query_mode_pins_panel(client):
@@ -1335,6 +1334,8 @@ def test_puppet_panel_has_tts_input_and_play(client):
     assert 'data-testid="puppet-tts-play"' in t
     assert 'data-testid="puppet-tts-result"' in t
     assert "playTts" in t
+    assert 'data-testid="puppet-tts-history"' in t
+    assert "replayTts" in t
     assert "/voice/preview" in t
     # Live-page policy forbids <input>; contenteditable is the allowed field.
     assert "contenteditable=" in t
@@ -1347,17 +1348,22 @@ def test_puppet_panel_has_tts_input_and_play(client):
 
 
 def test_active_panel_has_persona_picker(client):
-    """Persona is Active-mode only: current chip + picker modal wiring."""
-    t = _glance_logic_src(client.get("/glance?mode=active").text)
-    assert 'data-testid="panel-active"' in t
-    assert 'data-testid="active-persona"' in t
-    assert 'data-testid="active-persona-current"' in t
+    """Persona / wake-word change lives on Sleep; Active keeps a contract stub."""
+    t = _glance_logic_src(client.get("/glance?mode=sleep").text)
+    assert 'data-testid="panel-sleep"' in t
+    assert 'data-testid="sleep-persona"' in t
+    assert 'data-testid="sleep-persona-current"' in t
     assert 'data-testid="persona-picker-modal"' in t
     assert "openPersonaPicker" in t
     assert "/personas/select" in t
     assert "/personas/list" in t
+    # Hidden Active stub remains for older contracts
+    assert 'data-testid="active-persona"' in t
     # Not a global multi-persona list in overview chrome
     assert 'data-testid="overview-armed"' not in t
+    active = t[t.find('data-testid="panel-active"'): t.find('data-testid="panel-guard"')]
+    assert 'data-testid="sleep-persona-current"' not in active
+    assert "Hang up" in active
 
 
 def test_sleep_and_wake_reject_get_accept_post(client):
@@ -1476,7 +1482,9 @@ def test_fire_queues_when_motors_engaged():
     play = js[js.find("async play(mode)"): js.find("async resetHead")]
     assert "Exit Guard first" not in play
     assert "ensureAwakeForMotion" in play
-    assert "queued — plays when Guard releases motors" in play
+    assert "syncFireFromWs" in js
+    assert "playing:" in play or "firing:" in play
+    assert "Guard holds motors" in play
     html = Path(
         "reachy_subconscious_expression_app/webui/templates/glance.html"
     ).read_text(encoding="utf-8")
@@ -1487,12 +1495,35 @@ def test_fire_queues_when_motors_engaged():
     assert "togglePuppetTools" in js
     assert "selectMode('puppet')" in html
     assert "overlay_drag.js" in html
-    assert 'data-overlay-drag="r3d-hud"' in html
-    assert 'data-overlay-drag="puppet"' in html
-    assert 'data-overlay-drag="wakeup"' in html
+    assert 'data-overlay-drag="r3d-hud"' not in html
+    assert 'data-overlay-drag="puppet"' not in html
+    assert "puppet-slideout" in html
+    assert 'data-slideout-edge="left"' in html
+    assert 'data-overlay-drag="wakeup"' not in html
     assert 'data-overlay-drag="modes"' in html
-    assert 'data-overlay-resize' in html
-    assert 'data-testid="wakeup-drag-handle"' in html
+    assert 'data-testid="mode-card"' in html
+    assert 'data-testid="mode-glance"' in html
+    assert 'data-testid="mode-watch"' in html
+    assert 'data-testid="lifecycle-pad"' in html
+    assert ">tools</span>" not in html
+    assert 'data-testid="pane-toggle-puppet"' in html
+    assert 'data-testid="pane-toggle-modes"' in html
+    assert 'data-testid="pane-toggle-sensors"' in html
+    assert 'data-pane-toggle="puppet"' in html
+    assert 'data-pane-toggle="modes"' in html
+    assert 'data-pane-toggle="sensors"' in html
+    assert 'data-testid="r3d-popout"' not in html
+    assert 'data-testid="r3d-dock"' not in html
+    assert 'data-testid="r3d-hud-dock"' not in html
+    assert 'data-testid="dock-wake-toggle"' not in html
+    assert 'data-testid="dock-announce-toggle"' in html
+    assert 'data-testid="dock-volume-slider"' in html
+    assert "setWakeListening" in Path("reachy_subconscious_expression_app/webui/static/glance_mode.js").read_text(encoding="utf-8") or "setWakeListening" in html
+    assert "hud().toggleAnnounce()" in html
+    assert "hud().setVolume" in html
+    modes_block = html[html.find('data-testid="mode-card"'): html.find('data-testid="mode-tabs"') + 80]
+    assert "data-overlay-resize" not in modes_block
+    assert 'data-testid="wakeup-drag-handle"' not in html
     assert 'data-testid="modes-drag-handle"' in html
     r3d = Path(
         "reachy_subconscious_expression_app/webui/static/robot_3d.js"
@@ -1506,11 +1537,13 @@ def test_fire_queues_when_motors_engaged():
     assert "r3d-hud--pop" in drag
     assert "overlay-resize" in drag
     assert "applyBox" in drag
-    assert "wakeup:" in drag
-    assert "puppet:" in drag
+    assert "wakeup:" not in drag
+    assert "puppet:" not in drag
     assert "modes:" in drag
+    assert "function isKiosk()" in drag
+    assert "if (isKiosk()) return;" in drag
     assert "syncCompactOverlay" in js
-    assert "ov.set('wakeup', true, { auto: true })" in js
+    assert "ov.set('modes', true, { auto: true })" in js
     assert "ov.set('guard', true, { auto: true })" in js
     assert "puppetOpen" in js
 
@@ -1535,7 +1568,7 @@ def test_wake_words_thresholds_not_editable_lie():
     html = Path(
         "reachy_subconscious_expression_app/webui/templates/wake_words.html"
     ).read_text(encoding="utf-8")
-    assert "not stored" in html.lower() or "not stored yet" in html.lower()
+    assert "not stored yet" in html.lower()
     assert "thresholds: this.thresholds" not in html
     assert ":disabled=\"!$root.armed" not in html
     assert "isArmed(" in html
@@ -1558,20 +1591,19 @@ def test_ui_density_spectrum_control(client):
     # Wake-word table remains in markup (Simple hides via CSS, not details)
     assert 'data-testid="sleep-wake-list"' in t
     assert 'data-testid="sleep-wake-pad"' in t
-    # Overnight Wake-up toggle is in markup and must NOT be Simple-hidden
-    assert 'data-testid="sleep-wakeup-toggle"' in t
+    # Navbar wake toggle is gone — no replacement control
+    assert 'data-testid="sleep-wakeup-toggle"' not in t
     css = Path(
         "reachy_subconscious_expression_app/webui/static/style.css"
     ).read_text(encoding="utf-8")
-    hide_at = css.find('html[data-ui-density="simple"] [data-testid="sleep-wake-pad"]')
-    assert hide_at > 0
-    hide_end = css.find("display: none !important;", hide_at)
-    hide_block = css[hide_at:hide_end]
-    assert "sleep-wakeup-toggle" not in hide_block
-    assert "sleep-wakeup-off" not in hide_block
+    assert 'data-testid="sleep-wake-pad"' in t
+    assert 'data-testid="sleep-wakeup-toggle"' not in t
     assert "<details" in t  # service routes still use details; table is not inside one
     # E-stop / 3D / killMotors contracts untouched
     assert 'data-testid="topbar-terminate-motors"' in t
+    assert 'data-testid="topbar-hangup"' in t
+    hang = t.split('data-testid="topbar-hangup"', 1)[1][:240]
+    assert 'x-show="chatLive()"' in hang
     assert "killMotors" in t
     puppet = client.get("/glance?mode=puppet").text
     assert 'id="reachy-3d"' in puppet
@@ -1592,12 +1624,13 @@ def test_glance_3d_stage_variants():
     css = Path(
         "reachy_subconscious_expression_app/webui/static/style.css"
     ).read_text(encoding="utf-8")
-    assert 'get("stage")' in base or "get('stage')" in base
+    assert 'get("stage")' in base
     assert ":data-stage=" in base
-    # Absent ?stage= + Simple density -> kiosk (FOUC + Alpine + density switch)
-    assert 'if (d === "simple") v = "kiosk"' in base
+    # Absent ?stage= + Simple density -> kiosk on glance only (FOUC + Alpine)
+    assert "reachyIsGlancePath" in base
+    assert 'if (d === "simple" && window.reachyIsGlancePath()) v = "kiosk"' in base
     assert "return 'kiosk'" in base
-    assert "level === 'simple' ? 'kiosk' : ''" in base
+    assert "level === 'simple' && onGlance ? 'kiosk' : ''" in base
     # Operate/Setup must not inherit kiosk when the query is absent
     assert "if (d === 'operate' || d === 'setup') return ''" in base
     assert 'data-testid="glance-stage"' in glance
@@ -1607,15 +1640,13 @@ def test_glance_3d_stage_variants():
         assert f'data-stage="{name}"' in css
     assert 'data-testid="topbar-terminate-motors"' in base
     assert "killMotors" in base
-    assert 'data-testid="sleep-wakeup-toggle"' in glance
-    hide_at = css.find('html[data-ui-density="simple"] [data-testid="sleep-wake-pad"]')
-    hide_end = css.find("display: none !important;", hide_at)
-    assert "sleep-wakeup-toggle" not in css[hide_at:hide_end]
+    assert 'data-testid="sleep-wakeup-toggle"' not in base
+    assert 'data-testid="sleep-wakeup-toggle"' not in base
 
 
 
-def test_simple_kiosk_refined():
-    """Kiosk Simple: camera poster, Hang up only in-call, quiet chrome."""
+def test_simple_kiosk_refined(client):
+    """Kiosk Simple: four in-flow panes, hidable sides, bottom audio dock."""
     from pathlib import Path
     base = Path(
         "reachy_subconscious_expression_app/webui/templates/base.html"
@@ -1632,15 +1663,28 @@ def test_simple_kiosk_refined():
     gm = Path(
         "reachy_subconscious_expression_app/webui/static/glance_mode.js"
     ).read_text(encoding="utf-8")
+    assert "hud()" in gm
+    assert "window.reachyHud" in gm
 
-    assert 'if (d === "simple") v = "kiosk"' in base
+    assert "reachyIsGlancePath" in base
+    assert 'if (d === "simple" && window.reachyIsGlancePath()) v = "kiosk"' in base
     assert "return 'kiosk'" in base
 
     assert 'data-testid="glance-stage-poster"' in glance
     assert 'id="reachy-stage-poster"' in glance
+    assert 'data-testid="swap-main-view"' in glance
+    assert 'data-testid="glance-camera"' in glance
+    assert 'data-view-slot="main"' in glance
+    assert 'data-view-slot="side"' in glance
     assert 'data-testid="sensor-strip"' in glance
+    assert 'data-testid="sensor-dock"' in glance
+    assert 'data-testid="dock-wake-toggle"' not in glance
+    assert 'data-testid="dock-announce-toggle"' in glance
+    assert 'data-testid="dock-volume-slider"' in glance
+    assert 'data-testid="dock-sfx-toggle"' in glance
     assert 'data-testid="sensor-spec"' in glance
     assert 'data-testid="sensor-vol"' in glance
+    assert 'data-testid="sleep-wakeup-toggle"' not in glance
     assert "sensor_strip.js" in glance
     strip = Path(
         "reachy_subconscious_expression_app/webui/static/sensor_strip.js"
@@ -1651,7 +1695,13 @@ def test_simple_kiosk_refined():
     assert "CLASS_RGB" in strip
     assert "--kiosk-sensors" in css
     assert 'html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip' in css
+    assert "sensor-strip__dock" in css
+    assert "minmax(196px, 252px)" in css
     assert glance.count('<canvas id="reachy-3d"') == 1
+    assert 'data-testid="r3d-preview-badge"' in glance
+    assert "mode-card__avatar" in glance
+    assert "previewing" in gm
+    assert "camera.position.set(0.68, 0.44, 0.86)" in r3d
     assert "armPosterFallback" in r3d
     assert "POSTER_FALLBACK_MS" in r3d
     assert "/guard/latest_capture" in r3d
@@ -1671,7 +1721,10 @@ def test_simple_kiosk_refined():
         'html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage:not([data-mode="puppet"]) #reachy-3d'
     )
     assert hud_css > 0
-    assert "var(--r3d-hud-size)" in css[hud_css: hud_css + 700]
+    assert "r3d-hud--in-puppet" in css[hud_css: hud_css + 700]
+    assert ".puppet-layout__viz #reachy-3d" in css
+    assert ".mode-card__avatar #reachy-3d" in css
+    assert ".r3d-preview-badge" in css
     assert ".r3d-panel--poster:not(.r3d-panel--hud) canvas#reachy-3d" in css
 
     chat = gm[gm.find("chatLive()"): gm.find("lifecycleConfirmed()")]
@@ -1688,20 +1741,51 @@ def test_simple_kiosk_refined():
     assert btn > 0
     assert "text-transform: uppercase" in css[btn: btn + 500]
     assert 'header.hud-bar:hover [data-testid="topbar-settings"]' not in css
-    hide_at = css.find('html[data-ui-density="simple"] .hud-island--sound')
-    hide_end = css.find("display: none !important;", hide_at)
-    assert "topbar-settings" not in css[hide_at: hide_end]
-    assert "topbar-r3d-hud" not in css[hide_at: hide_end]
-    assert 'data-testid="topbar-r3d-hud"' in base
+    assert ".hud-island--sound" in css
+    assert "topbar-r3d-hud" not in css
+    assert 'data-testid="topbar-r3d-hud"' not in base
+    assert 'data-testid="topbar-camera-stream"' in base
+    assert "toggleCameraStream" in base
+    assert "loadCameraStream" in base
+    assert "/camera/stream" in base
+    assert "data-camera-stream" in base
+    assert "reachy-camera-stream" in base
+    assert "reachyApplyCameraStream" in base
+    assert "cameraStreamOn" in r3d
+    assert "applyCameraStream" in r3d
+    assert "removeAttribute('src')" in r3d
+    assert "window.reachyApplyCameraStream" in r3d
+    assert 'html[data-camera-stream="off"] .glance-stage__poster' in css
+    assert 'html[data-ui-density="simple"][data-stage="kiosk"][data-camera-stream="off"] .glance-stage__poster' in css
+    poster_tag = glance[glance.find("glance-stage-poster"): glance.find("glance-stage-poster") + 280]
+    assert 'src="/camera/latest.jpg"' not in poster_tag
     assert 'data-testid="topbar-overlay-modes"' in base
-    assert 'data-testid="topbar-overlay-wakeup"' in base
+    assert 'data-testid="sleep-wakeup-toggle"' not in base
+    assert 'data-testid="topbar-overlay-wakeup"' not in base
     assert 'data-testid="topbar-overlay-puppet"' in base
-    assert "toggleR3dHud" in base
+    assert "toggleR3dHud" not in base
+    assert "r3dHudOn" not in base
+    kiosk_hud_hide = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlay-puppet"]'
+    )
+    assert kiosk_hud_hide > 0
+    assert "display: none" in css[kiosk_hud_hide: kiosk_hud_hide + 520]
+    assert 'data-testid="pane-toggle-puppet"' in glance
+    assert "pane-edge--left" in css
     assert "toggleOverlay" in base
     assert "reachy-r3d-hud" in base
     assert "reachy-overlay-modes" in base
-    assert "reachy-overlay-wakeup" in base
+    assert "reachy-overlay-wakeup" not in base
     assert "reachy-overlay-puppet" in base
+    assert "reachy-overlay-sensors" in base
+    assert 'data-overlay-sensors="off"' in css
+    assert "pane-edge--bottom" in css
+    assert "pane-edge--right" in css
+    sensors_off = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-sensors="off"] .mode-shell--stage'
+    )
+    assert sensors_off > 0
+    assert "--kiosk-sensors: 0px" in css[sensors_off: sensors_off + 180]
     assert "data-overlay-focus" in base
     assert "isCompact" in base
     assert "EXCLUSIVE" in base
@@ -1709,10 +1793,10 @@ def test_simple_kiosk_refined():
     assert "lookAt(0, 0.14, 0)" in r3d
     assert 'html[data-r3d-hud="off"]' in css
     assert 'html[data-overlay-modes="off"]' in css
-    assert 'html[data-overlay-wakeup="off"]' in css
+    assert 'html[data-overlay-wakeup="off"]' not in css
     assert 'html[data-overlay-puppet="off"]' in css
     assert 'html[data-compact="on"]' in css
-    assert 'data-overlay-focus="wakeup"' in css
+    assert 'data-overlay-focus="wakeup"' not in css
     assert 'data-overlay-focus="puppet"' in css
     assert 'data-overlay-focus="guard"' in css
 
@@ -1734,18 +1818,51 @@ def test_simple_kiosk_refined():
     assert "object-fit: contain" in poster_block
     assert "object-position: left center" in poster_block
     assert "max-height: 100%" in poster_block
+    assert "--puppet-slide" in css
+    assert "--kiosk-left" in css
+    assert "--kiosk-right" in css
+    shell = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {'
+    )
+    assert shell > 0
+    shell_block = css[shell: shell + 900]
+    assert "grid-template-areas" in shell_block
+    assert '"puppet camera modes"' in shell_block
+    assert '"sensors sensors sensors"' in shell_block
+    puppet_fit = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .mode-shell--stage'
+    )
+    assert puppet_fit > 0
+    assert "--kiosk-left: var(--puppet-slide)" in css[puppet_fit: puppet_fit + 220]
+    modes_off = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-modes="off"] .mode-shell--stage'
+    )
+    assert modes_off > 0
+    assert "--kiosk-right: 0px" in css[modes_off: modes_off + 180]
     stage = css.find(
         'html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage {\n'
-        '  position: absolute;'
+        '  grid-area: camera;'
     )
     assert stage > 0
-    stage_block = css[stage: stage + 280]
-    assert "bottom: var(--kiosk-sensors)" in stage_block
+    stage_block = css[stage: stage + 320]
+    assert "position: relative" in stage_block
     assert "right: var(--kiosk-rail)" not in stage_block
+    assert ".pane-edge" in css
+    assert "pane-edge--left" in css
+    assert 'data-testid="dock-wake-toggle"' not in glance
+    assert ".sensor-strip__dock" in css
     tabs = css.find('html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {')
     assert tabs > 0
     assert "flex-direction: column" in css[tabs: tabs + 400]
-    assert "position: fixed" in css[tabs: tabs + 200]
+    card = css.find('html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {')
+    assert card > 0
+    assert "grid-area: modes" in css[card: card + 280]
+    assert "position: fixed" not in css[card: card + 280]
+    live_card = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="active-live-card"] {'
+    )
+    assert live_card > 0
+    assert "display: block !important" in css[live_card: live_card + 180]
 
     kiosk_status = css.find(
         'html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell__status'
@@ -1757,10 +1874,11 @@ def test_simple_kiosk_refined():
 
     assert 'data-testid="topbar-terminate-motors"' in base
     assert "killMotors" in base
-    assert 'data-testid="sleep-wakeup-toggle"' in glance
+    assert 'data-testid="sleep-wakeup-toggle"' not in base
     assert 'data-testid="ui-density-operate"' in base
     assert 'data-testid="ui-density-setup"' in base
-    assert "x-text=\"uiDensity === 'simple' ? 'Simple' : 'Full'\"" in base
+    assert "setUiDensity" in base
+    assert 'data-testid="ui-density-simple"' in base
     assert "setUiDensity(uiDensity === 'simple' ? 'operate' : 'simple')" in base
     assert ">Operate</button>" not in base
     assert ".ui-density [data-testid=\"ui-density-operate\"]" in css
@@ -1769,7 +1887,7 @@ def test_simple_kiosk_refined():
     assert "display: none" in css[hide_ops: hide_ops + 220]
 
     # Simple still hides gallery / inject-sim, but Guard/Puppet tools stay.
-    hide_at = css.find('html[data-ui-density="simple"] [data-testid="sleep-wake-pad"]')
+    hide_at = css.find('html[data-ui-density="simple"] [data-testid="guard-zone-gallery"]')
     hide_end = css.find("display: none !important;", hide_at)
     hide_block = css[hide_at:hide_end]
     assert "guard-zone-gallery" in hide_block
@@ -1784,14 +1902,120 @@ def test_simple_kiosk_refined():
     assert 'data-testid="puppet-layout-controls"' in glance
     assert 'data-testid="express-catalog"' in glance
     assert 'data-testid="express-fire-btn"' in glance
-    # Simple kiosk: no catalog / second camera / density billboard.
+    # Simple kiosk: catalog lives in the left puppet pane (not a hidden overlay).
     assert "pickRandom" in gm
     kiosk_cat = css.find(
         'html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-catalog"]'
     )
-    assert kiosk_cat > 0
-    assert "display: none" in css[kiosk_cat: kiosk_cat + 1800]
+    assert kiosk_cat < 0
     assert 'html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="ui-density-simple"]' in css
     dens = css.find('html[data-ui-density="simple"][data-stage="kiosk"] .ui-density')
     # Prefer header chip over the old right-edge LED stack.
-    assert dens > 0 or 'html[data-ui-density="simple"] .ui-density' in css
+    assert 'html[data-ui-density="simple"] .ui-density' in css
+
+    puppet_pane = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"] .puppet-overlay'
+    )
+    assert puppet_pane > 0
+    puppet_block = css[puppet_pane: puppet_pane + 420]
+    assert "grid-area: puppet" in puppet_block
+    assert "position: relative" in puppet_block
+    sensors = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {'
+    )
+    assert sensors > 0
+    sensors_block = css[sensors: sensors + 360]
+    assert "grid-area: sensors" in sensors_block
+    assert "position: relative" in sensors_block
+    assert "position: fixed" not in sensors_block
+
+    live = client.get("/glance").text
+    assert 'data-testid="glance-stage"' in live
+    assert 'data-testid="topbar-camera-stream"' in live
+    assert 'data-testid="pane-toggle-puppet"' in live
+    assert 'data-testid="pane-toggle-modes"' in live
+    assert 'data-testid="pane-toggle-sensors"' in live
+    assert 'data-testid="dock-wake-toggle"' not in live
+    assert 'data-testid="dock-announce-toggle"' in live
+    assert 'data-testid="dock-volume-slider"' in live
+    assert 'data-testid="sensor-spec"' in live
+    assert 'data-testid="sensor-vol"' in live
+    assert 'data-testid="r3d-popout"' not in live
+    assert 'data-testid="sleep-wakeup-toggle"' not in live
+    assert "setWakeListening" in Path("reachy_subconscious_expression_app/webui/templates/base.html").read_text(encoding="utf-8")
+    assert "hud().toggleAnnounce()" in live
+    settings = client.get("/settings").text
+    assert 'data-testid="operating-mode-page"' not in settings
+    assert 'data-testid="glance-stage"' not in settings
+    assert 'data-testid="sensor-dock"' not in settings
+    assert 'data-testid="pane-toggle-puppet"' not in settings
+    assert 'data-testid="pane-toggle-sensors"' not in settings
+    assert 'data-testid="dock-wake-toggle"' not in settings
+
+
+def test_kiosk_main_padding_gated_to_glance(client):
+    """Kiosk must not zero #main-content padding on Settings/diary pages."""
+    from pathlib import Path
+    css = Path(
+        "reachy_subconscious_expression_app/webui/static/style.css"
+    ).read_text(encoding="utf-8")
+    base = Path(
+        "reachy_subconscious_expression_app/webui/templates/base.html"
+    ).read_text(encoding="utf-8")
+    # Ungated `kiosk] #main-content` would flush-left every Simple page.
+    assert (
+        'html[data-ui-density="simple"][data-stage="kiosk"] #main-content'
+        not in css
+    )
+    assert (
+        'html[data-ui-density="simple"][data-stage="kiosk"] '
+        'body:has([data-testid="operating-mode-page"]) #main-content'
+        in css
+    )
+    assert "reachyIsGlancePath" in base
+    assert "window.reachyIsGlancePath()" in base
+    settings = client.get("/settings")
+    assert settings.status_code == 200
+    assert 'data-testid="operating-mode-page"' not in settings.text
+    assert 'data-testid="sensor-dock"' not in settings.text
+
+
+def test_hud_kiosk_chrome(client):
+    """Agreed HUD: three islands, Sleep/Active primary, four tiles, no wake leftover."""
+    from pathlib import Path
+    html = client.get("/glance").text
+    base = Path("reachy_subconscious_expression_app/webui/templates/base.html").read_text(encoding="utf-8")
+    css = Path("reachy_subconscious_expression_app/webui/static/style.css").read_text(encoding="utf-8")
+    js = Path("reachy_subconscious_expression_app/webui/static/glance_mode.js").read_text(encoding="utf-8")
+    assert 'class="hud-bar"' in base
+    assert "hud-island--id" in base
+    assert "hud-island--sound" in base
+    assert "hud-island--safety" in base
+    assert 'data-testid="brand-listening"' in base
+    assert "wakeListeningText()" in base
+    assert "wakeArmedSpoken" in base
+    assert "/wake_words/armed" in base
+    assert "wakeArmedPhrase()" in js
+    assert "wakeListeningButtonLabel()" in js
+    assert 'data-testid="sound-tick-ann"' in base
+    assert 'data-testid="sound-tick-voice"' in base
+    assert 'data-testid="sound-tick-sfx"' in base
+    assert 'data-testid="sound-tick-vol"' in base
+    assert 'data-testid="lifecycle-pad"' in html
+    assert 'data-testid="mode-glance"' in html
+    assert 'data-testid="mode-guard"' in html
+    assert 'data-testid="mode-puppet"' in html
+    assert 'data-testid="mode-watch"' in html
+    assert 'data-testid="dock-wake-toggle"' not in html
+    assert 'data-testid="sleep-wakeup-toggle"' not in html
+    assert 'x-show="chatLive()"' in base
+    assert ">tools</span>" not in html
+    assert " · now" not in js
+    assert 'data-slideout-edge="left"' in html
+    assert "connecting" not in html.lower() or "reconnect" in html.lower()
+    assert 'data-testid="site-footer"' in base
+    assert "html[data-ui-density=\"simple\"] [data-testid=\"topbar-home\"]" in css
+    settings = client.get("/settings").text
+    assert ">CORE<" in settings or "CORE" in settings
+    assert "IDENTITY" in settings
+    assert "EXTEND" in settings

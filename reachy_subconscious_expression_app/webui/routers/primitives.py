@@ -162,7 +162,7 @@ def register(app) -> None:
             "emotions": emos_payload,
         })
 
-    @app.get("/primitives/animation_audio", tags=["primitives"])
+    @app.get("/primitives/animation_audio", tags=["primitives"], dependencies=_FAMILY)
     async def primitives_animation_audio_catalog() -> JSONResponse:
         """Settings-facing catalog: with-sound vs silent groups + pick_filter."""
         from reachy_subconscious_expression_app.expression import animation_audio as aa
@@ -247,7 +247,7 @@ def register(app) -> None:
             "primitives": items,
         })
 
-    @app.get("/primitives/recency", tags=["primitives"],
+    @app.get("/primitives/recency", tags=["primitives"], dependencies=_FAMILY,
              response_model=RecencyResponse)
     async def primitives_recency() -> JSONResponse:
         """M66 — read-only view of the recency anti-repetition weights.

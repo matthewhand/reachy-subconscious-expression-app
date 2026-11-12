@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import state_badge, voice_label %}
+{% from "_macros.html" import state_badge, voice_label, empty_state %}
 {% block content %}
 
 <section data-testid="voice-status-hero">
@@ -98,7 +98,7 @@
                    testing: false, testResult: null,
                    available: {{ 'true' if network.available else 'false' }},
                    keySet: {{ 'true' if network.key_set else 'false' }},
-                   keyLast4: {{ network.key_last4|tojson }} }">
+                   keyLast4: {{ network.key_last4|tojson|forceescape }} }">
   <h3>
     Off-device TTS
     {# M108: M93 network_status decides availability (URL + key both set);
@@ -138,14 +138,14 @@
   ">
     <div style="display:flex;flex-wrap:wrap;gap:12px">
       <div class="form-field" style="display:flex;flex-direction:column;gap:4px;min-width:180px;flex:1 1 260px">
-        <label style="font-size:12px;color:var(--muted)"><code>URL</code></label>
-        <input type="text" name="url" value="{{ network.url }}"
+        <label for="net-url" style="font-size:12px;color:var(--muted)"><code>URL</code></label>
+        <input type="text" name="url" id="net-url" value="{{ network.url }}"
                placeholder="https://api.openai.com/v1"
                style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px">
       </div>
       <div class="form-field" style="display:flex;flex-direction:column;gap:4px;min-width:180px;flex:1 1 260px">
-        <label style="font-size:12px;color:var(--muted)"><code>KEY</code> <span class="muted" style="font-size:11px">(optional)</span></label>
-        <input type="password" name="key" value="" autocomplete="new-password"
+        <label for="net-key" style="font-size:12px;color:var(--muted)"><code>KEY</code> <span class="muted" style="font-size:11px">(optional)</span></label>
+        <input type="password" name="key" id="net-key" value="" autocomplete="new-password"
                :placeholder="keySet ? 'unchanged — leave blank to keep' : 'sk-...'"
                style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px">
         <div class="muted" style="font-size:11px;margin-top:2px">
@@ -162,20 +162,20 @@
         </div>
       </div>
       <div class="form-field" style="display:flex;flex-direction:column;gap:4px;min-width:180px;flex:1 1 200px">
-        <label style="font-size:12px;color:var(--muted)"><code>MODEL</code></label>
-        <input type="text" name="model" value="{{ network.model }}"
+        <label for="net-model" style="font-size:12px;color:var(--muted)"><code>MODEL</code></label>
+        <input type="text" name="model" id="net-model" value="{{ network.model }}"
                placeholder="tts-1 (or tts-1-hd, gpt-4o-mini-tts)"
                style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px">
       </div>
       <div class="form-field" style="display:flex;flex-direction:column;gap:4px;min-width:180px;flex:1 1 200px">
-        <label style="font-size:12px;color:var(--muted)"><code>VOICE</code> <span class="muted" style="font-size:11px">(optional)</span></label>
-        <input type="text" name="voice" value="{{ network.voice }}"
+        <label for="net-voice" style="font-size:12px;color:var(--muted)"><code>VOICE</code> <span class="muted" style="font-size:11px">(optional)</span></label>
+        <input type="text" name="voice" id="net-voice" value="{{ network.voice }}"
                placeholder="alloy (or echo, fable, onyx, nova, shimmer)"
                style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px">
       </div>
       <div class="form-field" style="display:flex;flex-direction:column;gap:4px;min-width:180px;flex:1 1 300px">
-        <label style="font-size:12px;color:var(--muted)"><code>INSTRUCTIONS</code> <span class="muted" style="font-size:11px">(optional)</span></label>
-        <input type="text" name="instructions" value="{{ network.instructions }}"
+        <label for="net-instructions" style="font-size:12px;color:var(--muted)"><code>INSTRUCTIONS</code> <span class="muted" style="font-size:11px">(optional)</span></label>
+        <input type="text" name="instructions" id="net-instructions" value="{{ network.instructions }}"
                placeholder="e.g. speak warmly (gpt-4o-mini-tts only)"
                style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px">
       </div>
@@ -261,7 +261,7 @@
 <section class="prompt-card"
          data-testid="voice-optional-deps"
          x-data="{
-           engines: {{ optional_engines|tojson }},
+           engines: {{ optional_engines|tojson|forceescape }},
            busy: null,
            msg: null,
            err: null,
@@ -328,6 +328,9 @@
       </tr>
     </thead>
     <tbody>
+      <tr x-show="!engines.length" x-cloak>
+        <td colspan="4">{{ empty_state('No optional engines available.', 'Optional TTS engines (Piper, Supertonic) are detected at startup — install one via the package manager and restart.', testid='voice-optional-empty') }}</td>
+      </tr>
       <template x-for="e in engines" :key="e.engine_id">
         <tr :data-engine="e.engine_id">
           <td>
@@ -351,13 +354,15 @@
               <span class="muted">—</span>
             </template>
           </td>
-          <td style="white-space:nowrap">
+          <td>
             <button type="button" class="btn btn--primary"
                     data-testid="voice-dep-install"
                     x-show="!e.installed"
                     :disabled="busy !== null"
                     @click="install(e.engine_id)"
                     x-text="busy === ('install:' + e.engine_id) ? 'installing…' : 'Install'"></button>
+            <div class="muted" style="font-size:10px;margin-top:2px"
+                 x-show="!e.installed" x-cloak>first install can take several minutes</div>
             <button type="button" class="btn"
                     data-testid="voice-dep-uninstall"
                     x-show="e.installed || e.model_cache_bytes > 0"
@@ -412,10 +417,10 @@
       .catch(e => { previewing = false; previewResult = { ok: false, error: 'request failed' }; })
   ">
     <input type="hidden" name="arm" value="1">
-    <input type="text" name="text" value="Hello, I am the Reachy Mini robot. How do I sound?" style="width:80%;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px;">
+    <input type="text" name="text" value="Hello, I am the Reachy Mini robot. How do I sound?" aria-label="Sentence to speak" style="width:80%;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px;">
     <div class="form-field" style="display:inline-flex;flex-direction:column;gap:4px;vertical-align:middle">
-      <label style="font-size:12px;color:var(--muted)">Preview with engine</label>
-      <select name="engine" style="padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px;">
+      <label for="voice-preview-engine" style="font-size:12px;color:var(--muted)">Preview with engine</label>
+      <select name="engine" id="voice-preview-engine" style="padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px;">
         <option value="">(current)</option>
         {% for e in sel.available_engines %}{% if e.available %}
           <option value="{{ e.id }}">{{ e.id }}</option>

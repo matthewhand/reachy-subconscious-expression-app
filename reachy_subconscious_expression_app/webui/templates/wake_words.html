@@ -6,9 +6,12 @@
   <h2>Wake words</h2>
   <p class="muted">Bundled on-device wake-word models (engine configurable via selector above: pymicro_wakeword TFLite or pyopen_wakeword ONNX). The guardian's listener loads every Listening model simultaneously and any of them can wake the robot.</p>
   <p class="muted">
-    Toggle Listening on/off per word, pick default, choose engine, and tune per-model detection threshold (higher = stricter/less sensitive; default 0.98 very high bar).
-    Saves persist to the file-backed listening set (<code>~/.local/state/reachy/wake-armed.json</code>) and the running guardian reloads the
-    listener live (typically &lt;2&nbsp;s, no restart). Thresholds are the new base the sleep curve raises from. Precedence for the listening set: this page's saved set
+    Toggle Listening on/off per word, pick default, choose engine. Per-model detection thresholds are
+    shown for reference only — they are display-only estimates (higher = stricter/less sensitive) and are
+    not editable or stored yet; the model defaults apply.
+    The saveable control is the armed listening set: saves persist to the file-backed set (<code>~/.local/state/reachy/wake-armed.json</code>) and the running guardian reloads the
+    listener live (typically &lt;2&nbsp;s, no restart).
+    Precedence for the listening set: this page's saved set
     &gt; the <code>REACHY_WAKE_MODELS</code> env var &gt; the built-in default set.
     Library pref saved with it. Current listening source: <code data-testid="wake-armed-source">{{ armed_source }}</code>.
     <code>stop</code> is always loaded as the stop-word, never toggleable.
@@ -31,6 +34,7 @@
     library_source: '{{ library_source }}',
     msg: '',
     ok: null,
+    busy: false,
     isArmed(n) { return this.armed.includes(n) },
     toggle(n) {
       if (this.isArmed(n)) {
@@ -42,7 +46,8 @@
       }
     },
     async save() {
-      this.msg = ''; this.ok = null;
+      if (this.busy) return;
+      this.msg = ''; this.ok = null; this.busy = true;
       try {
         // Thresholds are NOT persisted yet — do not POST them or claim they apply.
         const r = await reachyFetch('/wake_words/armed', { method: 'POST',
@@ -61,6 +66,7 @@
           window.location.reload();
         }
       } catch (e) { this.ok = false; this.msg = 'save failed'; }
+      finally { this.busy = false; }
     },
     async changeLibrary(ev) {
       const next = (ev && ev.target && ev.target.value) || this.library;
@@ -131,23 +137,27 @@
             class="{{ 'stop-word' if w.is_stop else '' }}">
           <td>
             {% if w.is_stop or w.broken %}
-              <input type="checkbox" disabled data-testid="wake-toggle-{{ w.name }}">
+              <input type="checkbox" disabled data-testid="wake-toggle-{{ w.name }}"
+                     aria-label="Arm {{ w.name }}">
             {% else %}
               <input type="checkbox" :checked="isArmed('{{ w.name }}')"
                      @change="toggle('{{ w.name }}')"
-                     data-testid="wake-toggle-{{ w.name }}">
+                     data-testid="wake-toggle-{{ w.name }}"
+                     aria-label="Arm {{ w.name }}">
             {% endif %}
           </td>
           <td>
             {% if w.is_stop or w.broken %}
               <input type="radio" name="default_wake" disabled
-                     data-testid="wake-default-{{ w.name }}">
+                     data-testid="wake-default-{{ w.name }}"
+                     aria-label="Make {{ w.name }} default">
             {% else %}
               <input type="radio" name="default_wake"
                      :checked="def === '{{ w.name }}'"
                      :disabled="!isArmed('{{ w.name }}')"
                      @change="def = '{{ w.name }}'"
-                     data-testid="wake-default-{{ w.name }}">
+                     data-testid="wake-default-{{ w.name }}"
+                     aria-label="Make {{ w.name }} default">
             {% endif %}
           </td>
           <td><code>{{ w.name }}</code></td>
@@ -166,6 +176,7 @@
             {% if w.name in modes %}
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <select data-testid="wake-mode-{{ w.name }}"
+                        aria-label="Mode for {{ w.name }}"
                         title="{{ w.mode }}"
                         :disabled="!isArmed('{{ w.name }}')"
                         @change="async (e) => {
@@ -187,6 +198,8 @@
                           {% if modes[w.name] == 'expressive_chat' %}selected{% endif %}>expressive_chat</option>
                   <option value="ha_assist"
                           {% if modes[w.name] == 'ha_assist' %}selected{% endif %}>ha_assist (not yet available — falls back to chat)</option>
+                  <option value="idle"
+                          {% if modes[w.name] == 'idle' %}selected{% endif %}>idle (animate / listen, no chat)</option>
                 </select>
                 <span x-show="modeMsg" :class="modeOk ? 't-ok' : 't-danger'"
                       style="font-size:11px" x-text="modeMsg" aria-live="polite"></span>
@@ -222,8 +235,9 @@
 
   <div class="actions">
     <button type="button" class="btn btn--primary" @click="save()"
-            :disabled="armed.length === 0"
+            :disabled="busy || armed.length === 0"
             :title="armed.length === 0 ? 'Keep at least one word on Listening' : ''"
+            x-text="busy ? 'saving…' : 'Save listening set'"
             data-testid="wake-save">Save listening set</button>
     <span class="t-danger" style="font-size:12px" x-show="armed.length === 0"
           data-testid="wake-empty-warn">Keep at least one word on Listening</span>
@@ -237,7 +251,8 @@
     microWakeWord (pymicro_wakeword) runtime — and cannot be set to Listening until a replacement model
     ships; the Boris persona stays selectable on the Personas tab. The
     <em>What it does</em> column is LIVE: each non-action wake-word routes to a
-    mode — <code>expressive_chat</code> (the realtime-LLM conversation) or
+    mode — <code>expressive_chat</code> (the realtime-LLM conversation),
+    <code>idle</code> (wake to animated idle, no conversation), or
     <code>ha_assist</code> (Home-Assistant assist — selectable now but not yet
     available: falls back to chat). Changes persist to
     <code>~/.local/state/reachy/wake-modes.json</code> and apply on the next

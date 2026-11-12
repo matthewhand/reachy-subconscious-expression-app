@@ -101,7 +101,7 @@ function renderChart(container, data, sinceS) {
     viewBox: `0 0 ${width} ${height}`,
     role: 'img',
     'aria-label': 'Ambient-noise RMS over time',
-    style: 'background:#0f0f0f;border:1px solid #2a2a2a;border-radius:4px;display:block',
+    style: 'background:var(--bg);border:1px solid var(--border);border-radius:4px;display:block',
   });
 
   // ---- compute y-domain: 0..max(0.5, 1.5*maxRms) so spikes show ----
@@ -151,11 +151,11 @@ function renderChart(container, data, sinceS) {
     const y = yOf(v);
     svg.appendChild(svgEl('line', {
       x1: CHART_PAD.left, y1: y, x2: width - CHART_PAD.right, y2: y,
-      stroke: '#2a2a2a', 'stroke-width': 0.5, 'stroke-dasharray': '2,3',
+      stroke: 'var(--border)', 'stroke-width': 0.5, 'stroke-dasharray': '2,3',
     }));
     const label = svgEl('text', {
       x: CHART_PAD.left - 4, y: y + 3,
-      'text-anchor': 'end', fill: '#888', 'font-size': '9',
+      'text-anchor': 'end', fill: 'var(--muted)', 'font-size': '9',
       'font-family': 'monospace',
     });
     label.textContent = v.toFixed(2);
@@ -171,11 +171,11 @@ function renderChart(container, data, sinceS) {
     svg.appendChild(svgEl('line', {
       x1: x, y1: CHART_PAD.top + innerH,
       x2: x, y2: CHART_PAD.top + innerH + 3,
-      stroke: '#666', 'stroke-width': 1,
+      stroke: 'var(--muted)', 'stroke-width': 1,
     }));
     const label = svgEl('text', {
       x, y: height - 6,
-      'text-anchor': 'middle', fill: '#888', 'font-size': '9',
+      'text-anchor': 'middle', fill: 'var(--muted)', 'font-size': '9',
       'font-family': 'monospace',
     });
     label.textContent = fmtAxisTime(ts);
@@ -210,7 +210,7 @@ function renderChart(container, data, sinceS) {
   if (samples.length === 0) {
     const t = svgEl('text', {
       x: width / 2, y: height / 2,
-      'text-anchor': 'middle', fill: '#666', 'font-size': '12',
+      'text-anchor': 'middle', fill: 'var(--muted)', 'font-size': '12',
     });
     t.textContent = 'No samples yet — publisher writes one every ~5s.';
     svg.appendChild(t);
@@ -232,9 +232,9 @@ function renderPills(currentSinceS, onPick) {
     const active = p.s === currentSinceS;
     b.style.cssText = `
       padding:2px 8px;font-size:11px;border-radius:10px;cursor:pointer;
-      border:1px solid ${active ? '#2d7a44' : '#2a2a2a'};
-      background:${active ? '#1e4d2b' : '#1a1a1a'};
-      color:#ddd;font-family:inherit;
+      border:1px solid ${active ? '#2d7a44' : 'var(--border)'};
+      background:${active ? '#1e4d2b' : 'var(--bg-2)'};
+      color:var(--fg);font-family:inherit;
     `;
     b.addEventListener('click', () => onPick(p.s));
     wrap.appendChild(b);
@@ -244,7 +244,7 @@ function renderPills(currentSinceS, onPick) {
 
 function renderMeta(data) {
   const div = document.createElement('div');
-  div.style.cssText = 'font-size:11px;color:#888;margin-top:4px;display:flex;gap:14px;flex-wrap:wrap';
+  div.style.cssText = 'font-size:11px;color:var(--muted);margin-top:4px;display:flex;gap:14px;flex-wrap:wrap';
   const last = (data.samples && data.samples.length)
     ? data.samples[data.samples.length - 1] : null;
   const lastRms = last && last.rms != null ? last.rms.toFixed(3) : '—';
@@ -253,9 +253,9 @@ function renderMeta(data) {
     <span>samples: <strong>${data.count}</strong></span>
     <span>last rms: <strong>${lastRms}</strong></span>
     <span>last class:
-      <strong style="color:${CLASS_COLOR[lastClass] || '#888'}">${lastClass}</strong>
+      <strong style="color:${CLASS_COLOR[lastClass] || 'var(--muted)'}">${lastClass}</strong>
     </span>
-    <span style="margin-left:auto;color:#666">refreshed ${fmtTime(data.ts_now)}</span>
+    <span style="margin-left:auto;color:var(--muted)">refreshed ${fmtTime(data.ts_now)}</span>
   `;
   return div;
 }
@@ -309,8 +309,8 @@ export function mount(container, options = {}) {
       metaSlot.appendChild(renderMeta(data));
     } catch (e) {
       chartSlot.innerHTML = `
-        <div style="padding:8px;font-size:11px;color:#888;
-                    background:#1a1a1a;border:1px solid #2a2a2a;border-radius:4px">
+        <div style="padding:8px;font-size:11px;color:var(--muted);
+                    background:var(--bg-2);border:1px solid var(--border);border-radius:4px">
           chart fetch failed: ${String(e)}
         </div>`;
     } finally {

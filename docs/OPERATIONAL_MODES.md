@@ -7,10 +7,10 @@ motor at once ("=disaster").
 
 It complements [`STATE_MACHINE.md`](STATE_MACHINE.md) (the guardian lifecycle
 states/transitions). The data model below is code, not prose — see
-[`motor_groups.py`](../reachy_subconscious_expression_app/motor_groups.py),
-which the test suite checks (`tests/test_motor_groups.py`).
+[`core/motor_groups.py`](../reachy_subconscious_expression_app/core/motor_groups.py)
+(descriptive data model). Enforcement lives in the orchestrator + motor lock.
 
-- Mode/motor model + helpers: `motor_groups.py`
+- Mode/motor model + helpers: `core/motor_groups.py`
 - Enforcement: `guardian/orchestrator.py` (`_guard_motor_paused`,
   `_subconscious_motor_busy`), `motor_lock.py` (single-owner lock)
 - Subconscious motor loop: `subconscious/service.py`,

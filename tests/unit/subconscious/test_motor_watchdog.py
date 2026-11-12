@@ -115,3 +115,47 @@ def test_silent_fail_window_constant_exists():
     import reachy_subconscious_expression_app.subconscious.motor_watchdog as mw
     assert hasattr(mw, "SILENT_FAIL_WINDOW_S")
     assert mw.SILENT_FAIL_WINDOW_S > mw.SILENT_FAIL_THRESHOLD_S
+
+
+def _force_silent_fail(w: mw.MotorWatchdog) -> None:
+    w._tick()
+    w.note_play_move_commanded()
+    w.state.last_play_move_ts = time.monotonic() - mw.SILENT_FAIL_THRESHOLD_S - 1.0
+    w._tick()
+
+
+@pytest.mark.parametrize("state", ["LISTENING", "THINKING", "SPEAKING", "MUTED"])
+def test_no_silent_fail_during_chat_state(monkeypatch, state):
+    """Issue #149: chat holds motors on purpose; that is not a silent fail."""
+    monkeypatch.setattr(
+        mw, "_guardian_chat_state", lambda: state,
+    )
+    reachy = FakeReachy(positions=[0.0] * 5)
+    w = mw.MotorWatchdog(reachy)
+    _force_silent_fail(w)
+    assert w.state.silent_fail_count == 0
+
+
+def test_silent_fail_still_fires_when_idle(monkeypatch):
+    monkeypatch.setattr(mw, "_guardian_chat_state", lambda: "IDLE")
+    reachy = FakeReachy(positions=[0.0] * 5)
+    w = mw.MotorWatchdog(reachy)
+    _force_silent_fail(w)
+    assert w.state.silent_fail_count == 1
+
+
+def test_chat_state_is_cached_for_one_poll(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        mw, "_guardian_chat_state",
+        lambda: calls.append(1) or "LISTENING",
+    )
+    clock = [100.0]
+    monkeypatch.setattr(mw.time, "monotonic", lambda: clock[0])
+    w = mw.MotorWatchdog(FakeReachy(positions=[0.0] * 5))
+    w._tick()
+    w._tick()
+    assert len(calls) == 1
+    clock[0] += w.poll_interval_s() + 0.01
+    w._tick()
+    assert len(calls) == 2

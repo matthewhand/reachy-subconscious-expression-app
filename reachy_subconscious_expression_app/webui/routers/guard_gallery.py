@@ -162,9 +162,8 @@ def register(app) -> None:
         return Response(content=data, media_type="image/jpeg")
 
     @app.get("/guard/latest_capture", tags=["control"], dependencies=_FAMILY,
-             responses={404: {"model": ErrorResponse,
-                              "description": "No viewable capture in the gallery."}})
-    async def guard_latest_capture(prefer_detection: int = 0) -> JSONResponse:
+             responses={204: {"description": "No viewable capture in the gallery."}})
+    async def guard_latest_capture(prefer_detection: int = 0):
         """M94 — the single capture the top-bar thumbnail should show.
 
         Read-only selector over the same tmpfs gallery as ``/guard/gallery``:
@@ -180,11 +179,11 @@ def register(app) -> None:
         gated on guard mode being currently engaged (the gallery is a
         historical record; see the module docstring). This route refuses
         exactly when the gallery refuses and adds no new camera surface.
-        An empty/missing gallery is a 404 (the thumbnail hides itself)."""
+        An empty/missing gallery is 204 (no body) so /glance does not log a
+        404; the thumbnail hides itself."""
         entries = GuardGallery().list_entries()
         if not entries:
-            return JSONResponse(
-                {"ok": False, "error": "no captures"}, status_code=404)
+            return Response(status_code=204)
         chosen = entries[0]                      # newest-by-time
         via_detection = False
         if prefer_detection:

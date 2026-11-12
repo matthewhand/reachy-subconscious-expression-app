@@ -28,9 +28,15 @@ EXT_TOOLS = Path(__file__).resolve().parents[3] / "external_tools"
 sys.path.insert(0, str(EXT_TOOLS))
 
 
+@pytest.fixture(autouse=True)
+def _no_ha_dotenv(monkeypatch):
+    """Unit tests must not pick up the robot's ~/.config/reachy/.env."""
+    monkeypatch.setattr(ha_client, "_dotenv_get", lambda key: None)
+
+
 @pytest.fixture
 def env(monkeypatch):
-    monkeypatch.setenv("HA_URL", "http://10.0.0.111:8123")
+    monkeypatch.setenv("HA_URL", "http://ha.example:8123")
     monkeypatch.setenv("HA_TOKEN", "test-bearer-token")
 
 
@@ -81,7 +87,7 @@ class TestGetStates:
         # Auth header present + correct URL
         assert mock_get.called
         call_kwargs = mock_get.call_args
-        assert "10.0.0.111:8123/api/states" in str(call_kwargs)
+        assert "ha.example:8123/api/states" in str(call_kwargs)
         # Bearer header
         headers = call_kwargs.kwargs.get("headers") or call_kwargs.args[1] if len(call_kwargs.args) > 1 else {}
         # accept either kw or pos; we just need to find it somewhere
@@ -233,11 +239,11 @@ class TestHaToolShared:
         assert hasattr(ha_client, "ha_post")
 
     def test_ha_url_normalises_trailing_slash(self, monkeypatch):
-        monkeypatch.setenv("HA_URL", "http://10.0.0.111:8123/")
+        monkeypatch.setenv("HA_URL", "http://ha.example:8123/")
         from reachy_subconscious_expression_app.integrations import ha_client
         importlib.reload(ha_client)
         # url() returns base without trailing slash, and ensures /api suffix logic is at call sites
-        assert ha_client.ha_url() == "http://10.0.0.111:8123"
+        assert ha_client.ha_url() == "http://ha.example:8123"
 
 
 # ---- ha_client direct error/edge envelope (hardening 2026-06-16) -----------

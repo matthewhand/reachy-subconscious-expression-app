@@ -69,8 +69,6 @@ def test_state_signals_and_guardian_agree_on_unknown_when_missing(client):
     )
     assert str(sig_state).lower() == "unknown"
     assert str(sig_state).lower() == str(g_state).lower()
-    assert snap.get("guard_mode_engaged") is False
-    assert body.get("guardian", {}).get("guard_mode_engaged") is False
 
 
 def test_state_signals_and_guardian_agree_on_empty_state_token(client, tmp_path):
@@ -82,6 +80,20 @@ def test_state_signals_and_guardian_agree_on_empty_state_token(client, tmp_path)
     assert g_state == "unknown"
     sig_state = str(src.signals_snapshot().get("current_state") or "").lower()
     assert sig_state == "unknown"
+
+
+def test_guard_and_estop_flags_match_the_live_guardian(client, monkeypatch):
+    live_contracts.write_guardian_state("IDLE", guard_mode_engaged=True, motor_estop=True)
+    conscious = {"alive": False, "last_heartbeat_ts": None, "session_id": "stale"}
+    monkeypatch.setattr(server, "_state_conscious", lambda: conscious)
+    state = client.get("/state").json()
+    assert state["guardian"]["guard_mode_engaged"] is True
+    assert state["guardian"]["motor_estop"] is True
+    with client.websocket_connect("/ws/state") as socket:
+        live = socket.receive_json()
+    assert live["guardian"]["motor_estop"] is True
+    assert live["signals"]["guard_mode_engaged"] is True
+    assert live["conscious"] == conscious
 
 
 def test_state_signals_tracks_confirmed_guardian_lifecycle(client):
@@ -124,7 +136,6 @@ def test_resolve_live_mode_maps_confirmed_tokens():
         "IDLE", wake_word_armed=True, guard_mode_engaged=True
     )
     assert glance_mod.resolve_live_mode() == "guard"
-    assert src.signals_snapshot().get("guard_mode_engaged") is True
 
 
 def test_glance_panel_defaults_active_when_unconfirmed(client):

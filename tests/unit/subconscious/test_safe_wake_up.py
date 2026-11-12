@@ -19,6 +19,7 @@ class _Reachy:
     def __init__(self, exc=None):
         self.exc = exc
         self.calls = 0
+        self.disabled = []
 
     def goto_target(self, *a, **k):
         raise AttributeError("no INIT in this fake")
@@ -28,11 +29,15 @@ class _Reachy:
         if self.exc is not None:
             raise self.exc
 
+    def disable_motors(self, ids=None):
+        self.disabled.append(list(ids) if ids else ["all"])
+
 
 def test_swallows_timeout():
     r = _Reachy(TimeoutError("Task did not complete in time."))
     service._safe_wake_up(r)  # must NOT raise
     assert r.calls == 1
+    assert r.disabled == [["left_antenna", "right_antenna"]]
 
 
 def test_swallows_any_exception():
@@ -56,7 +61,7 @@ def test_look_ahead_uses_goto_home(monkeypatch):
         def wake_up(self):
             raise AssertionError("wake_up should not run when goto works")
 
-    monkeypatch.setattr(service, "_look_ahead_upright", lambda r: r.goto_target(
+    monkeypatch.setattr(service, "_look_ahead_upright", lambda r, **_k: r.goto_target(
         head="HOME", antennas=[-0.1745, 0.1745], body_yaw=0.0, duration=2.0))
     r = Fake()
     service._safe_wake_up(r)

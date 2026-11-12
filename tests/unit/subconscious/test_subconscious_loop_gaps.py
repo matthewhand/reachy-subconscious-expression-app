@@ -148,7 +148,7 @@ def test_autosleep_announces_in_persona_voice(quiet_loop, monkeypatch):
     svc = _service(reachy=reachy)
     ok = _run_until(svc, lambda: reachy.goto_sleep.called)
     assert ok
-    assert spoken == [("Going to rest.", "piper", "en_GB-alan-low")]
+    assert spoken == [("Going to rest.", None, "en_GB-alan-low")]
 
 
 # ---- wake-on-desire after rest -------------------------------------------------

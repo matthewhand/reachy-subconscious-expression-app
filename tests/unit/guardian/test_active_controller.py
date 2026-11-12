@@ -505,3 +505,27 @@ def test_persist_active_detection_drives_files(tmp_path, monkeypatch):
     assert m['has_person'] and not m.get('has_face')
     assert jpgp.read_bytes() == jpeg
     print('shipped _persist driven and produced correct jpg+json')
+
+
+def test_active_track_skips_sub_deadband_jitter(tmp_path, monkeypatch):
+    """Motor-whine fix: a 3% detection wobble used to send a ~0.4 deg yaw /
+    ~0.2 deg pitch goto every tick. Below REACHY_MOTOR_DEADBAND_DEG (0.5 deg)
+    nothing is sent; a real offset still moves."""
+    from unittest.mock import MagicMock, patch
+    from reachy_subconscious_expression_app.core import announce_marker as am
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+
+    monkeypatch.setenv(am.ENV_ANNOUNCE_MARKER, str(tmp_path / "announce-last.ts"))
+    monkeypatch.delenv("REACHY_MOTOR_DEADBAND_DEG", raising=False)
+    g = object.__new__(Guardian)
+    g._reachy = MagicMock()
+    g._active_target_yaw = 0.0
+    g._active_target_pitch = 0.0
+    mock_rm = MagicMock()
+    with patch.dict('sys.modules', {'reachy_mini': mock_rm, 'reachy_mini.utils': mock_rm.utils}):
+        g._active_track_to_center(0.03, 0.03)
+        assert g._reachy.mock_calls == []
+        assert (g._active_target_yaw, g._active_target_pitch) == (0.0, 0.0)
+        g._active_track_to_center(0.3, None)               # ~3.8 deg: real move
+    assert any('goto_target' in str(c) for c in g._reachy.mock_calls)
+    assert g._active_target_yaw < 0

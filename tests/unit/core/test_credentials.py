@@ -149,9 +149,9 @@ def test_list_credentials_redacts_sensitive(monkeypatch, tmp_path):
 
 
 def test_list_credentials_shows_nonsensitive(monkeypatch, tmp_path):
-    monkeypatch.setenv("HA_URL", "http://10.0.0.111:8123")
+    monkeypatch.setenv("HA_URL", "http://ha.example:8123")
     rows = {r.spec.key: r for r in creds.list_credentials(env_file=tmp_path / "no.env")}
-    assert rows["HA_URL"].preview == "http://10.0.0.111:8123"
+    assert rows["HA_URL"].preview == "http://ha.example:8123"
 
 
 def test_list_credentials_reads_from_file_when_not_in_env(monkeypatch, tmp_path):

@@ -101,19 +101,42 @@ def hf_router_base_url() -> str:
     return os.environ.get("HF_ROUTER_BASE_URL", "https://router.huggingface.co/v1")
 
 
+def _is_hf_bearer(tok: str) -> bool:
+    """True if ``tok`` looks like an HF token, not a LiteLLM / OpenAI sk- key.
+
+    Same policy as the realtime chokepoint
+    (:mod:`..conversation.huggingface_realtime`): the LiteLLM
+    ``OPENAI_API_KEY`` is sk- shaped and must never be sent to the HF
+    router — it just burns a request and comes back 401 invalid_api_key.
+    """
+    t = (tok or "").strip()
+    if not t:
+        return False
+    if t.startswith("sk-"):
+        log.error(
+            "refusing a sk- token for the HF router "
+            "(OPENAI_API_KEY is LiteLLM-only)"
+        )
+        return False
+    return True
+
+
 def hf_token() -> str | None:
     """Resolve the HF token: env wins, ~/.cache/huggingface/token is fallback.
 
-    Distinguishes FileNotFoundError (no token configured — return None silently)
-    from PermissionError (file exists but unreadable — log + return None).
+    Rejects sk- shaped (LiteLLM / OpenAI) keys at this chokepoint — a
+    rejected env token falls through to the file; a rejected file token
+    resolves to None. Distinguishes FileNotFoundError (no token configured
+    — return None silently) from PermissionError (file exists but
+    unreadable — log + return None).
     """
     import os
-    env = os.environ.get("HF_TOKEN")
-    if env:
+    env = (os.environ.get("HF_TOKEN") or "").strip()
+    if _is_hf_bearer(env):
         return env
     token_file = Path.home() / ".cache" / "huggingface" / "token"
     try:
-        return token_file.read_text().strip()
+        val = token_file.read_text().strip()
     except FileNotFoundError:
         return None
     except PermissionError:
@@ -122,6 +145,131 @@ def hf_token() -> str | None:
     except Exception as e:
         log.warning("HF token file unreadable: %s", e)
         return None
+    return val if _is_hf_bearer(val) else None
+
+
+OPENAI_PUBLIC_BASE = "https://api.openai.com/v1"
+
+
+def analysis_endpoint() -> dict:
+    """Determine if local LLM or cloud HF router should be used for analysis.
+
+    Returns dict with keys: is_local, base_url, api_key, model, mode.
+
+    LAN / device scope never fall through to a public cloud default. If
+    those scopes have no configured URL, return an empty endpoint (fail
+    closed). The public OpenAI base applies only in cloud scope.
+    """
+    from ..core import processing_scope as ps
+
+    scope = ps.current()
+    configured_url = (
+        (os.environ.get("LOCAL_LLM_URL") or "").strip()
+        or (os.environ.get("OPENAI_BASE_URL") or "").strip()
+        or (ps.lan_base_url() or "")
+    ).rstrip("/")
+    wants_local = (
+        os.environ.get("CONVERSATION_BACKEND") == "local"
+        or bool((os.environ.get("LOCAL_LLM_URL") or "").strip())
+        or bool((os.environ.get("OPENAI_BASE_URL") or "").strip())
+    )
+
+    def _local_payload(base_url: str) -> dict:
+        api_key = (
+            (os.environ.get("LOCAL_LLM_API_KEY") or "").strip()
+            or (os.environ.get("OPENAI_API_KEY") or "").strip()
+        )
+        if not api_key and base_url and "api.openai.com" not in base_url:
+            # LAN / on-device OpenAI-compatible servers often skip auth.
+            api_key = "sk-local"
+        model = (
+            os.environ.get("LOCAL_LLM_MODEL")
+            or os.environ.get("REACHY_EXPRESS_LLM_MODEL")
+            or os.environ.get("REACHY_LAN_LLM_MODEL")
+            or "qwen3.8-27b"
+        )
+        return {
+            "is_local": True,
+            "base_url": base_url,
+            "api_key": api_key,
+            "model": model,
+            "mode": "md_json",
+        }
+
+    if scope == "device":
+        url = (ps.device_llm_url() or configured_url).rstrip("/")
+        if not url:
+            log.warning(
+                "analysis_endpoint: device scope has no on-device LLM URL "
+                "configured; skip"
+            )
+            return _local_payload("")
+        return _local_payload(url)
+
+    if scope == "lan":
+        if not configured_url:
+            log.warning(
+                "analysis_endpoint: lan scope has no LAN LLM URL configured; "
+                "fail closed (no cloud default)"
+            )
+            return _local_payload("")
+        return _local_payload(configured_url)
+
+    if wants_local:
+        base_url = configured_url or OPENAI_PUBLIC_BASE
+        return _local_payload(base_url)
+
+    base_url = hf_router_base_url()
+    api_key = hf_token() or ""
+    model = (
+        os.environ.get("EXPRESS_HF_MODEL")
+        or EXPRESSION_DEFAULT_MODEL_ID
+    )
+    return {
+        "is_local": False,
+        "base_url": base_url,
+        "api_key": api_key,
+        "model": model,
+        "mode": "tools",
+    }
+
+
+def analysis_client(model: str | None = None, timeout_s: float = 20.0,
+                    max_retries: int | None = None):
+    """Return (instructor_client, chosen_model) for analysis tasks.
+
+    ``max_retries`` (issue #61) caps the OpenAI client's own transport
+    retries (its default is 2); None keeps the SDK default.
+
+    When mode is 'md_json', uses instructor.from_openai(..., mode=instructor.Mode.MD_JSON).
+    When mode is 'tools', uses instructor.from_openai(..., mode=instructor.Mode.TOOLS).
+    """
+    ep = analysis_endpoint()
+    base_url = ep["base_url"]
+    api_key = ep["api_key"]
+    chosen_model = model or ep["model"]
+    mode = ep["mode"]
+
+    if not base_url:
+        raise ValueError("No LLM base URL configured (fail closed)")
+    if not api_key:
+        raise ValueError("No API key available for analysis endpoint")
+
+    import instructor
+    from openai import OpenAI
+
+    retry_kw = {} if max_retries is None else {"max_retries": max(0, int(max_retries))}
+    if mode == "md_json":
+        client = instructor.from_openai(
+            OpenAI(base_url=base_url, api_key=api_key, timeout=timeout_s, **retry_kw),
+            mode=instructor.Mode.MD_JSON,
+        )
+    else:
+        client = instructor.from_openai(
+            OpenAI(base_url=base_url, api_key=api_key, timeout=timeout_s, **retry_kw),
+            mode=instructor.Mode.TOOLS,
+        )
+    return client, chosen_model
 
 
 # ---- persistence ---------------------------------------------------------

@@ -61,7 +61,7 @@ def test_settings_hub_title_is_core_not_behaviour_scope(client):
     h2_lower = h2.lower()
 
     # Hub title: Settings / Core framing, not Behaviour-as-page-scope
-    assert "settings" in h2_lower or "core" in h2_lower, h2
+    assert "settings" in h2_lower, h2
     assert h2_lower not in ("behaviour", "behavior"), h2
     assert not re.fullmatch(r"settings\s*[—\-–:]\s*behaviou?r", h2_lower), (
         f"H2 must not scope the whole page as Behaviour only: {h2!r}"
@@ -359,7 +359,7 @@ def test_settings_page_renders_night_volume_panel(client):
     fields, a Save button, and the message span validation errors land in."""
     r = client.get("/settings")
     assert r.status_code == 200
-    assert "Night-time volume" in r.text
+    assert "Sleep (quiet)" in r.text
     assert "/night_volume" in r.text
     for tid in ("night-volume-panel", "night-volume-phase",
                 "night-volume-enabled", "night-volume-start",
@@ -436,7 +436,7 @@ def test_night_volume_badge_dimmed_only_when_applied_phase_night(client, nv_isol
     t = client.get("/settings").text
     # Panel JS must load and hold applied_phase (not only phase).
     assert "applied_phase" in t
-    assert "this.applied_phase" in t or "applied_phase:" in t
+    assert "this.applied_phase" in t
     assert "b.applied_phase" in t
 
     # Badge must not map clock phase alone to 'NIGHT — dimmed'.
@@ -455,7 +455,7 @@ def test_night_volume_badge_dimmed_only_when_applied_phase_night(client, nv_isol
     assert re.search(r"applied_phase\s*===\s*['\"]night['\"]", t)
     assert "NIGHT — dimmed" in t
     # Pending / not-applied wording when clock is night but dim not applied.
-    assert "NIGHT — pending" in t or "not applied" in t.lower()
+    assert "NIGHT — pending" in t
 
 
 def test_settings_is_gear_not_tab(client):
@@ -553,7 +553,7 @@ def test_settings_number_time_select_touch_friendly(client):
         )
 
     # Registry-driven number + select must use the shared class (template source)
-    assert 'class="setting-control"' in t or "setting-control" in t
+    assert 'class="setting-control"' in t
     # number field in the generic renderer
     assert re.search(
         r'type="number"[^>]*setting-control|setting-control[^>]*type="number"',

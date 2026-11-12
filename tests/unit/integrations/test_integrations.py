@@ -433,29 +433,25 @@ def test_on_event_noops_when_disabled(monkeypatch):
     assert calls == []  # not enabled → no network
 
 
-def test_on_event_uploads_gif_with_summary(monkeypatch):
+def test_on_event_utterance_is_text_only_no_gallery_gif(monkeypatch):
+    """Issue #99 — utterance summaries post text only; gallery GIFs stay off."""
     _configure_slack(monkeypatch, enabled=True)
-    # frames available → GIF path → upload_file with the summary as comment
     monkeypatch.setattr(slack, "_latest_frames",
                         lambda n: [_jpeg((255, 0, 0)), _jpeg((0, 255, 0))])
-    captured = {}
-
-    def fake_upload(self, channel, *, data, filename, title, initial_comment):
-        captured.update(channel=channel, filename=filename,
-                        comment=initial_comment, data=data, token=self.bot_token)
-        return {"ok": True, "file": {"id": "F1"}}
-
-    monkeypatch.setattr(slack.SlackClient, "upload_file", fake_upload)
+    posted = {}
     monkeypatch.setattr(slack.SlackClient, "post_message",
-                        lambda *a, **k: pytest.fail("should have uploaded, not posted text"))
+                        lambda self, ch, text: posted.update(
+                            ch=ch, text=text, token=self.bot_token) or {"ok": True})
+    monkeypatch.setattr(slack.SlackClient, "upload_file",
+                        lambda *a, **k: pytest.fail(
+                            "utterance summaries must be text only"))
 
     slack.INSTANCE.on_event({"ts": 1.0, "text": "hi", "intent": "greet",
                              "primitives": ["wave"], "intensity": 0.4})
-    assert captured["channel"] == "C123"
-    assert captured["filename"].endswith(".gif")
-    assert "greet" in captured["comment"]
-    assert "https://host/diary" in captured["comment"]
-    assert captured["token"] == CANARY_TOKEN  # client built with the real token
+    assert posted["ch"] == "C123"
+    assert "greet" in posted["text"]
+    assert "https://host/diary" in posted["text"]
+    assert posted["token"] == CANARY_TOKEN
 
 
 def test_on_event_text_only_when_no_frames(monkeypatch):
@@ -487,6 +483,109 @@ def test_on_event_swallows_all_failures(monkeypatch):
     # The failure was swallowed at the network seam, not skipped earlier: it did
     # reach post_message before the raise was caught.
     assert attempts
+
+
+def test_detection_event_skips_low_confidence_yolo(monkeypatch):
+    """A 0.459 YOLO-only dog must not upload — notify floor is 0.70."""
+    _configure_slack(monkeypatch, enabled=True)
+    slack.set_config(post_detections=True)
+    monkeypatch.setattr(slack, "_guard_mode_engaged", lambda: True)
+    calls = []
+    monkeypatch.setattr(slack.SlackClient, "upload_file",
+                        lambda *a, **k: calls.append("up") or {"ok": True})
+    monkeypatch.setattr(slack.SlackClient, "post_message",
+                        lambda *a, **k: calls.append("msg") or {"ok": True})
+    slack.INSTANCE.on_event({
+        "type": "detection",
+        "id": "1787119580638-0010",
+        "labels": ["dog"],
+        "detections": [{"label": "dog", "confidence": 0.459, "source": "yolo"}],
+        "consensus": "preliminary",
+        "jpeg": b"\xff\xd8\xff\xd9",
+    })
+    assert calls == []
+
+
+def test_detection_event_posts_high_confidence_or_verified(monkeypatch):
+    _configure_slack(monkeypatch, enabled=True)
+    slack.set_config(post_detections=True)
+    monkeypatch.setattr(slack, "_guard_mode_engaged", lambda: True)
+    uploaded = []
+
+    def fake_upload(self, channel, *, data, filename, title, initial_comment):
+        uploaded.append(initial_comment)
+        return {"ok": True}
+
+    monkeypatch.setattr(slack.SlackClient, "upload_file", fake_upload)
+    slack.INSTANCE.on_event({
+        "type": "detection",
+        "id": "hi-conf",
+        "labels": ["person"],
+        "detections": [{"label": "person", "confidence": 0.91, "source": "yolo"}],
+        "jpeg": b"\xff\xd8\xff\xd9",
+    })
+    slack.INSTANCE.on_event({
+        "type": "detection",
+        "id": "llm-ok",
+        "labels": ["holding_weapon"],
+        "detections": [{"label": "holding_weapon", "source": "llm"}],
+        "consensus": "verified",
+        "jpeg": b"\xff\xd8\xff\xd9",
+    })
+    # A verified dog is an outdoor class — must not Slack.
+    slack.INSTANCE.on_event({
+        "type": "detection",
+        "id": "llm-dog",
+        "labels": ["dog"],
+        "detections": [{"label": "dog", "source": "llm"}],
+        "consensus": "verified",
+        "jpeg": b"\xff\xd8\xff\xd9",
+    })
+    assert len(uploaded) == 2
+    assert "someone is here" in uploaded[0].lower() or "person" in uploaded[0].lower()
+    assert "weapon" in uploaded[1].lower()
+
+
+def test_detection_event_skips_when_guard_off(monkeypatch):
+    """post_detections outside guard mode posts nothing visual."""
+    _configure_slack(monkeypatch, enabled=True)
+    slack.set_config(post_detections=True)
+    monkeypatch.setattr(slack, "_guard_mode_engaged", lambda: False)
+    calls = []
+    monkeypatch.setattr(slack.SlackClient, "upload_file",
+                        lambda *a, **k: calls.append("up") or {"ok": True})
+    monkeypatch.setattr(slack.SlackClient, "post_message",
+                        lambda *a, **k: calls.append("msg") or {"ok": True})
+    slack.INSTANCE.on_event({
+        "type": "detection",
+        "id": "outside-guard",
+        "labels": ["person"],
+        "detections": [{"label": "person", "confidence": 0.91, "source": "yolo"}],
+        "jpeg": b"\xff\xd8\xff\xd9",
+    })
+    assert calls == []
+
+
+def test_active_mode_slack_posts_nothing_visual(monkeypatch):
+    """Active-mode detections must not upload camera frames (issue #99)."""
+    _configure_slack(monkeypatch, enabled=True)
+    slack.set_config(post_detections=True)
+    uploaded = []
+    monkeypatch.setattr(slack.SlackClient, "upload_file",
+                        lambda *a, **k: uploaded.append("up") or {"ok": True})
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+    Guardian._try_post_active_slack(
+        object(), b"\xff\xd8\xff\xd9", labels=["person"], desc="someone")
+    assert uploaded == []
+
+
+def test_slack_unprefixed_config_default_and_roundtrip():
+    assert slack.config()["slack_unprefixed"] == "classify"
+    cfg = slack.set_config(slack_unprefixed="ignore")
+    assert cfg["slack_unprefixed"] == "ignore"
+    assert json.loads(slack.CONFIG_FILE.read_text())["slack_unprefixed"] == "ignore"
+    slack.set_config(slack_unprefixed="bogus")
+    assert slack.config()["slack_unprefixed"] == "classify"
 
 
 # ======================================================================
@@ -702,7 +801,7 @@ def enforce_auth(monkeypatch):
 @pytest.fixture
 def lan_client():
     """Non-loopback client IP so the loopback bypass doesn't short-circuit auth."""
-    return TestClient(server.app, client=("10.0.0.5", 12345))
+    return TestClient(server.app, client=("192.0.2.5", 12345))
 
 
 def test_secret_route_requires_admin_tier(enforce_auth, lan_client, tmp_path, monkeypatch):

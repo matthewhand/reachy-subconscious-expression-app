@@ -254,6 +254,7 @@ def test_install_failure_triggers_full_teardown(monkeypatch):
         return lambda t: removed.append(label)
 
     monkeypatch.setattr(cm, "install_transcript_tap", _install("transcript_tap"))
+    monkeypatch.setattr(cm, "install_nonblocking_mic", _install("mic_pump"))
     monkeypatch.setattr(cm, "install_inject_reader", _install("inject_reader"))
     monkeypatch.setattr(cm, "strip_motion_tools", _install("motion_strip"))
     monkeypatch.setattr(cm, "install_sleep_tool", _install("sleep_tool", raises=True))
@@ -267,6 +268,7 @@ def test_install_failure_triggers_full_teardown(monkeypatch):
     monkeypatch.setattr(cm, "install_prompt_filter", _install("prompt_filter"))
 
     monkeypatch.setattr(cm, "remove_transcript_tap", _remove("transcript_tap"))
+    monkeypatch.setattr(cm, "remove_nonblocking_mic", _remove("mic_pump"))
     monkeypatch.setattr(cm, "remove_inject_reader", _remove("inject_reader"))
     monkeypatch.setattr(cm, "restore_motion_tools", _remove("motion_strip"))
     monkeypatch.setattr(cm, "remove_sleep_tool", _remove("sleep_tool"))
@@ -288,10 +290,11 @@ def test_install_failure_triggers_full_teardown(monkeypatch):
     except RuntimeError as e:
         assert "sleep_tool install failed" in str(e)
 
-    # Only the three installs before the failing one ran
-    assert installed == ["transcript_tap", "inject_reader", "motion_strip"]
-    # All three that were installed must be removed in the finally
+    # Only the installs before the failing one ran
+    assert installed == ["transcript_tap", "mic_pump", "inject_reader", "motion_strip"]
+    # Every one that was installed must be removed in the finally
     assert "transcript_tap" in removed
+    assert "mic_pump" in removed
     assert "inject_reader" in removed
     assert "motion_strip" in removed
 
@@ -545,7 +548,7 @@ def test_prepare_hf_conv_environment_unsets_openai_and_forces_hf(monkeypatch):
     import types
     stock_pkg = types.ModuleType("reachy_mini_conversation_app")
     stock_pkg.__path__ = []
-    sys.modules["reachy_mini_conversation_app"] = stock_pkg
+    monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app", stock_pkg)
 
     cfg = types.ModuleType("reachy_mini_conversation_app.config")
     cfg.HF_BACKEND = "huggingface"
@@ -555,26 +558,26 @@ def test_prepare_hf_conv_environment_unsets_openai_and_forces_hf(monkeypatch):
     def _p(u): return types.SimpleNamespace(base_url="", websocket_base_url="", connect_query={}, has_realtime_path=True)
     cfg.parse_hf_realtime_url = _p
     cfg.get_hf_connection_selection = lambda: types.SimpleNamespace(mode="deployed", session_url=None)
-    sys.modules["reachy_mini_conversation_app.config"] = cfg
+    monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app.config", cfg)
 
     pr = types.ModuleType("reachy_mini_conversation_app.prompts")
     pr.get_session_voice = lambda d=None: "x"
     pr.get_session_instructions = lambda: "i"
-    sys.modules["reachy_mini_conversation_app.prompts"] = pr
+    monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app.prompts", pr)
 
     br = types.ModuleType("reachy_mini_conversation_app.base_realtime")
     br.BaseRealtimeHandler = object
     br.InputTranscriptChunksByItem = object
     br.to_realtime_tools_config = lambda s: []
-    sys.modules["reachy_mini_conversation_app.base_realtime"] = br
+    monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app.base_realtime", br)
 
     tc = types.ModuleType("reachy_mini_conversation_app.tools.core_tools")
     tc.get_active_tool_specs = lambda d: []
-    sys.modules["reachy_mini_conversation_app.tools.core_tools"] = tc
+    monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app.tools.core_tools", tc)
 
     stock_oa = types.ModuleType("reachy_mini_conversation_app.openai_realtime")
     stock_oa.OpenaiRealtimeHandler = object()  # placeholder to be overwritten
-    sys.modules["reachy_mini_conversation_app.openai_realtime"] = stock_oa
+    monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app.openai_realtime", stock_oa)
 
     from reachy_subconscious_expression_app.conscious.conv_manager import prepare_hf_conv_environment
     from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler as _HF
@@ -621,11 +624,10 @@ def test_managed_hf_conv_session_restores_on_setup_failure(monkeypatch):
     import sys
     import types as _t
     for n in ["reachy_mini_conversation_app", "reachy_mini_conversation_app.config", "reachy_mini_conversation_app.prompts", "reachy_mini_conversation_app.base_realtime", "reachy_mini_conversation_app.tools.core_tools", "reachy_mini_conversation_app.openai_realtime"]:
-        if n not in sys.modules:
-            m = _t.ModuleType(n)
-            if n == "reachy_mini_conversation_app":
-                m.__path__ = []
-            sys.modules[n] = m
+        m = _t.ModuleType(n)
+        if n == "reachy_mini_conversation_app":
+            m.__path__ = []
+        monkeypatch.setitem(sys.modules, n, m)
     sys.modules["reachy_mini_conversation_app.config"].HF_BACKEND = "huggingface"
     sys.modules["reachy_mini_conversation_app.config"].config = _t.SimpleNamespace()
     sys.modules["reachy_mini_conversation_app.openai_realtime"].OpenaiRealtimeHandler = object()
@@ -650,3 +652,144 @@ def test_managed_hf_conv_session_restores_on_setup_failure(monkeypatch):
     # env must be restored (via load guard + managed context finally)
     assert os.environ.get("OPENAI_API_KEY") == "sk-restore-fail-1"
     assert os.environ.get("BACKEND_PROVIDER") == "openai"
+
+
+def test_run_installs_and_removes_saas_upgrade_tool(monkeypatch):
+    """Issue #11 — provider_mode is installed for the folded session and
+    removed in the same finally as desk_ping."""
+    import reachy_subconscious_expression_app.conscious.conv_manager as cm
+
+    calls = []
+
+    monkeypatch.setattr(
+        cm, "install_saas_upgrade_tool",
+        lambda: calls.append("install") or "saas-tok",
+    )
+    monkeypatch.setattr(
+        cm, "remove_saas_upgrade_tool",
+        lambda t: calls.append(("remove", t)),
+    )
+
+    moves, hw = _conv_doubles()
+
+    def fake_conv_run(args, robot=None, app_stop_event=None, **k):
+        calls.append("conv_run")
+
+    mgr = ConvManager(reachy=_fake_robot())
+    mgr._load_conv = lambda: (fake_conv_run, moves, hw)
+    mgr._load_handler_modules = lambda: []
+    mgr.run()
+
+    assert calls[0] == "install"
+    assert "conv_run" in calls
+    assert calls[-1] == ("remove", "saas-tok")
+    assert calls.index("install") < calls.index("conv_run")
+    assert calls.index("conv_run") < calls.index(("remove", "saas-tok"))
+
+
+def test_run_installs_and_removes_audio_tool_and_disables_sfx(monkeypatch):
+    """Issue #16 — audio_control is installed during _run_conv() and removed in finally,
+    and SFX is disabled during chat mode and restored afterwards."""
+    import reachy_subconscious_expression_app.conscious.conv_manager as cm
+    from reachy_subconscious_expression_app.expression import animation_audio
+
+    calls = []
+
+    monkeypatch.setattr(
+        cm, "install_audio_tool",
+        lambda: calls.append("install_audio") or "audio-tok-123",
+    )
+    monkeypatch.setattr(
+        cm, "remove_audio_tool",
+        lambda t: calls.append(("remove_audio", t)),
+    )
+
+    sfx_calls = []
+    monkeypatch.setattr(animation_audio, "sound_enabled", lambda: True)
+    monkeypatch.setattr(
+        animation_audio, "set_sound_enabled",
+        lambda on, **kw: sfx_calls.append((on, kw.get("mute_volume"))),
+    )
+
+    moves, hw = _conv_doubles()
+
+    def fake_conv_run(args, robot=None, app_stop_event=None, **k):
+        calls.append("conv_run")
+
+    mgr = ConvManager(reachy=_fake_robot())
+    mgr._load_conv = lambda: (fake_conv_run, moves, hw)
+    mgr._load_handler_modules = lambda: []
+    mgr._run_conv()
+
+    assert "install_audio" in calls
+    assert "conv_run" in calls
+    assert ("remove_audio", "audio-tok-123") in calls
+    assert calls.index("install_audio") < calls.index("conv_run")
+    assert calls.index("conv_run") < calls.index(("remove_audio", "audio-tok-123"))
+
+    # Verify SFX was disabled (mute_volume=False) before conv and restored after
+    assert sfx_calls == [(False, False), (True, False)]
+
+
+def test_run_swaps_in_nonblocking_mic_record_loop_for_the_session():
+    """The stock record loop blocks the conv asyncio loop on the GStreamer
+    mic pull, starving aiortc's UDP socket until the Pipecat server's ICE
+    consent checks time out (~32 s drop). run() must swap in the threaded
+    reader for the session and put the original back afterwards."""
+    from reachy_subconscious_expression_app.conscious import conv_mic_pump
+
+    async def stock_record_loop(self):  # pragma: no cover - identity only
+        return None
+
+    console = types.SimpleNamespace(
+        LocalStream=type("LocalStream", (), {"record_loop": stock_record_loop}))
+    moves, hw = _conv_doubles()
+    seen = {}
+
+    def fake_conv_run(args, robot=None, app_stop_event=None, **k):
+        seen["record_loop"] = console.LocalStream.record_loop
+
+    mgr = ConvManager(reachy=_fake_robot())
+    mgr._load_conv = lambda: (fake_conv_run, moves, hw)
+    mgr._load_handler_modules = lambda: []
+    mgr._load_console = lambda: console
+    mgr.run()
+
+    assert seen["record_loop"] is conv_mic_pump.nonblocking_record_loop
+    assert console.LocalStream.record_loop is stock_record_loop
+
+
+def test_conv_media_push_counts_written_reply_audio(monkeypatch):
+    """play_loop's push_audio_sample through the shared proxy is the speaker
+    hop the per-reply meter reports as ``written``."""
+    import numpy as np
+    from reachy_subconscious_expression_app.conversation import reply_audio_meter as ram
+
+    meter = ram.ReplyAudioMeter(gap_s=0.6)
+    monkeypatch.setattr(ram, "METER", meter)
+    robot = MagicMock()
+    robot.media.get_output_audio_samplerate.return_value = 16000
+    proxy = _SharedRobotProxy(robot)
+    meter.received(960, 48000, now=1.0)
+    frame = np.zeros((320, 2), dtype=np.float32)
+    proxy.media.push_audio_sample(frame)
+    robot.media.push_audio_sample.assert_called_once_with(frame)
+    assert meter._wr.frames == 1
+    assert abs(meter._wr.seconds - 0.02) < 1e-9
+
+
+def test_written_reply_audio_counts_time_samples_for_any_frame_layout(monkeypatch):
+    import numpy as np
+    from reachy_subconscious_expression_app.conversation import reply_audio_meter as ram
+
+    meter = ram.ReplyAudioMeter(gap_s=0.6)
+    monkeypatch.setattr(ram, "METER", meter)
+    robot = MagicMock()
+    robot.media.get_output_audio_samplerate.return_value = 16000
+    proxy = _SharedRobotProxy(robot)
+    meter.received(960, 48000, now=1.0)
+    for frame in (np.zeros(320, np.float32), np.zeros((320, 2), np.float32),
+                  np.zeros((1, 320), np.float32)):
+        proxy.media.push_audio_sample(frame)
+    assert meter._wr.frames == 3
+    assert abs(meter._wr.seconds - 0.06) < 1e-9

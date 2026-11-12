@@ -44,6 +44,7 @@ def queue(tmp_path):
 def _isolate_listening(tmp_path, monkeypatch):
     # Default-on flag, redirected so the test never touches real state.
     monkeypatch.setattr(listening, "LISTENING_FILE", tmp_path / "listening")
+    monkeypatch.setattr(listening, "PREV_FILE", tmp_path / "listening-before-chat")
 
 
 def _guardian(state, listener, queue):

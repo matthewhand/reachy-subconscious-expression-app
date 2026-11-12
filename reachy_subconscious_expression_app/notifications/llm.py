@@ -80,42 +80,13 @@ def classify_notification(req: NotificationRequest, *,
     The endpoint can also accept a pre-classified payload in
     `data.classified`; that path bypasses the LLM entirely.
     """
-    try:
-        import instructor
-        from openai import OpenAI
-    except Exception as e:
-        log.warning("classify_notification: missing deps: %s", e)
-        return None
-
-    # Prefer an OpenAI-compatible analysis endpoint (local / LiteLLM proxy) when
-    # configured; otherwise fall back to the HF router. Either way it's the same
-    # OpenAI client + instructor structured-output path below.
-    endpoint = _openai_compat_endpoint()
-    if endpoint is not None:
-        base_url, api_key, default_model = endpoint
-    else:
-        try:
-            from ..llm.llm_models import (
-                EXPRESSION_DEFAULT_MODEL_ID, hf_router_base_url, hf_token,
-            )
-        except Exception as e:  # noqa: BLE001
-            log.warning("classify_notification: missing HF deps: %s", e)
-            return None
-        api_key = hf_token()
-        if not api_key:
-            log.warning("classify_notification: no analysis LLM configured "
-                        "(set OPENAI_BASE_URL+OPENAI_API_KEY, or HF_TOKEN)")
-            return None
-        base_url, default_model = hf_router_base_url(), EXPRESSION_DEFAULT_MODEL_ID
-
-    chosen_model = model or default_model
     user_msg = req.message
     if req.title:
         user_msg = f"{req.title}: {req.message}"
 
     try:
-        base = OpenAI(api_key=api_key, base_url=base_url, timeout=20.0)
-        client = instructor.from_openai(base, mode=instructor.Mode.TOOLS)
+        from ..llm import llm_models
+        client, chosen_model = llm_models.analysis_client(model=model, timeout_s=20.0)
         result = client.chat.completions.create(
             model=chosen_model,
             response_model=NotificationClassification,
@@ -236,19 +207,6 @@ def summarise_batch_with_llm(notifications: list,
     HF token, network error, validation failure, missing deps). Caller is
     expected to fall back to the rule-based concatenation in that case.
     """
-    try:
-        from ..llm.llm_models import EXPRESSION_DEFAULT_MODEL_ID, hf_router_base_url, hf_token
-        import instructor
-        from openai import OpenAI
-    except Exception as e:
-        log.warning("summarise_batch_with_llm: missing deps: %s", e)
-        return None
-
-    token = hf_token()
-    if not token:
-        log.warning("summarise_batch_with_llm: no HF_TOKEN; skipping")
-        return None
-
     if not notifications:
         return None
 
@@ -269,10 +227,9 @@ def summarise_batch_with_llm(notifications: list,
         return None
     user_msg = "\n".join(lines)
 
-    chosen_model = model or EXPRESSION_DEFAULT_MODEL_ID
     try:
-        base = OpenAI(api_key=token, base_url=hf_router_base_url(), timeout=20.0)
-        client = instructor.from_openai(base, mode=instructor.Mode.TOOLS)
+        from ..llm import llm_models
+        client, chosen_model = llm_models.analysis_client(model=model, timeout_s=20.0)
         result = client.chat.completions.create(
             model=chosen_model,
             response_model=BatchSummary,
@@ -382,19 +339,6 @@ def interpret_notification_with_llm(
     is expected to fall back to `classified.spoken_announcement` (or
     `req.message`) in that case.
     """
-    try:
-        from ..llm.llm_models import EXPRESSION_DEFAULT_MODEL_ID, hf_router_base_url, hf_token
-        import instructor
-        from openai import OpenAI
-    except Exception as e:
-        log.warning("interpret_notification_with_llm: missing deps: %s", e)
-        return None
-
-    token = hf_token()
-    if not token:
-        log.warning("interpret_notification_with_llm: no HF_TOKEN; skipping")
-        return None
-
     intent = (classified.intent if classified else None) or "unknown"
     urgency = effective_urgency(
         req.urgency,
@@ -412,10 +356,9 @@ def interpret_notification_with_llm(
         f"Message: {message}\n"
     )
 
-    chosen_model = model or EXPRESSION_DEFAULT_MODEL_ID
     try:
-        base = OpenAI(api_key=token, base_url=hf_router_base_url(), timeout=20.0)
-        client = instructor.from_openai(base, mode=instructor.Mode.TOOLS)
+        from ..llm import llm_models
+        client, chosen_model = llm_models.analysis_client(model=model, timeout_s=20.0)
         result = client.chat.completions.create(
             model=chosen_model,
             response_model=InterpretedNotification,

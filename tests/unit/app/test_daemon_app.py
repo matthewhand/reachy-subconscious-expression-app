@@ -25,6 +25,8 @@ import os
 
 import pytest
 
+pytest.importorskip("reachy_mini")
+
 import reachy_subconscious_expression_app.main as app_mod
 import reachy_subconscious_expression_app.folded_app as folded_mod
 from reachy_subconscious_expression_app.core import credentials

@@ -79,6 +79,7 @@ HANDLER_MODULE_CLASSES = (
     ("reachy_mini_conversation_app.openai_realtime", "OpenaiRealtimeHandler"),
     ("reachy_mini_conversation_app.gemini_live", "GeminiLiveHandler"),
     ("reachy_subconscious_expression_app.conversation.huggingface_realtime", "HuggingFaceRealtimeHandler"),
+    ("reachy_subconscious_expression_app.conversation.local_pipeline", "LocalPipelineHandler"),
 )
 
 # Tag + stash attributes on our capturing factory so install is idempotent and

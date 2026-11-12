@@ -1,0 +1,13 @@
+# Test/lab venv extras — the runtime app needs only pyproject dependencies,
+# but the test suite and /lab pages exercise optional integrations. Install
+# alongside the runtime deps when recreating .venv:
+#
+#   python -m venv .venv && .venv/bin/pip install -e '.[tts]' -r requirements-dev.txt
+#
+# Pinned loosely; opencv must stay <5 (5.0 alpha drops CascadeClassifier /
+# cv2.data used by guard/vision.py).
+
+pyyaml
+openai
+numpy
+opencv-python-headless<5

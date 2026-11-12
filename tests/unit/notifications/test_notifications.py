@@ -416,6 +416,14 @@ def test_ack_route_no_op_for_unknown_id(client):
 # ---- M21.5 — silent-signaling pattern -------------------------------------
 
 
+def test_is_urgent_high_and_critical():
+    from reachy_subconscious_expression_app.notifications import is_urgent
+    assert is_urgent(NotificationRequest(message="x", urgency="high")) is True
+    assert is_urgent(NotificationRequest(message="x", urgency="critical")) is True
+    assert is_urgent(NotificationRequest(message="x", urgency="low")) is False
+    assert is_urgent(NotificationRequest(message="x")) is False
+
+
 def test_should_signal_silently_for_low_medium():
     from reachy_subconscious_expression_app.notifications import should_signal_silently
     assert should_signal_silently(NotificationRequest(message="x", urgency="low")) is True
@@ -564,6 +572,12 @@ def reset_default_queue():
     _reset_default_queue_for_testing()
 
 
+def test_mqtt_host_unset_is_empty(monkeypatch):
+    from reachy_subconscious_expression_app.notifications import mqtt
+    monkeypatch.delenv("MQTT_HOST", raising=False)
+    assert mqtt.mqtt_host() == ""
+
+
 def test_default_queue_uses_jsonl_when_mqtt_host_unset(
     monkeypatch, reset_default_queue
 ):
@@ -589,7 +603,7 @@ def test_default_queue_picks_mqtt_when_host_set_and_connect_succeeds(
     from reachy_subconscious_expression_app.notifications import mqtt
     from reachy_subconscious_expression_app.notifications import default_queue
 
-    monkeypatch.setenv("MQTT_HOST", "test-broker.local")
+    monkeypatch.setenv("MQTT_HOST", "test-broker.example")
 
     # Patch connect() to a no-op success — avoids any real network.
     monkeypatch.setattr(

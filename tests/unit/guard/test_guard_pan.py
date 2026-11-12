@@ -18,6 +18,7 @@ isolates it for every test), so nothing here touches the live robot's
 from __future__ import annotations
 
 import importlib
+from pathlib import Path
 import os
 from dataclasses import dataclass
 
@@ -642,7 +643,11 @@ def test_guard_html_renders_pan_buttons_with_testids_and_disabled_when_idle(clie
         assert f'data-testid="{tid}"' in t, tid
     # disabled while not engaged
     assert "!guardEngaged" in t or "guardEngaged" in t
-    assert "/guard/pan" in t
+    # the wire lives in glance_mode.js since 6024d6c moved panel JS out-of-line
+    js = (Path(__file__).resolve().parents[3]
+          / "reachy_subconscious_expression_app/webui/static/glance_mode.js"
+          ).read_text(encoding="utf-8")
+    assert "/guard/pan" in js
     for d in ("'left'", "'center'", "'right'"):
         assert f"pan({d})" in t, d
 
@@ -663,5 +668,8 @@ def test_guard_html_renders_angle_slider(client):
     assert r.status_code == 200
     t = r.text
     assert 'data-testid="guard-zone-controls"' in t
-    assert "/guard/pan" in t
     assert "pan('left')" in t
+    js = (Path(__file__).resolve().parents[3]
+          / "reachy_subconscious_expression_app/webui/static/glance_mode.js"
+          ).read_text(encoding="utf-8")
+    assert "/guard/pan" in js

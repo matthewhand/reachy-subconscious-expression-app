@@ -162,6 +162,110 @@ def has_detection(meta: dict) -> bool:
     return bool(meta.get("detections"))
 
 
+# Outbound notify floor. Detector retention still uses ``has_detection`` (a
+# 0.46 YOLO box is worth keeping in the gallery); Slack/FTP must not fire on
+# that. Env-tunable; default sits well above the YOLO detect floor (0.45).
+_NOTIFY_MIN_CONF_ENV = "REACHY_GUARD_NOTIFY_MIN_CONF"
+_NOTIFY_MIN_CONF_DEFAULT = 0.70
+
+# Indoor sentry labels that may page Slack/FTP. Animals and clutter stay in
+# the gallery but do not notify. Env REACHY_GUARD_NOTIFY_LABELS (comma-separated)
+# replaces the default when set.
+_NOTIFY_LABELS_ENV = "REACHY_GUARD_NOTIFY_LABELS"
+DEFAULT_NOTIFY_LABELS: frozenset[str] = frozenset({
+    "person", "face", "body", "people",
+    "holding_weapon", "weapon", "multiple_people",
+})
+
+
+def notify_min_confidence() -> float:
+    """Minimum detector confidence required to emit a detection notification.
+
+    Read fresh from ``REACHY_GUARD_NOTIFY_MIN_CONF`` so a live env change
+    applies on the next feed tick. Invalid / non-positive values fall back to
+    ``0.70``. This is independent of the YOLO detect threshold: a low-conf
+    box is still recorded; it just does not page Slack."""
+    raw = os.environ.get(_NOTIFY_MIN_CONF_ENV)
+    if raw is None:
+        return _NOTIFY_MIN_CONF_DEFAULT
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return _NOTIFY_MIN_CONF_DEFAULT
+    return val if val > 0 else _NOTIFY_MIN_CONF_DEFAULT
+
+
+def notify_labels() -> set[str]:
+    """Labels that are allowed to emit a detection notification."""
+    raw = os.environ.get(_NOTIFY_LABELS_ENV, "")
+    toks = {tok.strip().lower() for tok in raw.split(",") if tok.strip()}
+    return toks or set(DEFAULT_NOTIFY_LABELS)
+
+
+def _meta_labels(meta: dict) -> set[str]:
+    """Label set on a sidecar or a detection-feed event."""
+    out: set[str] = set()
+    if not isinstance(meta, dict):
+        return out
+    for d in (meta.get("detections") or []):
+        if isinstance(d, dict) and d.get("label"):
+            out.add(str(d["label"]).strip().lower())
+        elif d:
+            out.add(str(d).strip().lower())
+    for lab in (meta.get("labels") or []):
+        if lab:
+            out.add(str(lab).strip().lower())
+    return {x for x in out if x}
+
+
+def _detection_confidences(meta: dict) -> list[float]:
+    """Numeric confidences on a sidecar or a detection-feed event dict."""
+    out: list[float] = []
+    if not isinstance(meta, dict):
+        return out
+    for d in (meta.get("detections") or []):
+        if isinstance(d, dict) and isinstance(d.get("confidence"), (int, float)):
+            out.append(float(d["confidence"]))
+    for key in ("confidence", "max_confidence"):
+        extra = meta.get(key)
+        if isinstance(extra, (int, float)):
+            out.append(float(extra))
+    return out
+
+
+def is_notify_worthy(
+    meta: dict,
+    *,
+    min_conf: float | None = None,
+    require_verified: bool = False,
+) -> bool:
+    """Whether a detection-bearing frame is strong enough to notify.
+
+    * Must first pass :func:`has_detection` (non-empty, not ``disputed``).
+    * ``verified`` consensus (detector AND LLM agree) is always notify-worthy
+      — the deep pass already corroborated the label.
+    * When ``require_verified`` is true (the vision LLM is configured),
+      anything that is not ``verified`` is held back: preliminary YOLO-only
+      hits wait for the second opinion.
+    * Only indoor-sentry labels notify (person / weapon / a group). A
+      dog or other outdoor class is kept in the gallery but never pages.
+    * Otherwise the strongest numeric confidence must meet
+      :func:`notify_min_confidence` (default 0.70). Missing confidence is
+      treated as 0 (fail closed): a 0.459 YOLO-only box must not Slack.
+    """
+    if not has_detection(meta):
+        return False
+    if not (_meta_labels(meta) & notify_labels()):
+        return False
+    if meta.get("consensus") == CONSENSUS_VERIFIED:
+        return True
+    if require_verified:
+        return False
+    floor = notify_min_confidence() if min_conf is None else float(min_conf)
+    confs = _detection_confidences(meta)
+    return bool(confs) and max(confs) >= floor
+
+
 def is_analyzed(meta: dict) -> bool:
     """M100 — whether the detector/LLM has ruled on this frame yet.
 

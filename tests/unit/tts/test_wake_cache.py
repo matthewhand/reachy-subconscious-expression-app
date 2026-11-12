@@ -26,6 +26,22 @@ def _isolated_cache(tmp_path, monkeypatch):
 # ---- prebuild ------------------------------------------------------------
 
 
+def test_ensure_cached_skips_already_present(tmp_path):
+    voice = "en_US-lessac-low"
+    calls: list[str] = []
+
+    def synth(text: str, vid: str) -> Path:
+        out = tmp_path / f"e-{len(calls)}.wav"
+        out.write_bytes(f"WAV-{text}".encode())
+        calls.append(text)
+        return out
+
+    wc.prebuild_wake_cache(("Yes?",), voice, synth_fn=synth)
+    wc.ensure_cached(("Yes?", "Go ahead."), voice, synth_fn=synth)
+    assert calls == ["Yes?", "Go ahead."]
+    assert wc.get_cached_wav("Go ahead.", voice) is not None
+
+
 def test_prebuild_creates_entry_per_phrase(tmp_path):
     """Three phrases in → three entries in memory + three files on disk."""
     phrases = ("Yes?", "Hmm?", "Listening.")

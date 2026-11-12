@@ -23,11 +23,18 @@ mic + speaker + motors + LLM** — but with a handful of key differences
 that make conversations feel snappier and richer, let the robot stand
 watch, and keep it easy to extend.
 
-**Operator home is `/glance`** (Sleep / Active / Guard / Puppet). Simple
+Host a **mocked demo** (no robot) with
+`python -m reachy_subconscious_expression_app.webui --demo` — see
+[`docs/DEMO.md`](docs/DEMO.md).
+
+**Operator home is `/glance`** (Sleep / Active / Guard + Puppet tools). Simple
 density is the kiosk default. There is no Overview tab and no 12 Live
 tabs. `POST /look_at {"query":"…"}` is a one-shot “look at that” (not
-Guard lock-on). This tree is local **`master`** (`1fa6ba0` plus uncommitted kiosk/overlay
-work) and is **not pushed**.
+Guard lock-on). Live branch is **`fix/token-burn-27aug`**. Conversation is
+**not reliably speaking** yet (HF realtime session still flaky; see STATUS).
+Experimental operator surfaces live under `/lab` (Deck, Rhythm, Mood Pad,
+Copilot — flask icon in the topbar; simulated except Rhythm's night-volume
+apply).
 
 ## What's different vs. the stock conversation app
 
@@ -43,7 +50,10 @@ silence after each reply, more natural turn-taking. The conversation
 model also has session tools beyond gesture + speech: it can **look
 through the webcam** (grabs a frame off the one shared camera connection
 and sees it as an image), **go quiet** on request, **put itself to
-sleep**, and **delegate a long task to a background agent**. These tools
+sleep**, **delegate a long task to a background agent**, and **upgrade
+onboard LLM/TTS to network SaaS** (`provider_mode`; default is local
+piper + huggingface — see [`docs/PROVIDER_MODE.md`](docs/PROVIDER_MODE.md)
+for upgrade/downgrade). These tools
 install for the duration of a session and are removed cleanly when it
 ends.
 
@@ -159,7 +169,11 @@ not rendered). The
   a still-enabled standalone deployment makes the daemon-managed app refuse
   cleanly instead of fighting for the motors. Run one mode at a time.
 
-## Three threads, one process
+## Role diagram (guardian / conscious / subconscious)
+
+This is a *role* diagram, not a thread census. The folded guardian process
+is the main thread plus ~10 helpers (wake-listener, inactivity, patrol,
+supervisor, …). Standalone deploy is two processes (folded app + WebUI sidecar).
 
 ```mermaid
 flowchart TB
@@ -174,14 +188,27 @@ The contract between the two threads is **motion desires** — Pydantic
 dicts on a JSON-line queue. The conscious thread enqueues; the
 subconscious drains, picks a primitive (one of 101 tagged: 20 dances +
 81 emotions), plays it, and TTS-speaks any attached text. A separate
-**expression LLM** ambient-emits desires when the conscious is silent.
+**expression LLM** fires when conversation is *engaged and producing new
+transcript words* (word threshold + throttle). Silence gaps are filled by
+the separate `MicroExpressionEmitter`, not the expression LLM.
+
+For the full interactive visual architecture diagram covering all threads,
+audio paths, vision pipelines, hardware actuators, and motor exclusivity rules,
+see [docs/ARCHITECTURE.html](docs/ARCHITECTURE.html) (or view live in the WebUI
+at [`/static/architecture.html`](/static/architecture.html)).
 
 ## What's tested
 
-2,689 tests total (unit + contract + 33 E2E browser tests). The WebUI is real
+~3,798 tests collected at `f2c9f88` (unit + contract + 36 E2E browser tests).
+Green is an **on-device** claim; a fresh off-robot venv is not hermetic
+(vendor conv tree, wakeword ONNX, cv2, meshes). The WebUI is real
 (open in Chrome and click around). The MCP / Home Assistant / Hermes
-paths have been live-verified end-to-end against a real HA at
-10.0.0.111 and a real HF LLM.
+paths have been live-verified end-to-end against a real Home Assistant.
+HF router / LiteLLM classify need the on-device tokens.
+
+For the **system architecture** (complete SVG topology of guardian, conscious,
+subconscious, and guard patrol threads, dual audio stacks, tools, and hardware
+actuators), see [docs/ARCHITECTURE.html](docs/ARCHITECTURE.html).
 
 For the **lifecycle state machine** (sleep ↔ awake ↔ conversation), the
 sleep/wake control channel, and the mitigations that let the folded conv

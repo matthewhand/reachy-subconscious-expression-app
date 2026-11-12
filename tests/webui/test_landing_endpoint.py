@@ -65,8 +65,21 @@ def test_api_started_at_is_iso_string_and_uptime_nonneg(client):
     assert isinstance(body["uptime_s"], int) and body["uptime_s"] >= 0
 
 
-def test_api_auth_block_announces_no_scheme(client):
-    """Phase-1 contract: no auth, bind to LAN. M49 phase-2 will tier this."""
+@pytest.mark.parametrize(("state", "awake"), [
+    ("SLEEPING", False), ("IDLE", True), ("SPEAKING", True), ("unknown", None), (None, None),
+])
+def test_api_awake_comes_from_live_guardian(client, monkeypatch, state, awake):
+    from reachy_subconscious_expression_app.core import live_contracts
+
+    monkeypatch.setattr(
+        live_contracts, "read_live_guardian_state",
+        lambda: {"state": state} if state is not None else None,
+    )
+    assert client.get("/api").json()["status"]["awake"] is awake
+
+
+def test_api_auth_block_announces_when_auth_is_off(client, monkeypatch):
+    monkeypatch.setenv("REACHY_AUTH_MODE", "off")
     auth = client.get("/api").json()["auth"]
     assert auth["scheme"] == "none"
     assert "LAN" in auth["note"]
@@ -163,18 +176,6 @@ def test_api_status_intro_pool_mode_is_string(client):
     mode = client.get("/api").json()["status"]["intro_pool_mode"]
     # Default is "by_source"; any of the documented modes is fine.
     assert isinstance(mode, str) and mode
-
-
-def test_api_status_awake_follows_guardian_lifecycle(client, tmp_path, monkeypatch):
-    """status.awake is lifecycle, not motor-file freshness."""
-    from reachy_subconscious_expression_app.core import live_contracts
-    monkeypatch.setenv("REACHY_GUARDIAN_STATE_FILE", str(tmp_path / "guardian.json"))
-    live_contracts.write_guardian_state("SLEEPING", wake_word_armed=True)
-    assert client.get("/api").json()["status"]["awake"] is False
-    live_contracts.write_guardian_state("IDLE", wake_word_armed=True)
-    assert client.get("/api").json()["status"]["awake"] is True
-    live_contracts.write_guardian_state("LISTENING", wake_word_armed=True)
-    assert client.get("/api").json()["status"]["awake"] is True
 
 
 # ---- sub-block failure isolation ---------------------------------------
