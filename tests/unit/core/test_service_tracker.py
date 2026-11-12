@@ -228,6 +228,9 @@ async def test_probe_http_service_failure(tracker):
 
 @pytest.mark.asyncio
 async def test_probe_systemd_daemon(tracker):
+    # Production calls check_output(..., text=True), so the return is str
+    # (then .strip() / == "active"). A bytes mock would make out == "active"
+    # fail even when systemctl reported active.
     with patch(
         "reachy_subconscious_expression_app.core.service_tracker.subprocess.check_output",
         return_value="active\n",
