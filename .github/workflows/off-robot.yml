@@ -17,7 +17,18 @@ jobs:
       - name: Install off-robot test deps
         run: |
           python -m pip install -U pip
-          python -m pip install -e ".[dev,mcp]" -r requirements-dev.txt huggingface_hub
+          python -m pip install ".[dev,mcp]" -r requirements-dev.txt huggingface_hub
+      - name: Verify installed daemon app registration
+        run: |
+          python -I - <<'PY'
+          from importlib.metadata import entry_points
+
+          name = "reachy_subconscious_expression_app"
+          entries = entry_points(group="reachy_mini_apps", name=name)
+          assert [entry.value for entry in entries] == [
+              f"{name}.main:ReachySubconsciousExpressionApp"
+          ], list(entries)
+          PY
       - name: Install Chromium for browser tests
         run: python -m playwright install --with-deps chromium
       - name: Check production Python with Ruff
