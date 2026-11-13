@@ -47,7 +47,10 @@ managed app running.
 
 ## Acceptance and rollback
 
-The off-robot gate checks the installed wheel's entry point. The startup
+The off-robot gate checks the installed wheel's entry point, all 14 starter
+MCP bridges, and all seven skills from outside the source checkout. It also
+checks that loading an existing Home Assistant override or custom bridge
+configuration leaves the saved state unchanged. The startup
 tests exercise the SDK wrapper with a fake Reachy connection and the shared
 file lock. In an approved maintenance window, snapshot the existing editable
 install and its source revision for rollback. Install only the verified app
@@ -64,8 +67,31 @@ rested boot configuration, a single app owner, and disabled motors
 through startup and shutdown. Keep the optional daemon app boot unit
 inactive until that test passes.
 
-For an approved rollback, stop the daemon-managed app first and verify its
-slot and shared lock are free. Restore the previously verified standalone
-guardian and WebUI units, then verify one owner and a safe resting state.
-The HA integration and dashboard can be inspected independently of the
-ownership transition.
+The motor-disabled procedure excludes ordinary app **Stop**, **Restart**,
+and daemon restart. SDK 1.8.4's ordinary running-app Stop can enable torque
+and request a zero pose. The companion SDK patch only clears an already
+exited failed app record; it does not make running-app Stop safe. Stock
+1.14.0 can also request motion on failed-record stop or through its idle
+reset after slot release, even when motors were disabled.
+
+Direct SIGINT to the managed app process passed a synthetic graceful-exit
+check: the app released the slot and shared file lock. This is **not live
+shutdown acceptance** and is not an operator instruction to signal the
+robot. A separately authorized installed acceptance and recovery check must
+first establish the exact shutdown path and disabled-motor state through
+shutdown, including any daemon response to slot release.
+
+For an approved rollback, use only that separately verified shutdown path,
+then verify the managed app has exited and its slot and shared lock are
+free. Restore the previously verified editable install and standalone
+guardian and WebUI units only under the approved recovery plan, then verify
+one owner and a safe resting state. If the shutdown path or ownership is
+uncertain, stop the procedure rather than using Stop, Restart, or daemon
+restart as a fallback. The HA integration and dashboard can be inspected
+independently of the ownership transition.
+
+Offline results do not release the live holds: no robot installation or
+dependency changes, app/standalone ownership transition or service restart,
+wake or motor operation, Home Assistant mutation, or merge/deploy. Keep the
+optional boot unit inactive and issue #232 open until separately authorized
+hardware acceptance and recovery evidence satisfy those gates.
