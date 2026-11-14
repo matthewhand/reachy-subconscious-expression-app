@@ -484,3 +484,70 @@ def test_direct_run_from_a_different_thread_refuses_before_audio_or_webui(monkey
         with pytest.raises(MotorLockHeld, match="wrapped motor lock"):
             request.result()
     assert calls == []
+
+@pytest.mark.parametrize("slot_holder, standalone_holds_lock", [
+    (None, False),
+    ("another_app", False),
+    ("reachy_subconscious_expression_app", True),
+    ("reachy_subconscious_expression_app", False),
+])
+def test_sdk_wrapped_start_checks_both_owners(
+    monkeypatch, tmp_path, slot_holder, standalone_holds_lock,
+):
+    """Run the real SDK wrapper with an inert connection and the real app lock."""
+    import json
+    from contextlib import nullcontext
+    from io import BytesIO
+
+    from reachy_mini.apps import app as sdk_app
+
+    from reachy_subconscious_expression_app.core import motor_lock
+
+    lock_path = tmp_path / "motor.lock"
+    monkeypatch.setattr(motor_lock, "LOCK_FILE", lock_path)
+    monkeypatch.setattr(motor_lock, "HEARTBEAT_FILE", tmp_path / "heartbeat.json")
+    monkeypatch.setattr(sdk_app.ReachyMiniApp, "_check_daemon_on_localhost", lambda _: True)
+
+    payload = {"state": "free"}
+    if slot_holder:
+        payload = {"state": "local_app", "holder_name": slot_holder}
+
+    def daemon_status(url, *, timeout):
+        assert url == motor_lock.DAEMON_LOCK_URL
+        return BytesIO(json.dumps(payload).encode())
+
+    monkeypatch.setattr("urllib.request.urlopen", daemon_status)
+    app, calls = _quiet_app(monkeypatch, _FakeShell)
+    app._motor_lock_thread = None
+    injected = object()
+
+    class FakeReachy:
+        def __init__(self, *, media_backend, connection_mode):
+            assert connection_mode == "localhost_only"
+            calls.append("sdk-open")
+
+        def __enter__(self):
+            return injected
+
+        def __exit__(self, *exc):
+            with pytest.raises(motor_lock.MotorLockHeld):
+                with motor_lock._FileLock(lock_path):
+                    pytest.fail("the app lock must cover SDK teardown")
+            calls.append("sdk-close")
+
+    monkeypatch.setattr(sdk_app, "ReachyMini", FakeReachy)
+    standalone_lock = motor_lock._FileLock(lock_path) if standalone_holds_lock else nullcontext()
+    with standalone_lock:
+        if slot_holder != "reachy_subconscious_expression_app" or standalone_holds_lock:
+            with pytest.raises(motor_lock.MotorLockHeld):
+                app.wrapped_run()
+            assert calls == ["env"]
+            return
+
+        try:
+            app.wrapped_run()
+        finally:
+            app.stop_event.set()
+        assert _FakeShell.last.served_reachy is injected
+        assert calls == ["env", "sdk-open", "unmute", "webui-start", "webui-stop", "sdk-close"]
+        assert app._motor_lock_thread is None

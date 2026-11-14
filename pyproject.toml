@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reachy_subconscious_expression_app"
-version = "0.0.1"
+version = "0.0.2"
 description = "Reachy Mini conversation app with split chat / body-control / guardian threads"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -41,7 +41,7 @@ tts = [
     "huggingface-hub",
     "soundfile",
 ]
-dev = ["pytest", "pytest-asyncio", "httpx", "ruff==0.15.8"]
+dev = ["pytest", "pytest-asyncio", "httpx", "ruff==0.15.8", "setuptools>=68", "wheel"]
 # The optional stdio server uses the v1 FastMCP API.
 mcp = ["mcp>=1.27.2,<2"]
 # SmallWebRTC client + mock runner (Pipecat -t webrtc). Optional: the
@@ -72,7 +72,13 @@ reachy_subconscious_expression_app = "reachy_subconscious_expression_app.main:Re
 include = ["reachy_subconscious_expression_app*"]
 
 [tool.setuptools.package-data]
-reachy_subconscious_expression_app = ["webui/templates/**/*.html", "webui/static/**/*", "webui/data/**/*"]
+reachy_subconscious_expression_app = [
+    "webui/templates/**/*.html",
+    "webui/static/**/*",
+    "webui/data/**/*",
+    "data/mcp_servers_starter.json",
+    "skills/*.md",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

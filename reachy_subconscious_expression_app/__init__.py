@@ -4,7 +4,7 @@ Three-thread architecture: conscious (chat) + subconscious (body-control) +
 guardian (lifecycle). See ~/reachy-boot/DESIGN.md for full design.
 """
 
-__version__ = "0.0.1"
+__version__ = "0.0.2"
 
 # Issue #54 — install the huggingface_hub LocalEntryNotFoundError compat alias
 # before ANY reachy_mini / vendor conversation-app import: the vendor tool
