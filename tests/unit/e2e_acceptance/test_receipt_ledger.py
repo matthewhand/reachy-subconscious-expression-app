@@ -110,6 +110,8 @@ def test_new_run_blocked_while_recovery_unfinished(ledger):
 @pytest.mark.parametrize("action", ["volume_restore", "injection_off"])
 def test_duplicate_cleanup_never_appends(action, ledger):
     arm(ledger)
+    if action == "injection_off":
+        cleanup(ledger, "volume_restore")
     cleanup(ledger, action)
     before = ledger.path.read_bytes()
     with pytest.raises(ValueError):
@@ -733,3 +735,57 @@ def test_parent_directory_swap_cannot_redirect_journal_writes(
     assert not (relocated / "receipt.jsonl").exists() or (
         (relocated / "receipt.jsonl").stat().st_size == 0
     )
+
+
+def test_injection_off_cleanup_rejected_before_volume_without_mutation(ledger):
+    before = arm(ledger)
+    original = ledger.path.read_bytes()
+    with pytest.raises(ValueError):
+        cleanup(ledger, "injection_off", anchor=before.tip_sha256)
+    assert ledger.path.read_bytes() == original
+    after = ledger.audit(expected_anchor=before.tip_sha256)
+    assert after == before
+    assert after.entries == 1
+    assert after.pending("synthetic-01") == {"volume_restore", "injection_off"}
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_reversed_cleanup_history_rejected_with_recomputed_hashes(ledger, complete):
+    arm(ledger)
+    cleanup(ledger, "volume_restore")
+    cleanup(ledger, "injection_off")
+    records = [json.loads(line) for line in ledger.path.read_text().splitlines()]
+    records[1]["action"], records[2]["action"] = (
+        records[2]["action"], records[1]["action"],
+    )
+    if not complete:
+        records = records[:2]
+
+    def canonical(record):
+        return json.dumps(
+            record, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=True, allow_nan=False,
+        ).encode("ascii")
+
+    # A fully rehashed schema-1 chain isolates semantic order from integrity.
+    previous = "0" * 64
+    lines = []
+    for number, record in enumerate(records, 1):
+        record.pop("hash")
+        record.update(seq=number, prev=previous)
+        previous = hashlib.sha256(canonical(record)).hexdigest()
+        record["hash"] = previous
+        lines.append(canonical(record) + b"\n")
+    forged = b"".join(lines)
+    ledger.path.write_bytes(forged)
+
+    reopened = RecoveryReceiptJournal(ledger.path)
+    error = "unsupported, duplicate or unarmed cleanup proof"
+    with pytest.raises(ValueError, match=error):
+        reopened.audit()  # No external anchor: replay must reject the order.
+    with pytest.raises(ValueError, match=error):
+        if complete:
+            arm(reopened, run="synthetic-02")
+        else:
+            cleanup(reopened, "volume_restore")
+    assert ledger.path.read_bytes() == forged

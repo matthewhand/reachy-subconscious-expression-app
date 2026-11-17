@@ -170,7 +170,9 @@ def _audit_bytes(raw: bytes, *, expected_anchor: str | None = None) -> LedgerSna
                     or not isinstance(record["action"], str)
                     or record["action"] not in _ACTIONS
                     or record["action"] not in pending[run]
-                    or not _sha(record["proof"])):
+                    or not _sha(record["proof"])
+                    or (record["action"] == "injection_off"
+                        and "volume_restore" in pending[run])):
                 raise ValueError("unsupported, duplicate or unarmed cleanup proof")
             pending[run].remove(record["action"])
         else:
@@ -345,7 +347,9 @@ class RecoveryReceiptJournal:
                         not isinstance(action, str) or
                         action not in _ACTIONS or action not in known[run] or
                         baseline is not None or status != "reported_verified" or
-                        not _sha(proof)):
+                        not _sha(proof) or
+                        (action == "injection_off"
+                         and "volume_restore" in known[run])):
                     raise ValueError("cleanup proof not armed or already recorded")
             else:
                 existing = {r: set(v) for r, v in snapshot.stage_results_by_run}

@@ -43,10 +43,27 @@ claim about current hardware, live robot state or deployed revision.
 
 **Critical ordering:** The report displays stages 10 then 11, but the actual
 cleanup sequence is **restore volume (11) first, then injection off (10)**,
-matching the existing `silent215.sh` EXIT trap. Both are attempted even
-if one fails. Partial mute attempts restoration; partial injection attempts
-both. Preflight failure causes no mutation. Every not-run, skipped,
-stale, malformed or failed proof prevents overall PASS.
+matching the existing `silent215.sh` EXIT trap. Both cleanup callbacks are
+attempted independently, including injection-off after restoration fails.
+Partial mute attempts restoration; partial injection attempts both.
+Preflight failure causes no mutation. Every not-run, skipped, stale,
+malformed or failed proof prevents overall PASS.
+
+The separate `SourceOnlyEvidenceRecorder` requires callers to record all
+available stage receipts before the first cleanup proof. It is not
+integrated into `run_synthetic()`. The complete positive recorded sequence
+is **stage receipts 01–09,
+11, 10; then `volume_restore` proof; then `injection_off` proof**. The
+numbered report display remains 01–11. An interrupted, incomplete run may
+still record cleanup proofs after its available stage receipts, but no
+stage receipt may follow a cleanup proof.
+
+Append and replay reject an injection-off proof before a volume-restoration
+proof. Both proof obligations remain pending until an admissible
+`volume_restore` proof is recorded; a completed injection-off callback
+cannot bypass that gate. Proof admission checks the supplied evidence and
+its chronology, not the authenticity of any physical action. Rejected
+proof must not prevent either cleanup callback from being attempted.
 
 ## Proof and privacy limitations
 

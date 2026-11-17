@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -232,3 +232,73 @@ def test_preparation_rejects_overridden_untrusted_watchdog_class(recorder):
     with pytest.raises(PermissionError):
         prepare(recorder, watchdog=reported)
     assert not recorder.journal.path.exists()
+
+
+def test_complete_eleven_stage_recorder_flow_survives_reopen(recorder):
+    prepared = prepare(recorder)
+    prior_tip = prepared.durable_intent_tip
+    execution_order = (*STAGES[:9], STAGES[10], STAGES[9])
+    for number, name in enumerate(execution_order, 1):
+        snapshot = recorder.record_stage(
+            run_id="synthetic-01", revision=SHA, stage=name,
+            started_monotonic=100.0 + number,
+            finished_monotonic=101.0 + number, reported_pass=True,
+            observation_sha256="a" * 64,
+            at=WHEN + timedelta(seconds=number),
+            expected_prior_tip=prior_tip,
+        )
+        prior_tip = snapshot.tip_sha256
+
+    assert snapshot.entries == 12
+    assert snapshot.pending("synthetic-01") == {
+        "volume_restore", "injection_off",
+    }
+    volume = recorder.report_cleanup(
+        run_id="synthetic-01", revision=SHA, action="volume_restore",
+        verified_observed=True, observation_sha256="b" * 64,
+        at=WHEN + timedelta(seconds=12), expected_prior_tip=prior_tip,
+    )
+    reopened = SourceOnlyEvidenceRecorder(
+        RecoveryReceiptJournal(recorder.journal.path),
+    )
+    assert reopened.journal.audit(expected_anchor=volume.tip_sha256) == volume
+    assert volume.entries == 13
+    assert reopened.pending_recovery(
+        "synthetic-01", trusted_anchor=volume.tip_sha256,
+    ) == {"injection_off"}
+
+    completed = reopened.report_cleanup(
+        run_id="synthetic-01", revision=SHA, action="injection_off",
+        verified_observed=True, observation_sha256="c" * 64,
+        at=WHEN + timedelta(seconds=13),
+        expected_prior_tip=volume.tip_sha256,
+    )
+    final_recorder = SourceOnlyEvidenceRecorder(
+        RecoveryReceiptJournal(recorder.journal.path),
+    )
+    final = final_recorder.journal.audit(expected_anchor=completed.tip_sha256)
+    assert final == completed
+    assert final.entries == 14
+    assert final.revision("synthetic-01") == SHA
+    assert final.active_run == "synthetic-01"
+    assert final_recorder.pending_recovery(
+        "synthetic-01", trusted_anchor=completed.tip_sha256,
+    ) == frozenset()
+    assert final.stage_results_by_run == (
+        ("synthetic-01", tuple(sorted(STAGES))),
+    )
+
+    records = [
+        json.loads(line)
+        for line in final_recorder.journal.path.read_text().splitlines()
+    ]
+    assert all(
+        record["run"] == "synthetic-01" and record["revision"] == SHA
+        for record in records
+    )
+    stages = [record["action"] for record in records if record["kind"] == "stage_result"]
+    assert stages == list(execution_order)
+    assert len(set(stages)) == 11
+    assert [record["action"] for record in records[-2:]] == [
+        "volume_restore", "injection_off",
+    ]

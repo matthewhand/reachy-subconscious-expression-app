@@ -19,9 +19,14 @@ Modules in this milestone:
 - `tests/unit/e2e_acceptance/test_*.py` uses in-process fake witnesses and
   private pytest temp directories. No robot or audio is contacted.
 
-The original 11-stage `run_synthetic()` remains unchanged. No auto-start,
-command-line entrypoint, real robot client, ROS 2 node, microphone, PCM
-driver, motor operation, service restart or paid inference is added.
+`run_synthetic()` catches simulated callback interruptions and attempts
+cleanup in volume-then-injection order. It has no recorder parameter and
+does not call `SourceOnlyEvidenceRecorder`. The recorder protocol below
+applies to independent callers and future integrations; the harness and
+recorder are not wired together. The numbered report display is unchanged.
+No auto-start, command-line entrypoint, real robot client, ROS 2 node,
+microphone, PCM driver, motor operation, service restart or paid inference
+is added.
 
 ## Intended future integration sequence (not executed)
 
@@ -45,9 +50,11 @@ driver, motor operation, service restart or paid inference is added.
    even when their other facts say pass. It does NOT interrupt hung calls,
    kill a process or implement an independent live timeout.
 5. A future approved executor restores original volume **first**, then
-   disables test-mic injection and independently verifies both. This
-   milestone only records externally supplied observations. An attempted,
-   failed or missing cleanup cannot clear the pending obligation.
+   disables test-mic injection and independently verifies both. Both
+   cleanup callbacks must be attempted independently, including injection
+   removal after restoration fails. This milestone only records supplied
+   observations: proof admission is not physical authentication. An
+   attempted, failed or missing cleanup cannot clear its proof obligation.
 6. Any claimed observation is represented by a SHA-256 digest only.
    `reported_pass`, `reported_fail` and `reported_verified` are NOT real
    physical safety certification; genuine signed source attestation
@@ -74,13 +81,24 @@ driver, motor operation, service restart or paid inference is added.
   and append validation reject overlapping unfinished intents. Inactive
   or completed runs cannot receive later stage receipts.
 - Only an exact run and revision can report cleanup. Missing, duplicate,
-  wrong-revision or malformed proof is rejected. Once the first cleanup
-  proof has been recorded, stage results cannot resume even if the second
-  recovery obligation remains pending. Full-chain replay independently
-  enforces this chronology, including against recomputed receipt hashes.
-  The journal stores
-  bounded scalar baseline settings, stage identity and hashes, never
-  transcripts, audio, personal images, raw robot logs or credentials.
+  wrong-revision or malformed proof is rejected. Record all available
+  stage receipts before the first cleanup proof. A complete positive run
+  records stages **01–09, 11, 10**, then `volume_restore` proof, then
+  `injection_off` proof; the numbered report display remains 01–11.
+  Interrupted, incomplete runs may still record cleanup after the stage
+  receipts actually available. Once the first cleanup proof is recorded,
+  no further stage receipts are allowed, even while the second recovery
+  obligation remains pending.
+- Append validation and full-chain replay both require `volume_restore`
+  proof before `injection_off` proof. Both obligations remain pending
+  until an admissible volume-restoration proof is recorded; successful
+  execution of the injection-off callback cannot bypass this rule. After
+  volume proof is accepted, injection-off proof is still required. Proof
+  rejection must not prevent either cleanup callback from being attempted.
+  Recomputed receipt hashes do not bypass these chronology checks.
+- The journal stores bounded scalar baseline settings, stage identity
+  and hashes, never transcripts, audio, personal images, raw robot logs
+  or credentials.
 - Entries have a strict canonical JSON schema, sequence numbers and
   SHA-256 previous-record hashes. Each append is fsynced under an
   exclusive **nonblocking** lock. The file must be owned/private mode
@@ -94,6 +112,13 @@ driver, motor operation, service restart or paid inference is added.
   Journal timestamps must be canonical UTC and nondecreasing across the
   full chain. An observed backwards clock blocks new records until
   independently investigated. A trusted external clock is not included.
+- The schema version remains **1**, but the stricter chronology checks
+  reject legacy journals with injection-off proof before volume proof,
+  including reversed proofs in an earlier completed run. Such a journal
+  fails the full-chain audit even if it passed an older implementation.
+  Preserve its raw evidence: do not automatically reorder, rehash,
+  truncate or migrate rejected records. An audit error never establishes
+  recovery success or permission to clear cleanup obligations.
 - A separately retained trusted journal `tip_sha256` is required to detect
   deletion of an otherwise valid history suffix. SHA-256 chains are
   NOT digital signatures. Someone who can rewrite the entire journal
