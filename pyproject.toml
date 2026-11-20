@@ -26,6 +26,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+rover = ["pyserial>=3.5,<4"]
 # On-device neural TTS engines are OPTIONAL — they cost tens of MB (package)
 # plus large model caches under ~/.cache. Install from the Voice tab or:
 #   pip install 'reachy_subconscious_expression_app[tts-piper]'
