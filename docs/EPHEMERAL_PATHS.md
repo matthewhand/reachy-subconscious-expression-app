@@ -38,6 +38,7 @@ do not re-hardcode the same default string in new code.
 | `/tmp/reachy-guard-head-pitch` | `REACHY_GUARD_HEAD_PITCH_FILE` | webui guard routes | PatrolController read | Sticky head pitch (deg) | yes |
 | `/tmp/reachy-guard-patrol-enabled` | `REACHY_GUARD_PATROL_ENABLED_FILE` | webui guard routes | PatrolController read | Sticky patrol on/off | yes |
 | `/tmp/announce/last.ts` | `REACHY_ANNOUNCE_MARKER_FILE` | `announce_marker.write_*` (bin/announce, webui, guardian) | webui / mcp `read_announce_marker` | Activity / last-announce chip | yes |
+| `/tmp/reachy-own-speech-until` | `REACHY_OWN_SPEECH_FILE` | `noise_wake.note_own_speech_until` (out-of-process speech) | guardian noise-to-Statue gate (`own_speech_active`) | Unix time until which Reachy itself is speaking, so its own voice is not noise (#259) | yes |
 | `/tmp/reachy-motor.lock` | `REACHY_MOTOR_LOCK` | `motor_lock` acquire | `motor_lock` flock | L2 exclusive motor lock | yes |
 | `/tmp/reachy-motor-heartbeat.json` | `REACHY_MOTOR_HEARTBEAT` | `motor_lock` heartbeat | ops / peer freshness | Motor-owner heartbeat | yes |
 | `/tmp/reachy-motor-state.json` | `REACHY_MOTOR_STATE_FILE` | subconscious motor_state | webui signals | Live primitive / motors-at-rest | yes |

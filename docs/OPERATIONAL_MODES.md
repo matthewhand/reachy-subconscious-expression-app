@@ -32,6 +32,27 @@ The actuators split into three independently ownable groups:
 > The operator model: *in guard, mostly drive BASE; let detections drive HEAD;
 > antennas only move for expressions.* The matrix in §3 encodes exactly that.
 
+### Listening antenna indicator (Sleep and Statue, issue #259)
+
+In Sleep and Statue (including the motors-off Statue rest), the antennas
+show what Reachy is listening for. Left and right are Reachy's own sides;
+facing the robot, its left antenna is on your right.
+
+| Listening | Reachy's left antenna | Reachy's right antenna |
+|-----------|-----------------------|------------------------|
+| nothing | 100% down | 100% down |
+| wake word (`wake_word_armed`) | up | 100% down |
+| noise wake (noise-to-Statue can fire: unlocked Sleep, `noise_wake_enabled`) | 100% down | up |
+| both | up | up |
+
+- Up is the SDK home angle (`[-0.1745, 0.1745]` rad, SDK order `[right, left]`). 100% down is the SDK sleep fold (`[-3.05, 3.05]`).
+- Noise wake only runs from Sleep, so in Statue the right antenna is down.
+- Every other mode (Active, Chat, Guard, Puppet) keeps the antennas up. The indicator never parks them down there.
+- The daemon ignores antenna targets while its motor mode is `disabled`. In Sleep or Statue rest the guardian therefore energises briefly (`enable_motors()` pins every joint where it is, so the head stays put), eases the antennas, then disables again. Unpowered, the antennas hold. Subconscious motor writes pause during the move.
+- On the live robot the commanded 175° fold stops on the body: about 115–127° with the head in its sleep pose, and as little as ~83° (right antenna) with the Statue peek pose. Anything past ~57° counts as down, so this is "as far down as it physically goes", with no retry loop.
+- The guardian re-checks every second. It moves only when the live pose does not already show the wanted state. A move that does not land retries with backoff (15 s, then up to 5 min).
+- The guardian state publishes `noise_wake_listening` and `antenna_indicator`.
+
 ---
 
 ## 2. The two motor-owner threads
