@@ -891,16 +891,24 @@ def register(app) -> None:
     def _camera_denial() -> str | None:
         if not camera_stream.enabled():
             return "camera stream disabled"
-        if not S._guard_mode_engaged():
-            return "guard mode not engaged"
-        return None
+        guardian = live_contracts.read_live_guardian_state()
+        if not isinstance(guardian, dict):
+            return "guardian unavailable"
+        if guardian.get("motor_estop"):
+            return "motor emergency stop engaged"
+        state = guardian.get("state")
+        if state == "IDLE":
+            return None  # Statue, including motors-off Statue rest.
+        if state != "SLEEPING" and guardian.get("guard_mode_engaged") is True:
+            return None
+        return "camera requires Statue or Guard mode"
 
     def _camera_forbidden(reason: str) -> JSONResponse:
         return JSONResponse({"ok": False, "error": reason}, status_code=403)
 
     @app.get("/camera/latest.jpg", tags=["control"], dependencies=_FAMILY)
     async def camera_latest_jpg() -> Response:
-        """Latest published JPEG, available only while Guard is engaged."""
+        """Latest published JPEG while streaming is enabled in Statue or Guard."""
         if denial := _camera_denial():
             return _camera_forbidden(denial)
         frame = live_contracts.read_camera_frame()
@@ -954,6 +962,8 @@ def register(app) -> None:
                 p = live_contracts.camera_frame_file()
                 try:
                     if p.stat().st_mtime >= before_t - 0.2:
+                        if denial := _camera_denial():
+                            return _camera_forbidden(denial)
                         return JSONResponse({
                             "ok": True, "age_s": age,
                             "url": "/camera/latest.jpg",
@@ -979,7 +989,7 @@ def register(app) -> None:
 
     @app.get("/camera/stream.mjpg", tags=["control"], dependencies=_FAMILY)
     async def camera_mjpeg():
-        """MJPEG of the live JPEG contract while Guard and streaming are on."""
+        """MJPEG while streaming is enabled in Statue or Guard."""
         if denial := _camera_denial():
             return _camera_forbidden(denial)
         return StreamingResponse(
