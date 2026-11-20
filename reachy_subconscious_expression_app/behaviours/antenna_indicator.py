@@ -58,11 +58,13 @@ INDICATOR_MODES = frozenset({"sleep", "statue", "statue_rest"})
 ANTENNA_IDS = ["left_antenna", "right_antenna"]
 
 # Classification bands on the "fold" angle (0 = vertical, + = toward down).
-# Up: within ~34 degrees of vertical. Down: past ~80 degrees. The fold can
-# stall early on a body obstruction (live: ~103/149 degrees with the head
-# rolled by the Statue peek) and still reads as down.
+# Up: within ~34 degrees of vertical. Down: past ~57 degrees. On the live
+# robot the commanded 175 degree fold stalls on the body: ~115-127 degrees
+# with the head in its sleep pose, ~103-149 degrees with the head rolled by
+# the Statue peek, and as little as ~83 degrees for the right antenna with the
+# peek's 32 degree yaw. Those all read as down (no retry loop).
 UP_MAX_RAD = 0.6
-DOWN_MIN_RAD = 1.4
+DOWN_MIN_RAD = 1.0
 
 MOVE_S = 1.5
 SETTLE_S = 0.3

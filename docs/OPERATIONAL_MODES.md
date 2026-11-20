@@ -49,6 +49,7 @@ facing the robot, its left antenna is on your right.
 - Noise wake only runs from Sleep, so in Statue the right antenna is down.
 - Every other mode (Active, Chat, Guard, Puppet) keeps the antennas up. The indicator never parks them down there.
 - The daemon ignores antenna targets while its motor mode is `disabled`. In Sleep or Statue rest the guardian therefore energises briefly (`enable_motors()` pins every joint where it is, so the head stays put), eases the antennas, then disables again. Unpowered, the antennas hold. Subconscious motor writes pause during the move.
+- On the live robot the commanded 175° fold stops on the body: about 115–127° with the head in its sleep pose, and as little as ~83° (right antenna) with the Statue peek pose. Anything past ~57° counts as down, so this is "as far down as it physically goes", with no retry loop.
 - The guardian re-checks every second. It moves only when the live pose does not already show the wanted state. A move that does not land retries with backoff (15 s, then up to 5 min).
 - The guardian state publishes `noise_wake_listening` and `antenna_indicator`.
 

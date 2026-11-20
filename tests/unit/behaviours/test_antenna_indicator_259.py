@@ -69,6 +69,10 @@ def test_obstructed_fold_still_counts_as_down():
     # about [-1.80, 2.60] rad. That is clearly down, not a retry loop.
     assert ai.classify([-1.804, 2.599]) == ("down", "down")
     assert ai.matches([-1.804, 2.599], [ai.RIGHT_DOWN, ai.LEFT_DOWN])
+    # Head in its sleep pose: the fold stalled at about [-2.22, 2.01].
+    assert ai.classify([-2.22, 2.006]) == ("down", "down")
+    # Statue peek (32 degree yaw): the right antenna stalled at -1.448.
+    assert ai.matches([-1.448, 0.163], [ai.RIGHT_DOWN, ai.LEFT_UP])
 
 
 def test_matches_requires_each_antenna_state():
