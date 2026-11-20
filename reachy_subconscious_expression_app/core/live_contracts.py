@@ -382,6 +382,8 @@ def write_guardian_state(
     wake_origin: str | None = None,
     person_absent_s: float | None = None,
     statue: bool = False,
+    noise_wake_listening: bool = False,
+    antenna_indicator: dict | None = None,
     path: Path | None = None,
 ) -> bool:
     """Publish the guardian's current lifecycle state.
@@ -407,6 +409,10 @@ def write_guardian_state(
     wave, web_ui, schedule, boot) so ``GET /state`` can show it.
     ``person_absent_s`` is seconds since the last face/person (None when
     vision is unavailable or has not produced a tick).
+    ``noise_wake_listening`` (issue #259) is True while noise-to-Statue can
+    fire. ``antenna_indicator`` is the listening indicator the guardian last
+    commanded (``{"left": "up"|"down", "right": ...}``), None outside
+    Sleep / Statue.
     """
     now = time.time()
     payload = {
@@ -429,6 +435,9 @@ def write_guardian_state(
         "person_absent_s": (
             float(person_absent_s) if person_absent_s is not None else None),
         "statue": bool(statue),
+        "noise_wake_listening": bool(noise_wake_listening),
+        "antenna_indicator": (
+            dict(antenna_indicator) if antenna_indicator else None),
         "updated_at": now,
     }
     with _GUARDIAN_STATE_LOCK:

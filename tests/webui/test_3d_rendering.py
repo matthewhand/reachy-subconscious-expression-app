@@ -430,3 +430,43 @@ def test_puppet_importmap_maps_three_and_examples(client):
     ):
         assert needle in html, f"importmap missing mapping for {needle}"
 
+
+
+def test_robot_3d_sleep_shows_live_antennas_after_fold_259(tmp_path):
+    """Issue #259: asleep, the avatar plays the fold once, then follows the
+    live antennas (listening indicator) instead of replaying the fold."""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not installed")
+    js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
+    sync = js[js.find("  function syncSleep()"): js.find("  // ---- WebSocket: /ws/joints")]
+    hold = js[js.find("      if (sleepPhase === 'hold' || sleepPhase === 'wake') {"):
+              js.find("      if (sleepPhase) return;")]
+    assert sync and hold
+    harness = f"""
+let sleepPhase = null, sleepSettled = false, sleeping = true, starts = 0;
+function robotIsSleeping() {{ return sleeping; }}
+function startSleepAnim() {{ starts++; sleepPhase = 'center'; }}
+function startWakeAnim() {{ sleepPhase = 'wake'; }}
+{sync}
+function liveFrame() {{
+{hold}
+}}
+syncSleep();                    // enter Sleep: fold plays once
+sleepPhase = 'hold';            // fold finished
+liveFrame();                    // live joints take over
+for (let i = 0; i < 5; i++) syncSleep();
+const settledStarts = starts, phase = sleepPhase;
+sleeping = false; syncSleep();  // wake clears the latch
+sleeping = true; syncSleep();   // next Sleep folds again
+console.log(JSON.stringify({{settledStarts, phase, finalStarts: starts}}));
+"""
+    f = tmp_path / "h.js"
+    f.write_text(harness)
+    out = subprocess.run([node, str(f)], capture_output=True, text=True,
+                         timeout=20)
+    assert out.returncode == 0, out.stderr
+    res = json.loads(out.stdout.strip().splitlines()[-1])
+    assert res == {"settledStarts": 1, "phase": None, "finalStarts": 2}

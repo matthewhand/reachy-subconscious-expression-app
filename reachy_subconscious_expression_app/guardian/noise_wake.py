@@ -128,6 +128,67 @@ def read_ambient(path=None, *, now: Optional[float] = None,
         return None
 
 
+# ---- Reachy's own speech is not noise (issue #259) ---------------------------
+#
+# Speech played by another process (e.g. a spoken status announcement while
+# asleep) cannot use the in-process barge signal, so it writes the unix time
+# its playback ends to a small marker file. The audio thread checks it through
+# a short cache, so the per-block cost is one monotonic read.
+
+OWN_SPEECH_MAX_S = 120.0        # a stale/garbage marker can't deafen for long
+_OWN_SPEECH_CACHE_S = 0.25
+_own_cache = {"at": None, "until": 0.0}
+
+
+def own_speech_file():
+    from ..core.ephemeral_paths import path_for
+    return path_for("own_speech")
+
+
+def note_own_speech_until(until_epoch: float, path=None) -> bool:
+    """Mark "Reachy is speaking until ``until_epoch``". Never raises."""
+    try:
+        p = path or own_speech_file()
+        tmp = p.with_name(p.name + f".tmp.{os.getpid()}")
+        tmp.write_text(f"{float(until_epoch):.3f}\n", encoding="utf-8")
+        os.replace(tmp, p)
+        _own_speech_cache_reset()
+        return True
+    except Exception:  # noqa: BLE001
+        log.debug("own-speech marker write failed", exc_info=True)
+        return False
+
+
+def _own_speech_cache_reset() -> None:
+    _own_cache["at"] = None
+    _own_cache["until"] = 0.0
+
+
+def _read_own_speech_until() -> float:
+    try:
+        return float(own_speech_file().read_text(encoding="utf-8").strip())
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def own_speech_active(now: Optional[float] = None) -> bool:
+    """True while Reachy's own voice is playing (marker or in-process)."""
+    mono = time.monotonic()
+    at = _own_cache["at"]
+    if at is None or mono - at >= _OWN_SPEECH_CACHE_S:
+        _own_cache["until"] = _read_own_speech_until()
+        _own_cache["at"] = mono
+    t = time.time() if now is None else now
+    until = _own_cache["until"]
+    if t < until <= t + OWN_SPEECH_MAX_S:
+        return True
+    try:
+        from ..core import barge_signal
+        return bool(barge_signal.own_speech_playing())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 class NoiseWakePolicy:
     """Decide whether a stream of RMS samples is a sustained noise event."""
 

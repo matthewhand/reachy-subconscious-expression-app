@@ -162,6 +162,14 @@ EPHEMERAL_PATHS: dict[str, dict[str, Any]] = {
         "purpose": "Last activity / announce chip (unix-ts + message)",
         "ephemeral": True,
     },
+    "own_speech": {
+        "default": "/tmp/reachy-own-speech-until",
+        "env": "REACHY_OWN_SPEECH_FILE",
+        "writer": "guardian.noise_wake.note_own_speech_until (out-of-process speech)",
+        "reader": "guardian.noise_wake.own_speech_active (noise-to-Statue gate)",
+        "purpose": "Unix time until which Reachy itself is speaking (not noise)",
+        "ephemeral": True,
+    },
     # --- motor lock + body state ---
     "motor_lock": {
         "default": "/tmp/reachy-motor.lock",

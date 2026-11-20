@@ -54,7 +54,7 @@ from ..subconscious.state_machine import State, StateMachine
 from ..tts import wake_cache as _wake_cache
 from ..audio.volume import VolumeController
 from ..audio.sleep_amp import SleepAmp
-from ..behaviours import estop_latch, sleep_lock, timed_sleep
+from ..behaviours import antenna_indicator, estop_latch, sleep_lock, timed_sleep
 from ..core import daemon_motors
 from ..wakewords import armed_set as wake_armed_set
 from ..wakewords import gating as wake_gating
@@ -620,6 +620,12 @@ class Guardian:
         # Cooperative look-at one-shot (POST /look_at): pause subconscious
         # motor writes the same way Guard does, so we never second-drive.
         self._look_at_busy = False
+        # Issue #259 — listening antenna indicator (Sleep / Statue). Its short
+        # antenna move pauses subconscious motor writes like look-at does.
+        self._antenna_indicator_busy = False
+        self._antenna_ctrl = antenna_indicator.IndicatorController()
+        self._antenna_indicator_thread: threading.Thread | None = None
+        self._antenna_indicator_shown: dict | None = None
         # Issue #54 — cancellable look-at one-shot so sleep() can stop + join
         # it (it used to keep driving head/body goto_target after Sleep).
         self._look_at_cancel = threading.Event()
@@ -1573,7 +1579,10 @@ class Guardian:
                 or self._motor_estop.is_set()
                 or self._noise_busy.is_set()
                 or not _noise_wake.user_enabled()
-                or self._sleep_locked())
+                or self._sleep_locked()
+                # Issue #259: Reachy's own voice (e.g. a spoken status
+                # announcement while asleep) is not noise.
+                or _noise_wake.own_speech_active())
 
     def _on_noise_sample(self, rms: float) -> None:
         """One mic-block RMS from the wake-word listener's audio thread."""
@@ -1902,6 +1911,181 @@ class Guardian:
             mode = "active"
         mode_history.mode(mode, reason)
 
+    # ---- listening antenna indicator (issue #259) ----------------------------
+
+    def _indicator_mode(self) -> str:
+        """Mode as the antenna indicator sees it.
+
+        Statue counts only while it is genuinely waiting (IDLE, no chat), the
+        same window in which it arms the wake word. A Statue chat is awake.
+        """
+        if self.state.current == State.SLEEPING:
+            return "sleep"
+        if self._motor_estop.is_set():
+            return "unknown"
+        if self._guard_mode_active:
+            return "guard"
+        if (self._statue and self.state.current == State.IDLE
+                and not self._chat_active()):
+            owner = getattr(self, "_subconscious", None)
+            resting = getattr(owner, "motors_resting", None)
+            return "statue_rest" if resting is True else "statue"
+        if self._chat_active():
+            return "chat"
+        return "active"
+
+    def _noise_wake_listening(self) -> bool:
+        """True while noise-to-Statue (issue #63) can fire.
+
+        Same gate as :meth:`_noise_wake_blocked` minus the transient
+        in-flight flag, plus a live listener (its mic stream feeds the noise
+        tap even while the wake word is paused).
+        """
+        try:
+            return (self._listener is not None
+                    and not self._stop.is_set()
+                    and self.state.current == State.SLEEPING
+                    and not self._guard_mode_active
+                    and not self._motor_estop.is_set()
+                    and bool(_noise_wake.user_enabled())
+                    and not self._sleep_locked())
+        except Exception:
+            return False
+
+    def _antenna_indicator_target(self) -> list[float] | None:
+        return antenna_indicator.target_for(
+            self._indicator_mode(),
+            wake_listening=self._wake_word_armed(),
+            noise_listening=self._noise_wake_listening())
+
+    def _present_antennas(self):
+        reachy = self._reachy
+        if reachy is None:
+            return None
+        try:
+            getter = getattr(reachy, "get_present_antenna_joint_positions", None)
+            if callable(getter):
+                pose = getter()
+            else:
+                pose = reachy.get_current_joint_positions()[1]
+            return [float(pose[0]), float(pose[1])]
+        except Exception:
+            log.debug("antenna indicator: present pose unreadable",
+                      exc_info=True)
+            return None
+
+    def _antenna_indicator_blocked(self) -> bool:
+        try:
+            from ..behaviours import antenna as _antenna
+            writes = _antenna.allow_writes()
+        except Exception:
+            writes = True
+        return (self._reachy is None or not writes
+                or self._motor_estop.is_set() or self._guard_mode_active
+                or self._stop.is_set() or self._look_at_busy
+                or self._guard_motor_paused)
+
+    def _antenna_indicator_tick(self, *, sync: bool = False) -> bool:
+        """Main-loop hook (1 s). Starts a move when the indicator is off.
+
+        ``sync`` runs the move inline (tests). Returns True if a move ran
+        (sync) or was started (async). Never raises.
+        """
+        try:
+            t = self._antenna_indicator_thread
+            if t is not None and t.is_alive():
+                return False
+            mode = self._indicator_mode()
+            tgt = antenna_indicator.target_for(
+                mode, wake_listening=self._wake_word_armed(),
+                noise_listening=self._noise_wake_listening())
+            if tgt is None:
+                self._antenna_ctrl.reset()
+                if self._antenna_indicator_shown is not None:
+                    self._antenna_indicator_shown = None
+                    self._publish_state()
+                return False
+            if self._antenna_indicator_blocked():
+                return False
+            present = self._present_antennas()
+            want = self._antenna_ctrl.decide(
+                mode, wake=tgt[1] == antenna_indicator.LEFT_UP,
+                noise=tgt[0] == antenna_indicator.RIGHT_UP, present=present)
+            if want is None:
+                shown = antenna_indicator.describe(tgt)
+                if present is not None and shown != self._antenna_indicator_shown:
+                    self._antenna_indicator_shown = shown
+                    self._publish_state()
+                return False
+            if sync:
+                return self._antenna_indicator_move(want)
+            self._antenna_indicator_thread = threading.Thread(
+                target=self._antenna_indicator_move, args=(want,),
+                name="antenna-indicator", daemon=True)
+            self._antenna_indicator_thread.start()
+            return True
+        except Exception:
+            log.debug("antenna indicator tick failed (non-fatal)",
+                      exc_info=True)
+            return False
+
+    def _antenna_indicator_move(self, want: list[float]) -> bool:
+        """One indicator move under the lifecycle lock. Never raises.
+
+        Holding the lock keeps it from interleaving with sleep / wake /
+        noise-to-Statue, which also drive the shared handle.
+        """
+        if not self._lifecycle_lock.acquire(timeout=0.5):
+            return False
+        try:
+            if (self._antenna_indicator_target() != want
+                    or self._antenna_indicator_blocked()):
+                return False
+            mode = self._daemon_motor_mode()
+            if mode == daemon_motors.MODE_DISABLED:
+                motors_disabled = True
+            elif mode == daemon_motors.MODE_ENABLED:
+                motors_disabled = False
+            else:
+                # Unknown / gravity compensation: never energise blind.
+                log.info("antenna indicator: daemon motor mode %r — skip", mode)
+                self._antenna_ctrl.note_result(want, ok=False, present=None)
+                return False
+            shown = antenna_indicator.describe(want)
+            log.info("antenna indicator: %s -> left %s, right %s "
+                     "(motors %s)", self._indicator_mode(), shown["left"],
+                     shown["right"], "off" if motors_disabled else "on")
+            self._antenna_indicator_busy = True
+            try:
+                self._wait_subconscious_motor_idle(2.0)
+                ok = antenna_indicator.apply_pose(
+                    self._reachy, want, motors_disabled=motors_disabled)
+            finally:
+                self._antenna_indicator_busy = False
+            present = self._present_antennas()
+            self._antenna_ctrl.note_result(want, ok=ok, present=present)
+            if motors_disabled:
+                try:
+                    from ..subconscious import motor_state
+                    motor_state.write_motors_resting()
+                except Exception:
+                    log.debug("antenna indicator: write_motors_resting failed",
+                              exc_info=True)
+            landed = ok and (present is None
+                             or antenna_indicator.matches(present, want))
+            if not landed:
+                log.warning("antenna indicator: move did not land "
+                            "(ok=%s present=%s want=%s)", ok, present, want)
+            self._antenna_indicator_shown = shown
+            self._publish_state()
+            return ok
+        except Exception:
+            log.warning("antenna indicator move failed (non-fatal)",
+                        exc_info=True)
+            return False
+        finally:
+            self._lifecycle_lock.release()
+
     def _record_statue_torque(self, resting: bool) -> None:
         # Runs on the motor owner. Do not take the guardian lifecycle lock:
         # the guardian can be joining this motor thread during Sleep.
@@ -1942,6 +2126,9 @@ class Guardian:
                 wake_origin=self._wake_origin,
                 person_absent_s=self.person_absent_s(),
                 statue=bool(getattr(self, "_statue", False)),
+                noise_wake_listening=self._noise_wake_listening(),
+                antenna_indicator=getattr(self, "_antenna_indicator_shown",
+                                          None),
             )
         except Exception:
             log.debug("publish guardian state failed (non-fatal)", exc_info=True)
@@ -2298,6 +2485,12 @@ class Guardian:
                 self._poll_wake_armed_set()
             except Exception:
                 log.exception("armed-set poll raised; continuing")
+            # Issue #259 — listening antenna indicator (Sleep / Statue).
+            try:
+                self._antenna_indicator_tick()
+            except Exception:
+                log.debug("antenna indicator tick raised; continuing",
+                          exc_info=True)
             # Issue #56 (C6): heartbeat so the WebUI can tell live from dead.
             if time.monotonic() - last_beat >= self.HEARTBEAT_S:
                 last_beat = time.monotonic()
@@ -4565,6 +4758,7 @@ class Guardian:
                 # exactly the live-observed respawn-mid-patrol case.
                 motor_paused_fn=lambda: (
                     self._guard_motor_paused or self._look_at_busy
+                    or self._antenna_indicator_busy
                 ),
                 # M24/bug1 — the ENTER-race handshake Event. The subconscious
                 # SETs it around an in-flight non-tts_only motor write and CLEARs

@@ -1017,6 +1017,10 @@ function bootRobot(canvas) {
 
   // ---- sleep: center (home) then drop — matches SDK goto_sleep ------------
   let sleepPhase = null; // null | 'center' | 'drop' | 'hold'
+  // Issue #259: once the sleep animation has played and live joints arrive,
+  // show the live antennas (the listening indicator) for the rest of Sleep
+  // instead of replaying the fold every 400 ms.
+  let sleepSettled = false;
   let sleepT0 = 0;
   let sleepFrom = copyPose(INIT_HEAD_POSE);
   let sleepFromAnt = INIT_ANTENNAS.slice();
@@ -1113,9 +1117,10 @@ function bootRobot(canvas) {
 
   function syncSleep() {
     if (robotIsSleeping()) {
-      if (!sleepPhase || sleepPhase === 'wake') startSleepAnim();
-    } else if (sleepPhase && sleepPhase !== 'wake') {
-      startWakeAnim();
+      if ((!sleepPhase && !sleepSettled) || sleepPhase === 'wake') startSleepAnim();
+    } else {
+      sleepSettled = false;
+      if (sleepPhase && sleepPhase !== 'wake') startWakeAnim();
     }
   }
 
@@ -1146,7 +1151,10 @@ function bootRobot(canvas) {
       }
       // Live joints always win. A held rest pose used to ignore stand-up
       // (Sleep tab or stale sleepPhase) while the physical robot was upright.
-      if (sleepPhase === 'hold' || sleepPhase === 'wake') sleepPhase = null;
+      if (sleepPhase === 'hold' || sleepPhase === 'wake') {
+        if (sleepPhase === 'hold') sleepSettled = true;
+        sleepPhase = null;
+      }
       if (sleepPhase) return;
       if (previewActive()) return;
       // Pose the head plate from head_pose; still drive the 6 stewart motors
