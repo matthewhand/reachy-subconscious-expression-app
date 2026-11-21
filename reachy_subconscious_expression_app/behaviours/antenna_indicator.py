@@ -40,6 +40,7 @@ handle it is given. The guardian decides when to call it.
 from __future__ import annotations
 
 import logging
+import math
 import time
 from typing import Callable, Optional, Sequence
 
@@ -107,6 +108,8 @@ def classify(pose) -> Optional[tuple[str, str]]:
             return None
         r, l = _fold(pose)
     except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(r) and math.isfinite(l)):
         return None
     return _band(r), _band(l)
 
@@ -206,14 +209,24 @@ def apply_pose(reachy, target: Sequence[float], *, motors_disabled: bool,
     goto = getattr(reachy, "_antenna_ungated_goto_target", None)
     if not callable(goto):
         goto = getattr(reachy, "goto_target", None)
+    if not callable(goto):
+        return False
+    try:
+        if target is None or len(target) < 2:
+            return False
+        angles = [float(target[0]), float(target[1])]
+        dur = float(duration)
+    except (TypeError, ValueError):
+        return False
+    if not (math.isfinite(angles[0]) and math.isfinite(angles[1]) and math.isfinite(dur) and dur >= 0):
+        return False
     ok = False
     try:
         if motors_disabled:
             reachy.enable_motors()
         else:
             reachy.enable_motors(ids=list(ANTENNA_IDS))
-        goto(antennas=[float(target[0]), float(target[1])], body_yaw=None,
-             duration=float(duration))
+        goto(antennas=angles, body_yaw=None, duration=dur)
         if settle:
             pause(settle)
         ok = True
