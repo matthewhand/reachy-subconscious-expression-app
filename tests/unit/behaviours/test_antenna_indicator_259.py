@@ -234,3 +234,31 @@ def test_apply_uses_ungated_goto_when_installed():
 
 def test_apply_without_handle_is_a_noop():
     assert ai.apply_pose(None, DOWN, motors_disabled=True) is False
+
+
+def test_classify_rejects_nonfinite_sensor_values():
+    assert ai.classify([float("nan"), 0.17]) is None
+    assert ai.classify([-0.17, float("inf")]) is None
+    assert ai.classify([float("-inf"), 3.05]) is None
+
+
+def test_apply_pose_does_not_energise_when_goto_missing_or_target_nonfinite():
+    calls = []
+
+    class NoGotoReachy:
+        def enable_motors(self, *args, **kwargs):
+            calls.append(("enable", args, kwargs))
+
+        def disable_motors(self, *args, **kwargs):
+            calls.append(("disable", args, kwargs))
+
+    assert ai.apply_pose(NoGotoReachy(), ai.AWAKE_POSE, motors_disabled=True) is False
+    assert calls == []
+
+    class GoodReachy(NoGotoReachy):
+        def goto_target(self, **kwargs):
+            calls.append(("goto", kwargs))
+
+    assert ai.apply_pose(GoodReachy(), [float("nan"), 0.17], motors_disabled=True) is False
+    assert ai.apply_pose(GoodReachy(), ai.AWAKE_POSE, motors_disabled=True, duration=-1.0) is False
+    assert calls == []
