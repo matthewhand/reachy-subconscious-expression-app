@@ -195,3 +195,35 @@ def test_real_serial_lock_prevents_a_second_owner():
     finally:
         os.close(master)
         os.close(slave)
+
+
+def _read_fixture(payload):
+    def read(count):
+        nonlocal payload
+        chunk, payload = payload[:count], payload[count:]
+        return chunk
+    return SimpleNamespace(read=read)
+
+
+def test_reply_accepts_match_in_final_read_across_byte_limit():
+    noise_line = b"x" * 511 + b"\n"
+    answer = b'{"T":1431,"ap":0}\n'
+    link = _read_fixture(noise_line * 128 + answer)
+    assert wifi._reply(link, threading.Event(), 1431) == {"T": 1431, "ap": 0}
+
+
+def test_reply_does_not_read_more_chunks_after_crossing_byte_limit():
+    noise_line = b"x" * 511 + b"\n"
+    answer = b'{"T":1431,"ap":0}\n'
+    link = _read_fixture(noise_line * 129 + answer)
+    with pytest.raises(OSError, match="reply exceeded the read limit"):
+        wifi._reply(link, threading.Event(), 1431)
+
+
+def test_reply_rejects_oversized_line_when_its_newline_arrives():
+    prefix, suffix = b'{"T":1431,"ap":0,"padding":"', b'"}'
+    line = prefix + b"x" * (8193 - len(prefix) - len(suffix)) + suffix
+    assert len(line) == 8193
+    link = _read_fixture(line + b"\n")
+    with pytest.raises(OSError, match="reply line exceeded the read limit"):
+        wifi._reply(link, threading.Event(), 1431)

@@ -13,6 +13,8 @@ log = logging.getLogger("rover-wifi")
 RETRY_SECONDS = 5.0
 STARTUP_SECONDS = 60.0
 REPLY_SECONDS = 2.0
+REPLY_BYTE_LIMIT = 65536
+REPLY_LINE_LIMIT = 8192
 
 
 def _reply(link, stop: threading.Event, reply_type: int) -> dict | None:
@@ -22,20 +24,23 @@ def _reply(link, stop: threading.Event, reply_type: int) -> dict | None:
     while not stop.is_set() and time.monotonic() < deadline:
         chunk = link.read(512)
         received += len(chunk)
-        if received > 65536:
-            raise OSError("ESP32 reply exceeded the read limit")
         pending += chunk
         lines = pending.split(b"\n")
         pending = lines.pop()
-        if len(pending) > 8192:
+        if len(pending) > REPLY_LINE_LIMIT:
             raise OSError("ESP32 reply line exceeded the read limit")
         for line in lines:
+            if len(line) > REPLY_LINE_LIMIT:
+                raise OSError("ESP32 reply line exceeded the read limit")
             try:
                 value = json.loads(line)
             except (ValueError, UnicodeDecodeError):
                 continue
             if isinstance(value, dict) and value.get("T") == reply_type:
                 return value
+        # Finish examining the last bounded read before rejecting excess noise.
+        if received > REPLY_BYTE_LIMIT:
+            raise OSError("ESP32 reply exceeded the read limit")
     if stop.is_set():
         raise InterruptedError("app stopping")
     return None
