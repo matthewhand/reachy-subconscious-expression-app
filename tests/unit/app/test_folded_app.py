@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextlib
 from unittest.mock import MagicMock
 
+import pytest
+
 import reachy_subconscious_expression_app.folded_app as folded_app
 import reachy_subconscious_expression_app.guardian.orchestrator as orch
 from reachy_subconscious_expression_app.conscious.hook import InProcessConsciousHook
@@ -359,3 +361,59 @@ def test_serve_recheck_wins_a_stop_construction_race(monkeypatch):
     # >= 1: the race-recheck stops it in the body; the _serve finally also calls
     # stop() unconditionally now (idempotent teardown-safety), so it may be 2.
     assert g is not None and g.stop_calls >= 1 and g.ran is True
+
+
+@pytest.mark.parametrize("guardian_fails", [False, True])
+def test_rover_wifi_worker_is_cancelled_on_app_exit(monkeypatch, guardian_fails):
+    from reachy_subconscious_expression_app.integrations import rover_wifi
+
+    _patch_common(monkeypatch)
+    seen = {}
+
+    class Worker:
+        def join(self, timeout):
+            assert seen["stop"].is_set()
+            seen["joined"] = True
+
+    def start(stop):
+        seen["stop"] = stop
+        return Worker()
+
+    class Guardian(_FakeGuardian):
+        def run(self):
+            assert not seen["stop"].is_set()
+            if guardian_fails:
+                raise RuntimeError("guardian failure")
+            return 0
+
+    monkeypatch.setattr(rover_wifi, "start", start)
+    monkeypatch.setattr(folded_app, "Guardian", Guardian)
+    result = folded_app.FoldedApp().run_injected(_FakeReachy())
+    assert result == (2 if guardian_fails else 0)
+    assert seen["joined"]
+
+
+@pytest.mark.parametrize("failure", ["start", "join"])
+def test_rover_wifi_failure_preserves_guardian_cleanup(monkeypatch, failure):
+    from reachy_subconscious_expression_app.integrations import rover_wifi
+
+    _patch_common(monkeypatch)
+    stopped = []
+
+    class Guardian(_FakeGuardian):
+        def stop(self):
+            stopped.append(True)
+
+    class Worker:
+        def join(self, timeout):
+            raise RuntimeError("join failure")
+
+    def start(_stop):
+        if failure == "start":
+            raise RuntimeError("worker startup failure")
+        return Worker()
+
+    monkeypatch.setattr(rover_wifi, "start", start)
+    monkeypatch.setattr(folded_app, "Guardian", Guardian)
+    assert folded_app.FoldedApp().run_injected(_FakeReachy()) == 0
+    assert stopped

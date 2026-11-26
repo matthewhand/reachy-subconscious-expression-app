@@ -175,14 +175,29 @@ class FoldedApp:
             manage_wake_for_conversation=True,
         )
         log.info("folded app: handing shared connection to guardian")
+        from .integrations import rover_wifi
+
+        rover_stop = threading.Event()
+        rover_thread = None
         try:
             # A stop() that raced guardian construction must still win: stop()
             # only forwards to the guardian it can see, so re-check the flag
             # now that self._guardian is assigned.
             if self._stop.is_set():
                 self._guardian.stop()
+            else:
+                try:
+                    rover_thread = rover_wifi.start(rover_stop)
+                except Exception:
+                    log.warning("rover Wi-Fi startup failed (non-fatal)", exc_info=True)
             return self._guardian.run()
         finally:
+            rover_stop.set()
+            if rover_thread is not None:
+                try:
+                    rover_thread.join(timeout=2.0)
+                except Exception:
+                    log.warning("rover Wi-Fi worker join failed (non-fatal)", exc_info=True)
             # Ensure the guardian (and via it the subconscious) is torn down even
             # if run() raised mid-startup — otherwise a startup exception AFTER
             # the subconscious spawned would skip _stop_subconscious() and leave
