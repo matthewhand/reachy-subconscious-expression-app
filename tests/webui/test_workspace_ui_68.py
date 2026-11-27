@@ -270,7 +270,7 @@ def test_close_minimise_maximise_add_and_shortcuts(mk):
     p.pg.click("[data-p=face] [data-act=min]")
     assert "face" not in p.state()["vis"] and "face" in p.state()["min"]
     p.pg.click("[data-menu=add]")
-    assert p.pg.locator("#menu [data-addpane]").count() == 2
+    assert p.pg.locator("#menu [data-addpane]").count() == 3
     p.pg.click("#menu [data-addpane=lab]")
     assert "lab" in p.state()["vis"]
     p.pg.keyboard.press("Alt+Digit6")                       # face chip (6th): reopens the minimised pane

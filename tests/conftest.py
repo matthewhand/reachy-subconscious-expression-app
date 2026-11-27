@@ -316,6 +316,16 @@ def _isolate_wake_mode_map(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_voice_profiles_file(monkeypatch, tmp_path):
+    """Redirect the voice-profiles JSON store into the test's tmp dir (issue #181).
+
+    Without this, a resolver call could read or write the operator's real
+    voice-profiles.json in the state dir.
+    """
+    monkeypatch.setenv("REACHY_VOICE_PROFILES_FILE", str(tmp_path / "voice-profiles.json"))
+
+
+@pytest.fixture(autouse=True)
 def _isolate_mood_state(monkeypatch, tmp_path):
     """Redirect the module-level mood singleton into the test's tmp dir.
 

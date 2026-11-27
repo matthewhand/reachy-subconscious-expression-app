@@ -686,3 +686,16 @@ button.mcard{cursor:pointer}
   .btn.reen .long{display:none}
 }
 
+
+/* ---- voice ---- */
+.voice-pane{padding:10px;gap:8px;display:flex;flex-direction:column}
+.voice-header{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}
+.voice-header .ic{width:18px;height:18px}
+.voice-controls{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
+.voice-field{display:flex;flex-direction:column;gap:4px;min-width:160px;flex:1}
+.voice-field label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.02em}
+.voice-field select{padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font-size:13px;min-height:44px}
+.voice-field select:disabled{opacity:.6;cursor:not-allowed}
+.voice-fields{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.voice-actions{display:flex;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid var(--line)}
+.voice-actions .btn{min-height:44px}

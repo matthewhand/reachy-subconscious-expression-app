@@ -43,6 +43,7 @@ from . import (
     lab,
     schedule,
     services_status,
+    voice_profiles,
     workspace,
     realtime,
     health_panel,
@@ -83,8 +84,8 @@ def register_all(app) -> None:
     llm.register(app)
     glance.register(app)
     lab.register(app)
-    schedule.register(app)
     services_status.register(app)
+    voice_profiles.register(app)
     workspace.register(app)
     realtime.register(app)
     health_panel.register(app)
