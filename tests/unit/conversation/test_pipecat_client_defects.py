@@ -772,3 +772,106 @@ def test_should_request_sleep_after_drop_writes_sleep_verb():
     assert vm.request_sleep_after_pipecat_drop(reason="connection dropped") is True
     req = lc.guardian_request_file().read_text()
     assert req.split(":", 1)[0].strip() == lc.VERB_SLEEP
+
+
+def test_emergency_close_stops_sender_without_touching_other_sender(monkeypatch):
+    import asyncio
+    from concurrent.futures import Future
+    from reachy_subconscious_expression_app.conversation import pipecat_mic_thread
+
+    client = pc.PipecatClient()
+    sender = SimpleNamespace(stop=lambda timeout=0.0: stops.append(timeout),
+                             thread_alive=lambda: False)
+    other = object()
+    stops = []
+    monkeypatch.setattr(pipecat_mic_thread, "get_active", lambda: other)
+    clears = []
+    monkeypatch.setattr(pipecat_mic_thread, "set_active", clears.append)
+    monkeypatch.setattr(client, "request_close", lambda: None)
+    peer = SimpleNamespace(close=lambda: None)
+    client._dc = peer
+    task = SimpleNamespace(done=lambda: False, get_loop=lambda: SimpleNamespace(is_running=lambda: True))
+    client._task = task
+    client._mic_sender = sender
+    scheduled = []
+
+    def fake_schedule(coro, loop):
+        scheduled.append(coro)
+        outcome = Future()
+        outcome.set_result(None)
+        return outcome
+
+    monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", fake_schedule)
+    try:
+        client.force_close_from_guardian()
+        assert stops and stops[0] <= 0.5
+        assert client._mic_sender is None
+        assert clears == []  # A different session owns the global sender.
+        assert len(scheduled) == 1
+    finally:
+        for coroutine in scheduled:
+            coroutine.close()
+
+
+def test_emergency_close_skips_replacement_session(monkeypatch):
+    import asyncio
+    from concurrent.futures import Future
+
+    client = pc.PipecatClient()
+    old = SimpleNamespace(done=lambda: False, get_loop=lambda: SimpleNamespace(is_running=lambda: True))
+    client._task = old
+    client._mic_sender = None
+    called = []
+
+    async def fake_close():
+        called.append(True)
+
+    monkeypatch.setattr(client, "close", fake_close)
+    monkeypatch.setattr(client, "request_close", lambda: None)
+    scheduled = []
+
+    def fake_schedule(coro, loop):
+        scheduled.append(coro)
+        outcome = Future()
+        outcome.set_result(None)
+        return outcome
+
+    monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", fake_schedule)
+    client.force_close_from_guardian()
+    assert len(scheduled) == 1
+    client._task = object()  # A new connection took ownership before callback.
+    asyncio.run(scheduled[0])
+    assert called == []
+
+
+def test_emergency_close_uses_one_shared_shutdown_budget(monkeypatch):
+    import asyncio
+
+    client = pc.PipecatClient()
+    budgets = []
+    sender = SimpleNamespace(
+        stop=lambda timeout: budgets.append(("sender", timeout)),
+        thread_alive=lambda: False,
+    )
+    client._mic_sender = sender
+    client._task = SimpleNamespace(
+        get_loop=lambda: SimpleNamespace(is_running=lambda: True),
+    )
+    monkeypatch.setattr(client, "request_close", lambda: None)
+    monkeypatch.setattr(
+        asyncio, "run_coroutine_threadsafe",
+        lambda coroutine, loop: (
+            scheduled.append(coroutine) or SimpleNamespace(
+                result=lambda timeout: budgets.append(("loop", timeout))
+            )
+        ),
+    )
+    scheduled = []
+    try:
+        client.force_close_from_guardian()
+        assert [kind for kind, _ in budgets] == ["sender", "loop"]
+        assert budgets[0][1] <= 0.5
+        assert 0 <= sum(value for _, value in budgets) <= 0.76
+    finally:
+        for coroutine in scheduled:
+            coroutine.close()

@@ -1424,6 +1424,58 @@ class PipecatClient:
         self._task = None
         self._set_state("closed")
 
+    async def _close_owned_task(self, task: asyncio.Task[None]) -> None:
+        # An emergency callback queued on a slow loop must not close a new chat.
+        if self._task is task:
+            await self.close()
+
+    def force_close_from_guardian(self) -> None:
+        """Bounded emergency stop for a conversation loop that failed to exit.
+
+        Stop the independent mic sender even if asyncio is unresponsive, and
+        schedule the peer close on its owning loop. A frozen loop cannot be
+        safely driven from another thread: log that failure rather than claim
+        the transport was closed. Never close a replacement session.
+        The cooperative sender stop gets at most 0.35s, and the owning loop
+        gets at most 0.4s of the shared 0.75s budget. A sender that ignores
+        its timeout cannot be forcibly terminated in Python.
+        """
+        from concurrent.futures import TimeoutError as FutureTimeout
+
+        deadline = time.monotonic() + 0.75
+        self.request_close()
+        sender = getattr(self, "_mic_sender", None)
+        if sender is not None:
+            try:
+                if _mic_thread.get_active() is sender:
+                    _mic_thread.set_active(None)
+                sender.stop(timeout=min(0.35, max(0.0, deadline - time.monotonic())))
+                if not sender.thread_alive() and self._mic_sender is sender:
+                    self._mic_sender = None
+                elif sender.thread_alive():
+                    logger.error("pipecat emergency: mic sender still alive")
+            except Exception:
+                logger.exception("pipecat emergency: mic sender stop failed")
+
+        task = self._task
+        if task is None:
+            return
+        coro = self._close_owned_task(task)
+        try:
+            loop = task.get_loop()
+            if not loop.is_running():
+                logger.error("pipecat emergency: owner event loop not running")
+                coro.close()
+                return
+            future = asyncio.run_coroutine_threadsafe(coro, loop)
+            try:
+                future.result(timeout=min(0.4, max(0.0, deadline - time.monotonic())))
+            except FutureTimeout:
+                logger.error("pipecat emergency: owner loop unresponsive; close pending")
+        except Exception:
+            coro.close()
+            logger.exception("pipecat emergency: could not schedule peer close")
+
     def request_close(self) -> None:
         self._closed = True
         self._ready = False
@@ -1901,6 +1953,13 @@ async def stop_for_conversation() -> None:
         await get_client().close()
     except Exception:
         logger.exception("pipecat client: stop failed")
+
+
+def force_close_from_guardian() -> None:
+    """Timeout-only close. Do not create a client during sleep."""
+    client = _CLIENT
+    if client is not None:
+        client.force_close_from_guardian()
 
 
 def close_from_guardian() -> None:
