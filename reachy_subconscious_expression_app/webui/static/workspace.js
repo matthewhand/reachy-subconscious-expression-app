@@ -15,9 +15,10 @@ var PANES={
  cam:{t:'Camera',s:'Camera',i:'camera',d:'Live view (starts only when you ask)'},
  ctl:{t:'Controls',s:'Controls',i:'sliders-horizontal',d:'The /glance controls: mode, toggles, head'},
  face:{t:'Ambient face',s:'Face',i:'smile',d:'The orb: state at a glance'},
- lab:{t:'Lab',s:'Lab',i:'flask-conical',d:'Experimental tools (preview)'}
+ lab:{t:'Lab',s:'Lab',i:'flask-conical',d:'Experimental tools (preview)'},
+ voice:{t:'Voice Profiles',s:'Voice',i:'mic',d:'Pipeline & model selection per mode/wake'}
 };
-var ORDER=['talk','state','score','cam','ctl','face','lab'];
+var ORDER=['talk','state','score','cam','ctl','face','lab','voice'];
 var CLS_NAME={ultrawide:'Ultrawide',desktop:'Desktop','laptop':'Laptop','tablet-landscape':'Tablet ↔','tablet-portrait':'Tablet ↕',phone:'Phone'};
 var CLS_VP={ultrawide:'≥ 2200 px',desktop:'1500–2199 px',laptop:'1100–1499 px','tablet-landscape':'700–1099 px, wide','tablet-portrait':'700–1099 px, tall',phone:'< 700 px'};
 var PRESET_NAMES={focus:'Focus',talk:'Talk',operator:'Operator',everything:'Everything',custom:'Custom'};  /* 'custom' = panes picked by hand on a tablet; not a menu preset */
@@ -101,7 +102,8 @@ function esl(n){return n==null?'':n;}
 /* ---- live data cache ---- */
 var D={state:null,transcript:[],events:[],lanes:{moves:true,sense:true,say:true,tools:false},evVer:0,
  vol:null,listening:null,chatOn:null,cam:null,dash:null,sfx:null,obj:null,wake:null,auth:true,net:true,offset:0,
- firstOk:false,seen:{},changed:{},busy:{},toast:null,camOn:false,camErr:null,camDashOpen:false};
+ firstOk:false,seen:{},changed:{},busy:{},toast:null,camOn:false,camErr:null,camDashOpen:false,
+ voiceOptions:null,voiceProfiles:null,voiceLevel:'default',voiceIdentifier:null};
 function nowS(){return Date.now()/1000+D.offset;}
 function api(path,opts){
  var u=new URL(path,location.origin);var t=Q.get('token');if(t&&!u.searchParams.has('token'))u.searchParams.set('token',t);
@@ -425,14 +427,41 @@ function bodyLab(){
  '<a class="it2" href="/health/panel">'+ic('activity','s')+'Health<span class="badge">open</span></a>'+
  '<a class="it2" href="/glance">'+ic('sliders-horizontal','s')+'Full /glance<span class="badge">open</span></a></div></div>';
 }
+function bodyVoice(){
+ return '<div class="voice-pane" data-live="voice">'+
+   '<div class="voice-header">'+
+     ic('mic')+'<b>Voice Profiles</b>'+
+     '<span class="pvw">preview</span>'+
+   '</div>'+
+   '<div class="voice-controls">'+
+     '<div class="voice-field">'+
+       '<label for="voice-level">Level</label>'+
+       '<select id="voice-level">'+
+         '<option value="default">Default</option>'+
+         '<option value="mode">Mode</option>'+
+         '<option value="wake">Wake Word</option>'+
+       '</select>'+
+     '</div>'+
+     '<div class="voice-field" id="voice-identifier-wrap" style="display:none">'+
+       '<label for="voice-identifier">Identifier</label>'+
+       '<select id="voice-identifier"></select>'+
+     '</div>'+
+   '</div>'+
+   '<div class="voice-fields" id="voice-fields"></div>'+
+   '<div class="voice-actions">'+
+     '<button class="btn" data-do="voice:save">'+ic('save','s')+'Save</button>'+
+     '<button class="btn" data-do="voice:delete">'+ic('trash-2','s')+'Delete</button>'+
+   '</div>'+
+ '</div>';
+}
 function bodyScore(head){return '<div class="score-host" data-head="'+(head||'none')+'"></div>';}
-function bodyOf(id){return {talk:bodyTalk,state:bodyState,ctl:bodyCtl,cam:bodyCam,face:bodyFace,lab:bodyLab,score:bodyScore}[id]();}
+function bodyOf(id){return {talk:bodyTalk,state:bodyState,ctl:bodyCtl,cam:bodyCam,face:bodyFace,lab:bodyLab,score:bodyScore,voice:bodyVoice}[id]();}
 function pcClass(id){return (id==='ctl'||id==='state')?'pc scroll':(id==='cam'?'':(id==='face'?'':'pc'));}
 
 /* ---- pane header ---- */
 function scoreHeadExtra(){var nn=nowNext();return '<span class="psub fill keep"><span class="sum" data-live="scoresum"><b>Now</b> '+esc(nn.now)+' <span class="nx">&nbsp;&nbsp;<b>Next</b> '+esc(nn.next)+'</span></span></span>'+
   '<div class="legend"><span><i class="p"></i>past</span><span><i class="n"></i>now</span></div><button class="btn follow mini-btn" type="button" data-follow>'+ic('crosshair','s')+'<span>Follow now</span></button>';}
-var SUB={talk:ic('ear','s')+'Voice-first · read-only',state:ic('radio','s')+'live',cam:'on request',ctl:'same as /glance',face:'orb · follows state',lab:'<span class="pvw">preview</span>'};
+var SUB={talk:ic('ear','s')+'Voice-first · read-only',state:ic('radio','s')+'live',cam:'on request',ctl:'same as /glance',face:'orb · follows state',lab:'<span class="pvw">preview</span>',voice:'<span class="pvw">preview</span>'};
 function paneEl(id,slot){
  var P=PANES[id];var maxed=S.max===id;
  var h='<section class="pane'+(maxed?' maxed':'')+'" data-p="'+id+'" data-slot="'+esl(slot||id)+'" aria-label="'+P.t+'"><header class="ph">'+((CLS==='desktop'||CLS==='ultrawide')&&id!=='score'?'<span class="grip" title="Drag to swap places" role="img" aria-label="Drag handle">'+ic('grip-vertical')+'</span>':'')+'<span class="ttl">'+ic(P.i)+P.t+'</span>';
@@ -676,6 +705,54 @@ function paintCam(){
  document.querySelectorAll('[data-live="camfoot"]').forEach(function(e){paintHTML(e,camFoot());});
  placeCamPop();
 }
+function paintVoice(){
+document.querySelectorAll('[data-live="voice"]').forEach(function(root){
+ var levelSel=root.querySelector('#voice-level');
+ var idWrap=root.querySelector('#voice-identifier-wrap');
+ var idSel=root.querySelector('#voice-identifier');
+ var fieldsBox=root.querySelector('#voice-fields');
+ if(!levelSel)return;
+ if(levelSel.value!==D.voiceLevel)levelSel.value=D.voiceLevel;
+ if(idWrap)idWrap.style.display=(D.voiceLevel==='default')?'none':'';
+ if(idSel){
+  var choices=[];
+  if(D.voiceLevel==='mode'){var modes=(D.voiceProfiles&&Object.keys(D.voiceProfiles).filter(function(k){return k.indexOf("mode:")===0;}))||[];
+    choices=modes.map(function(k){return [k.slice(5),k.slice(5)];});}
+  else if(D.voiceLevel==='wake'){var wks=(D.voiceProfiles&&Object.keys(D.voiceProfiles).filter(function(k){return k.indexOf("wake:")===0;}))||[];
+    choices=wks.map(function(k){return [k.slice(5),k.slice(5)];});}
+  if(JSON.stringify(choices)!==idSel.dataset.ch){
+   idSel.dataset.ch=JSON.stringify(choices);
+   idSel.innerHTML=choices.map(function(c){return '<option value="'+esc(c[0])+'">'+esc(c[1])+'</option>';}).join('');
+  }
+  if(choices.length&&!choices.some(function(c){return c[0]===D.voiceIdentifier;}))D.voiceIdentifier=choices[0][0];
+  if(idSel.value!==(D.voiceIdentifier||''))idSel.value=D.voiceIdentifier||'';
+ }
+ if(fieldsBox){
+  var fields=['pipeline','stt','llm','llm_fallback','tts','diarizer','persona'];
+  var cur_values={};
+  var resolved=(D.voiceProfiles&&D.voiceProfiles[D.voiceLevel+':'+(D.voiceLevel==='default'?'':(D.voiceIdentifier||''))])||null;
+  fields.forEach(function(f){
+   var opts=(D.voiceOptions&&D.voiceOptions[f])||[];
+   var cur=resolved?((resolved.profile&&resolved.profile[f])||''):'';
+   cur_values[f]=cur;
+   var src=resolved?(resolved.sources&&resolved.sources[f])||'':'';
+   var miss=resolved&&resolved.missing&&resolved.missing[f];
+   var html='<div class="voice-field">'+
+     '<label for="voice-f-'+f+'">'+esc(f)+(src==='env'?' <span class="badge">env</span>':'')+(miss?' <span class="badge warn">stale: '+esc(miss)+'</span>':'')+'</label>'+
+     '<select id="voice-f-'+f+'" data-vf="'+f+'">'+
+      '<option value="">— inherit —</option>'+
+      opts.map(function(o){return '<option value="'+esc(o.id)+'"'+(o.allowed===false?' disabled':'')+'>'+esc(o.label)+(o.egress&&o.egress!=='device'?' · '+esc(o.egress):'')+(o.health&&o.health!=='ok'?' ('+esc(o.health)+')':'')+'</option>';}).join('')+
+     '</select></div>';
+   fieldsBox.insertAdjacentHTML('beforeend',html);
+  });
+  fields.forEach(function(f){
+   var sel=fieldsBox.querySelector('#voice-f-'+f);
+   if(sel)sel.value=cur_values[f];
+  });
+ }
+});
+}
+
 function paintAll(){
  document.querySelectorAll('[data-live="status"]').forEach(function(e){paintHTML(e,statusHTML());});
  document.querySelectorAll('[data-live="estop"]').forEach(function(e){paintHTML(e,estopHTML());});
@@ -686,7 +763,7 @@ function paintAll(){
  document.querySelectorAll('[data-live="mini"]').forEach(function(e){paintHTML(e,miniHTML());});
  document.querySelectorAll('[data-live="agenda"]').forEach(function(e){paintHTML(e,agendaHTML());});
  document.querySelectorAll('[data-live="scoresum"]').forEach(function(e){var nn=nowNext();paintHTML(e,'<b>Now</b> '+esc(nn.now)+' <span class="nx">&nbsp;&nbsp;<b>Next</b> '+esc(nn.next)+'</span>');});
- paintCam();
+ paintCam();paintVoice();
  SCORE=buildScore();D.evVer++;
  document.querySelectorAll('.pb[data-body="score"]').forEach(function(pb){fitScore(pb);});
 }
@@ -712,6 +789,10 @@ function pollOnce(){
   jget('/config/guard_express').then(function(j){D.obj=!!(j.value&&j.value.enabled);}),
   jget('/wake_words/armed').then(function(j){D.wake=j;})
  ]);
+ jobs.push(
+  jget('/voice_profiles').then(function(j){D.voiceProfiles=j;}),
+  jget('/voice_profiles/options').then(function(j){D.voiceOptions=j.options||{};})
+ );
  return Promise.all(jobs.map(function(p){return p.catch(function(e){if(e&&e.message!=='auth'){if(String(e.message)==='Failed to fetch')D.net=false;}});})).then(function(){paintAll();});
 }
 var POLL_T=null;
@@ -726,6 +807,16 @@ function postReq(path,o){o=o||{};var opts={method:o.method||'POST'};
 function doWake(chat,pad){
  var pre=(G().guard_mode_engaged||modeInfo().k==='guard')?postReq('/guard/exit'):Promise.resolve();
  return pre.then(function(){return postReq('/wake',{form:{conversation:chat,reason:'workspace',pad_view:pad}});});
+}
+function saveVoice(){
+ var body={};
+ document.querySelectorAll('[data-vf]').forEach(function(sel){body[sel.dataset.vf]=sel.value;});
+ var level=D.voiceLevel;var ident=(D.voiceLevel==='default')?'default':(D.voiceIdentifier||'');
+ return postReq('/voice_profiles/'+level+'/'+encodeURIComponent(ident),{method:'PUT',json:body});
+}
+function deleteVoice(){
+ var level=D.voiceLevel;var ident=(D.voiceLevel==='default')?'default':(D.voiceIdentifier||'');
+ return postReq('/voice_profiles/'+level+'/'+encodeURIComponent(ident),{method:'DELETE'});
 }
 function runCmd(cmd){
  var p,msg;
@@ -747,6 +838,8 @@ function runCmd(cmd){
   case 'rt:disarm':p=postReq('/realtime/disarm');msg='OpenAI test cancelled';break;
   case 'estop':p=postReq('/control/terminate_motors');msg='E-stop requested';break;
   case 'reenable':p=postReq('/control/enable_motors');msg='Re-enable requested';break;
+  case 'voice:save':p=saveVoice();msg='Voice profile saved';break;
+  case 'voice:delete':p=deleteVoice();msg='Voice profile reset';break;
   default:return;
  }
  if(D.busy[cmd])return;D.busy[cmd]=1;paintAll();
