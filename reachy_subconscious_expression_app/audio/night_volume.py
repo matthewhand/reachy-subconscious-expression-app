@@ -38,7 +38,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -141,8 +141,34 @@ def config() -> dict:
     quiet_raw = _pick("quiet_notifications", ENV_QUIET_NOTIF,
                       "1" if DEFAULT_QUIET_NOTIF else "0")
     quiet_notifications = str(quiet_raw).strip().lower() not in ("0", "false", "no", "off")
-    return {"enabled": enabled, "start": start, "end": end, "volume_pct": pct,
-            "quiet_notifications": quiet_notifications}
+    cfg = {"enabled": enabled, "start": start, "end": end, "volume_pct": pct,
+           "quiet_notifications": quiet_notifications}
+    # No override means legacy daily behaviour, including the old API shape.
+    sunday = file_cfg.get("sunday_end")
+    if sunday is not None and _same_window_shape(start, end, str(sunday)):
+        cfg["sunday_end"] = str(sunday)
+    return cfg
+
+
+def _same_window_shape(start: str, end: str, other_end: str) -> bool:
+    """Only extend Saturday night into Sunday morning, never shorten it."""
+    s, e, other = _parse_hhmm(start), _parse_hhmm(end), _parse_hhmm(other_end)
+    # Sunday morning is the end of Saturday's *overnight* quiet window.
+    # A daytime schedule does not have a Sunday-morning extension.
+    return (s is not None and e is not None and other is not None
+            and s > e and e <= other < s)
+
+
+def _effective_end(now: datetime, cfg: dict) -> str:
+    """Sunday morning belongs to Saturday night, not Sunday night."""
+    sunday = cfg.get("sunday_end")
+    if not sunday:
+        return cfg["end"]
+    s, e = _parse_hhmm(cfg["start"]), _parse_hhmm(cfg["end"])
+    now_minutes = now.hour * 60 + now.minute
+    end_day = (now + timedelta(days=1) if s is not None and e is not None
+               and s > e and now_minutes >= s else now)
+    return sunday if end_day.weekday() == 6 else cfg["end"]
 
 
 def cap_raise(pct: int, now: datetime | None = None) -> int:
@@ -264,7 +290,8 @@ def _clear_window_flags(state: dict) -> None:
 
 def set_config(*, enabled: bool | None = None, start: str | None = None,
                end: str | None = None, volume_pct: int | None = None,
-               quiet_notifications: bool | None = None) -> dict:
+               quiet_notifications: bool | None = None,
+               sunday_end: str | None = None) -> dict:
     """WebUI write path: merge the given fields into the file override.
 
     Validates HH:MM and clamps pct; raises ValueError on malformed times so
@@ -282,6 +309,18 @@ def set_config(*, enabled: bool | None = None, start: str | None = None,
         if _parse_hhmm(end) is None:
             raise ValueError(f"end must be HH:MM, got {end!r}")
         d["end"] = end
+    if sunday_end is not None:
+        if sunday_end == "":
+            d.pop("sunday_end", None)
+        else:
+            if _parse_hhmm(sunday_end) is None:
+                raise ValueError(f"sunday_end must be HH:MM, got {sunday_end!r}")
+            d["sunday_end"] = sunday_end
+    new_start = d.get("start") or config()["start"]
+    new_end = d.get("end") or config()["end"]
+    if d.get("sunday_end") and not _same_window_shape(
+            str(new_start), str(new_end), str(d["sunday_end"])):
+        raise ValueError("sunday_end must extend an overnight window without reaching the next start")
     if volume_pct is not None:
         d["volume_pct"] = max(0, min(100, int(volume_pct)))
     _write_state_file(d)
@@ -293,7 +332,7 @@ def status(now: datetime | None = None) -> dict:
     cfg = config()
     t = now or datetime.now()
     minutes = t.hour * 60 + t.minute
-    night = cfg["enabled"] and is_night(minutes, cfg["start"], cfg["end"])
+    night = cfg["enabled"] and is_night(minutes, cfg["start"], _effective_end(t, cfg))
     persisted = _read_state_file()
     return {
         **cfg,
@@ -383,7 +422,7 @@ class NightVolumeScheduler:
             return "disabled"
         t = now or datetime.now()
         minutes = t.hour * 60 + t.minute
-        night = is_night(minutes, cfg["start"], cfg["end"])
+        night = is_night(minutes, cfg["start"], _effective_end(t, cfg))
         applied = state.get("applied_phase")
 
         # Notification hold: while in the night phase, open a quiet window
@@ -547,7 +586,7 @@ class NightVolumeScheduler:
         """
         if not cfg.get("quiet_notifications") or self.quiet_fn is None:
             return
-        secs = self._seconds_until_end(now, cfg["end"])
+        secs = self._seconds_until_end(now, _effective_end(now, cfg))
         implied_until = now.timestamp() + secs
         last = self._last_quiet_until
         if last is not None and abs(implied_until - last) <= QUIET_DEADLINE_SLOP_S:
@@ -563,11 +602,16 @@ class NightVolumeScheduler:
         end_min = _parse_hhmm(end)
         if end_min is None:
             return 0.0
-        now_min = now.hour * 60 + now.minute
-        delta_min = end_min - now_min
-        if delta_min <= 0:
-            delta_min += 24 * 60
-        return delta_min * 60.0
+        # Compare real instants instead of wall-clock minutes: overnight
+        # windows can cross a DST transition (13 wall hours may be 12 or 14
+        # elapsed hours). For naive now, timestamp() uses the OS local TZ.
+        # For aware now, it uses that timezone's transition rules.
+        end_time = now.replace(hour=end_min // 60, minute=end_min % 60,
+                               second=0, microsecond=0)
+        now_epoch = now.timestamp()
+        if end_time.timestamp() <= now_epoch:
+            end_time += timedelta(days=1)
+        return max(0.0, end_time.timestamp() - now_epoch)
 
     # ---- thread plumbing ---------------------------------------------------
 

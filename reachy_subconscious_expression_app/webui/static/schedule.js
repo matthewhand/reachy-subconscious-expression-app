@@ -72,6 +72,8 @@
   // ---- live night-volume sync -------------------------------------------
   var liveNv = null;
   var liveLoaded = false;
+  var sundayInput = document.getElementById('rh-sunday-end');
+  function sundayValue() { return sundayInput ? String(sundayInput.value || '') : ''; }
   function parseHHMM(text) {
     var p = String(text || '').split(':');
     var h = parseInt(p[0], 10), m = parseInt(p[1], 10);
@@ -87,7 +89,9 @@
   function applyLiveWindow(j) {
     liveNv = { enabled: !!j.enabled,
                start: String(j.start || ''), end: String(j.end || ''),
+               sunday_end: String(j.sunday_end || ''),
                volume_pct: typeof j.volume_pct === 'number' ? j.volume_pct : 20 };
+    if (sundayInput) sundayInput.value = liveNv.sunday_end;
     if (liveNv.enabled && liveNv.start && liveNv.end) {
       var segs = windowToSegs(liveNv.start, liveNv.end);
       var norm = normalize({ sleep: segs });
@@ -115,7 +119,8 @@
     var cur = curWindow();
     var same = (!cur && !liveNv.enabled) ||
       (cur && liveNv.enabled &&
-       cur.start === liveNv.start && cur.end === liveNv.end);
+       cur.start === liveNv.start && cur.end === liveNv.end &&
+       sundayValue() === (liveNv.sunday_end || ''));
     setSync(same ? 'synced · live' : 'edited — not applied',
             same ? 'var(--ok)' : 'var(--warn)');
     if (!same) clearAppliedMsg();
@@ -143,6 +148,7 @@
       syncChip();
     });
   }
+  if (sundayInput) sundayInput.addEventListener('input', syncChip);
   document.getElementById('rh-apply').addEventListener('click', function () {
     var btn = this, msgEl = document.getElementById('rh-apply-msg');
     btn.disabled = true;
@@ -152,6 +158,7 @@
     var body = win
       ? { enabled: true, start: win.start, end: win.end }
       : { enabled: false };
+    body.sunday_end = sundayValue();
     apiFetch('/night_volume', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -164,10 +171,12 @@
         liveNv.enabled = !!body.enabled;
         liveNv.start = String(body.start || '');
         liveNv.end = String(body.end || '');
+        liveNv.sunday_end = body.sunday_end;
       } else {
         liveNv = { enabled: !!body.enabled,
                    start: String(body.start || ''),
-                   end: String(body.end || '') };
+                   end: String(body.end || ''),
+                   sunday_end: body.sunday_end };
       }
       msgEl.textContent = 'applied ✓ — scheduler picks it up within a minute';
       msgEl.style.color = 'var(--ok)';
