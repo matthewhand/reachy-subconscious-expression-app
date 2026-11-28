@@ -162,6 +162,14 @@ EPHEMERAL_PATHS: dict[str, dict[str, Any]] = {
         "purpose": "Last activity / announce chip (unix-ts + message)",
         "ephemeral": True,
     },
+    "rover_gate": {
+        "default": "/tmp/reachy-rover-gate.json",
+        "env": "REACHY_ROVER_GATE_FILE",
+        "writer": "rover.gate CLI (a human at a terminal; never a model tool)",
+        "reader": "rover.tools (status, consume_move, disarm)",
+        "purpose": "Rover motion gate grant: short window + small move budget (absent = disarmed)",
+        "ephemeral": True,
+    },
     "own_speech": {
         "default": "/tmp/reachy-own-speech-until",
         "env": "REACHY_OWN_SPEECH_FILE",
