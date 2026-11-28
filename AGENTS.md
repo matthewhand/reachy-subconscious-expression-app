@@ -1,22 +1,35 @@
-# Working on this repository
+# Notes for agents working on this repo
 
-- Use a short-lived branch in a temporary worktree outside the shared checkout. Refresh from `origin/master` before testing and merging. Never discard someone else's edits, stash, or unique commits.
-- Keep code and evidence private. Do not commit credentials, private addresses, device paths, captures, or recovery archives.
-- Develop off-robot with synthetic inputs and mocked subprocesses, transports, and device calls. Use `core/ephemeral_paths.py` and `core/state_paths.py` for state paths; tests must not touch live state. No motion, live mic/camera, service restarts, deployment, or metered calls for source verification.
+Keep this short. Details live in `docs/` and `DEVELOPER.md`.
 
-## Local gate (Python 3.12)
+## Rules that always apply
 
-```sh
-python3.12 -m venv .venv
-. .venv/bin/activate
-python -m pip install '.[dev,mcp]' -r requirements-dev.txt huggingface_hub
-python -m playwright install chromium
-python -m ruff check reachy_subconscious_expression_app
-python -m pytest tests --tb=line -q --continue-on-collection-errors
-```
+- Private repo only. No secrets, LAN addresses or device home paths in commits, issues, PRs or screenshots.
+- One REQ issue (Intent / Success / Constraints / Owner) before each PR or epic; commit small, on `feat/wave-to-chat`.
+- Never touch the user's own checkout. Never wake the robot, play audio or record the room mic to test something.
+- Tests must not read or write the real state dir (`tests/conftest.py` redirects it).
 
-Match `.github/workflows/off-robot.yml` by checking the installed `reachy_mini_apps` entry point with `python -I`. Report failures and dependency-gated skips separately; offline evidence is not SDK, hardware, or publication acceptance. See [DEVELOPER.md](DEVELOPER.md) for component and state conventions.
+## Web UI test standard (issue #68)
 
-## WebUI
+Every UI change checked at these viewports, in a real headless browser:
 
-Start with [the mocked demo](docs/DEMO.md), not the live server. Keep previews and unavailable data labeled, preserve authentication and the e-stop affordance, and never send an action merely by opening a page. For UI changes use `tests/webui/` on phone, tablet, desktop and ultrawide layouts, including light/dark, keyboard and touch where applicable. Verify 44 px touch targets, visible e-stop, no horizontal overflow and no unexpected console errors. Real-device acceptance is separate; see [UAT](docs/UAT_PLAN.md).
+| Device class | Viewport |
+|---|---|
+| Phone | 320x537 (Galaxy S10e), 360x800, 390x844 |
+| Tablet portrait | 768x1024 |
+| Tablet landscape | 1024x768 |
+| Laptop (tightest) | 1280x720 |
+| Desktop | 1920x1080 |
+| Ultrawide | 2560x1080 |
+
+Per viewport: no console errors, no horizontal overflow, E-STOP on screen, main controls reachable.
+Screenshots: dark theme + one light shot. Mask camera area; keep LAN/tokens/paths out.
+Reference test: `tests/webui/test_workspace_ui_68.py` (run with `PYTHONPATH=<playwright install> pytest`).
+Issue #69: phone tap targets ≥44px; real touch events (CDP `Input.dispatchTouchEvent`);
+no non-GET requests on page load (`test_workspace_phone_69.py`).
+
+## Offline-only policy
+
+- No robot motion/audio/mic access in tests or CI.
+- No HAOS restarts, dashboard edits, or package installs.
+- Hardware acceptance gates are owner-only decisions.

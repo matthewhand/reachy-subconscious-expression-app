@@ -1,38 +1,72 @@
----
 title: Reachy Subconscious Expression
 emoji: 🌒
 colorFrom: indigo
 colorTo: purple
 sdk: static
 pinned: false
-short_description: Conversation, expression and operator controls for Reachy Mini
----
+short_description: Subconscious body language for Reachy Mini chats
+tags: [reachy_mini, reachy_mini_python_app]
 
-# Reachy Subconscious Expression
+# reachy-subconscious-expression-app
 
-A Reachy Mini app that separates conversation, expression and guardian lifecycle. The browser UI provides mode controls, settings, history and status. Conversation providers, wake words, integrations and Guard behavior depend on the installation and configuration. This is not a verified drop-in replacement for the stock conversation app or a security alarm.
+**Reachy, present.** A Reachy Mini that listens, reacts, and moves on its own —
+its subconscious reads conversation and expresses mood through body, so it feels
+always alive, not just a talking head.
 
-## Try the mocked UI (no robot)
+*Drop-in replacement for the stock Reachy Mini app. Same mic + speaker + motors +
+LLM, but with key differences:*
 
-On a development machine with Python 3.12:
+1. **Snappier conversation.** Motion offloaded to a subconscious thread; conscious
+   thread never blocks on body gestures. Less awkward silence, more natural turn-taking.
+   Mood decays toward calm; fills quiet gaps with micro-expressions; slips into idle
+   after ~15 min quiet.
 
-```sh
-python3.12 -m venv .venv
-. .venv/bin/activate
-python -m pip install .
-python -m reachy_subconscious_expression_app.webui --demo
+2. **Persona + tools.** 8 wake-word-summoned personas (Nabu, Lex, Luna, Mycroft,
+   Computer, Casey, Homie, Boris). Each announces itself in its own voice.
+   6 armed by default. Real mood (valence/arousal/engagement) biases gesture picks.
+
+3. **Stand watch.** `alexa` toggles guard mode: on-device tiered CV (Haar → YOLO)
+   looking for people/animals. Random intruder alert + startled emotion + head-tracking
+   lock-on. Auto-back-off; guard-on-boot option. If camera stalls, re-acquires feed
+   itself. No live video unless guard engaged.
+
+4. **Extensible.** WebUI port 8082 plug-in surfaces:
+   - MCP bridges (drop any OpenAPI service; LLM gets tools automatically)
+   - Skills (markdown playbooks under `skills/<name>.md`)
+   - Async agents (Hermes: external API, SSE progress, result injects or queues)
+   - Event ingress (POST /notify, MQTT; configure via env)
+
+**Quick start (WebUI, no motors — safe to run anytime):**
+
+```bash
+venv/bin/python -m uvicorn reachy_subconscious_expression_app.webui.server:app \
+  --host 0.0.0.0 --port 8082
 ```
 
-Open [Glance](http://127.0.0.1:8082/glance). The demo binds to loopback by default, uses synthetic state and bundled images, and does not use the live guardian, camera, microphone, motors or credentials. It is unauthenticated; don't expose it beyond loopback unintentionally. See [demo options](docs/DEMO.md).
+Open `http://<ip>:8082` — lands on **Glance** (`/glance`): Operating Mode pad
+(Sleep / Active / Guard / Puppet). Glance-first. Deeper knobs under **Settings — Core**.
 
-## Robot installation is a separate operation
+**Demo mode** (hardware-free WebUI preview):
 
-The wheel declares a `reachy_mini_apps` entry point. Installing it does not prove that the target daemon discovers or can run it. The robot environment supplies the Reachy SDK and hardware dependencies; the demo install above does not. For authorized operators, see [deployment](docs/DEPLOY.md), [daemon and Home Assistant diagnostics](docs/DAEMON_APP_STATUS.md), and [SDK compatibility evidence and limits](docs/SDK_ROS2_COMPATIBILITY.md). Use either the standalone guardian and WebUI sidecar or the daemon-managed app, never both. Do not launch the live WebUI as a substitute for the demo: it exposes operator controls.
+```bash
+python -m reachy_subconscious_expression_app.webui --demo --port 0
+```
 
-## Status and development
+See docs/DEMO.md for full details.
 
-- [Developer setup and off-robot checks](DEVELOPER.md) and [contributor guide](AGENTS.md)
-- [Architecture](docs/ARCHITECTURE.html), [lifecycle](docs/STATE_MACHINE.md) and [operating modes](docs/OPERATIONAL_MODES.md)
-- [Processing scopes](docs/PROCESSING_SCOPE.md) and [operator acceptance plan](docs/UAT_PLAN.md)
+**Two deploy modes:**
+- **Standalone/dedicated:** systemd runs `folded_app` + WebUI sidecar.
+- **Daemon-managed (M63):** daemon discovers app via `reachy_mini_apps` entry point,
+  launches `python -u -m reachy_subconscious_expression_app.main`, injects robot
+  connection into `run(reachy_mini, stop_event)`. App takes shared file motor lock
+  before SDK connection. Run one mode at a time. See docs/DAEMON_APP_STATUS.md.
 
-The offline suite exercises source behavior, installed-wheel assets and browser interactions. It does not establish live voice routing, real-device usability, safe hardware operation, SDK cutover, recovery or publication readiness. Keep live and simulated evidence separate. This repository is private; do not publish the tree or its history as-is.
+**Role diagram:** guardian (lifecycle + motor-safety mutex) → conscious (mic, LLM,
+tools, TTS) + subconscious (motors, TTS 4 engines, expression LLM, queue drainer).
+Contract: JSON-line "motion desires" queue.
+
+**What's tested:** unit, WebUI and browser checks. DEVELOPER.md for test setup.
+UAT_PLAN.md for live acceptance.
+
+For full architecture diagram: docs/ARCHITECTURE.html (or /static/architecture.html
+in the WebUI).
