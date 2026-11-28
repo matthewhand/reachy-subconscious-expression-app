@@ -115,10 +115,16 @@
       window.addEventListener('focus', this._onFreshness);
     },
     inSection(id) { return this.settings.filter(s => s.section === id); },
+    isOff(s, f) {
+      if (f.disabled_reason) return true;
+      if (f.enabled_by && !s.value[f.enabled_by]) return true;
+      if (f.enabled_when) return Object.entries(f.enabled_when).some(([k, v]) => s.value[k] !== v);
+      return false;
+    },
     async save(s) {
       s._busy = true; s._msg = '';
       const body = {};
-      s.fields.forEach(f => { if (!(f.enabled_by && !s.value[f.enabled_by])) body[f.name] = s.value[f.name]; });
+      s.fields.forEach(f => { if (!this.isOff(s, f)) body[f.name] = s.value[f.name]; });
       try {
         const r = await reachyFetch('/config/' + s.key, {
           method: 'PUT', headers: { 'Content-Type': 'application/json' },
@@ -175,27 +181,29 @@
               <div>
                 <label x-show="f.type === 'bool'"
                        style="display:inline-flex;align-items:center;gap:6px;font-size:13px"
-                       :style="(f.enabled_by && !s.value[f.enabled_by]) ? 'opacity:0.5' : ''">
+                       :style="isOff(s, f) ? 'opacity:0.5' : ''">
                   <input type="checkbox" x-model="s.value[f.name]"
                          @change="s.auto_save && save(s)"
-                         :disabled="f.enabled_by && !s.value[f.enabled_by]"
+                         :disabled="isOff(s, f)"
                          :data-testid="s.key + '-' + f.name">
                   <span x-text="f.label"></span>
                 </label>
                 <label x-show="f.type === 'number'"
                        style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)"
-                       :style="(f.enabled_by && !s.value[f.enabled_by]) ? 'opacity:0.5' : ''">
+                       :style="isOff(s, f) ? 'opacity:0.5' : ''">
                   <span x-text="f.label"></span>
                   <input type="number" class="setting-control setting-control--narrow"
                          :min="f.min" :max="f.max" :step="f.step || 1"
                          x-model.number="s.value[f.name]"
-                         :disabled="f.enabled_by && !s.value[f.enabled_by]"
+                         :disabled="isOff(s, f)"
                          :data-testid="s.key + '-' + f.name">
                 </label>
                 <label x-show="f.type === 'choice'"
-                       style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)">
+                       style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)"
+                       :style="isOff(s, f) ? 'opacity:0.5' : ''">
                   <span x-text="f.label"></span>
                   <select class="setting-control" x-model="s.value[f.name]"
+                          :disabled="isOff(s, f)"
                           @change="s.auto_save && save(s)"
                           :data-testid="s.key + '-' + f.name">
                     <template x-for="o in (f.options || [])" :key="o">
@@ -203,6 +211,26 @@
                     </template>
                   </select>
                 </label>
+                <label x-show="f.type === 'text'"
+                       style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)"
+                       :style="isOff(s, f) ? 'opacity:0.5' : ''">
+                  <span x-text="f.label"></span>
+                  <template x-if="f.multiline">
+                    <textarea class="setting-control" rows="3" x-model="s.value[f.name]"
+                              :maxlength="f.max_length" :placeholder="f.placeholder || ''"
+                              :disabled="isOff(s, f)"
+                              :data-testid="s.key + '-' + f.name"></textarea>
+                  </template>
+                  <template x-if="!f.multiline">
+                    <input type="text" class="setting-control" x-model="s.value[f.name]"
+                           :maxlength="f.max_length" :placeholder="f.placeholder || ''"
+                           :disabled="isOff(s, f)"
+                           :data-testid="s.key + '-' + f.name">
+                  </template>
+                </label>
+                <span x-show="f.disabled_reason" class="muted" style="font-size:11px;margin-left:6px"
+                      x-text="'Unavailable: ' + (f.disabled_reason || '')"
+                      :data-testid="s.key + '-' + f.name + '-reason'"></span>
                 <fieldset x-show="f.type === 'radio'" class="setting-radios"
                           :data-testid="s.key + '-radios'">
                   <legend x-text="f.label || s.label"></legend>

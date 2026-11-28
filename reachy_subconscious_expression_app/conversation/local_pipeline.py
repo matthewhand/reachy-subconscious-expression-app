@@ -1015,6 +1015,11 @@ class LocalPipelineHandler(ConversationHandler):
             await pipecat_client.stop_for_conversation()
         except Exception:
             logger.debug("pipecat client stop failed", exc_info=True)
+        try:
+            from . import haru_client
+            await haru_client.stop_for_conversation()
+        except Exception:
+            logger.debug("haru client stop failed", exc_info=True)
         pump = getattr(self, "_pipecat_pump_task", None)
         if pump is not None and not pump.done():
             pump.cancel()
@@ -1132,9 +1137,13 @@ class LocalPipelineHandler(ConversationHandler):
                 pass
             try:
                 session = getattr(self, "_voice_session", None)
-                if session is not None and getattr(session, "path", None) == "pipecat":
+                spath = getattr(session, "path", None) if session is not None else None
+                if spath == "pipecat":
                     from . import pipecat_client
                     pipecat_client.feed(chunk_bytes)
+                elif spath == "haru":
+                    from . import haru_client
+                    haru_client.feed(chunk_bytes, mute=self._haru_echo_muted())
             except Exception:
                 pass
 
@@ -1235,7 +1244,7 @@ class LocalPipelineHandler(ConversationHandler):
         path = getattr(session, "path", None)
         if getattr(session, "fail_closed", False) or path == "pipecat_unavailable":
             return "skip"
-        if path == "pipecat":
+        if path in ("pipecat", "haru"):
             return "motion"
         return "full"
 
@@ -1731,6 +1740,38 @@ class LocalPipelineHandler(ConversationHandler):
         # Do not block recovery on TTS. The ERROR log + sleep verb is
         # the contract; PIPECAT_DROP_LINE is for an opt-in speaker.
 
+    def _haru_echo_muted(self) -> bool:
+        """Send silence to Haru while Reachy's speaker plays its reply.
+
+        Haru is full duplex and hears whatever the mic hears; without
+        headphones it would answer itself. ``REACHY_HARU_ECHO_GATE=0`` turns
+        this off (barge-in over Haru's speech then works, with echo).
+        """
+        if (os.environ.get("REACHY_HARU_ECHO_GATE") or "1").strip().lower() in ("0", "false", "off", "no"):
+            return False
+        try:
+            return float(getattr(self, "_tts_play_until", 0.0) or 0.0) > self._now()
+        except Exception:
+            return False
+
+    async def _abandon_dead_haru(self, reason: str) -> None:
+        from . import voice_mode
+        logger.error("haru connection dropped — leaving chat via sleep (%s)", reason)
+        self._voice_session = voice_mode.unavailable_haru_session(reason)
+        try:
+            voice_mode.request_sleep_after_pipecat_drop(reason=reason)
+        except Exception:
+            logger.exception("haru drop: sleep request failed")
+
+    def _remote_backend(self):
+        """``(client module, session path, abandon coroutine fn)`` for the live path."""
+        session = getattr(self, "_voice_session", None)
+        if session is not None and getattr(session, "path", None) == "haru":
+            from . import haru_client
+            return haru_client, "haru", self._abandon_dead_haru
+        from . import pipecat_client
+        return pipecat_client, "pipecat", self._abandon_dead_pipecat
+
     async def _pump_pipecat_playback(self) -> None:
         try:
             await self._pump_pipecat_playback_loop()
@@ -1741,7 +1782,7 @@ class LocalPipelineHandler(ConversationHandler):
 
     async def _pump_pipecat_playback_loop(self) -> None:
         try:
-            from . import pipecat_client
+            pipecat_client, remote_path, abandon = self._remote_backend()
             client = pipecat_client.get_client()
         except Exception:
             return
@@ -1752,7 +1793,7 @@ class LocalPipelineHandler(ConversationHandler):
         max_drops = _pipecat_max_drops_per_chat()
         while self._running:
             session = getattr(self, "_voice_session", None)
-            if session is None or getattr(session, "path", None) != "pipecat":
+            if session is None or getattr(session, "path", None) != remote_path:
                 break
             self._touch_voice_path()
             if not client.ready:
@@ -1782,7 +1823,7 @@ class LocalPipelineHandler(ConversationHandler):
                         "giving up and sleeping",
                         drops, max_drops,
                     )
-                    await self._abandon_dead_pipecat("pipecat connection keeps dropping")
+                    await abandon(f"{remote_path} connection keeps dropping")
                     break
                 recovered = False
                 reconnect = getattr(client, "reconnect_after_drop", None)
@@ -1799,7 +1840,7 @@ class LocalPipelineHandler(ConversationHandler):
                         drops, max_drops,
                     )
                     continue
-                await self._abandon_dead_pipecat("pipecat connection dropped")
+                await abandon(f"{remote_path} connection dropped")
                 break
             item = await client.take_remote_pcm(timeout=0.1)
             if item is None:
@@ -1880,6 +1921,28 @@ class LocalPipelineHandler(ConversationHandler):
                 )
                 await self._speak_voice_fallback_once()
             return
+        if session.path == "haru":
+            from . import haru_client
+            from . import voice_mode
+            try:
+                await haru_client.start_for_conversation()
+                ready = await haru_client.wait_until_ready()
+            except Exception:
+                logger.exception("haru start failed")
+                ready = False
+            if not ready:
+                err = ""
+                try:
+                    err = haru_client.get_client().last_error or ""
+                except Exception:
+                    pass
+                self._voice_session = voice_mode.unavailable_haru_session(
+                    f"haru start did not become ready ({err or 'no reply'})",
+                )
+            else:
+                self._touch_voice_path(force=True)
+                self._start_pipecat_pump()
+            return
         self._touch_voice_path(force=True)
         if session.speak:
             await self._speak_voice_fallback_once()
@@ -1898,7 +1961,7 @@ class LocalPipelineHandler(ConversationHandler):
                     await self._speak_unavailable_line(line)
                 return
             if session is not None and getattr(session, "path", None) in (
-                "pipecat", "pipecat_unavailable",
+                "pipecat", "pipecat_unavailable", "haru", "haru_unavailable",
             ):
                 return
             if session is not None and session.speak:

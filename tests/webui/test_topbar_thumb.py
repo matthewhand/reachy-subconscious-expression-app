@@ -143,7 +143,8 @@ def test_settings_template_disables_enabled_by_bools(client):
     """The settings.html generic renderer must carry the bool enabled_by
     grey-out (added for M94's prefer_cv; benefits every future setting)."""
     page = client.get("/settings").text
-    assert ":disabled=\"f.enabled_by && !s.value[f.enabled_by]\"" in page
+    assert "if (f.enabled_by && !s.value[f.enabled_by]) return true;" in page
+    assert ":disabled=\"isOff(s, f)\"" in page
 
 
 # --- 3. /guard/latest_capture route contract ---------------------------------

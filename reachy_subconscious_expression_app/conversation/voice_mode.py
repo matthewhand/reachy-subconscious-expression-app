@@ -1,4 +1,4 @@
-"""Two distinct voice paths: local (default), Pipecat fast, diarize.
+"""Voice paths: local (default), Pipecat fast, diarize, Haru speech-to-speech.
 
 Selection is the ``voice_mode`` user setting and the ``set_voice_mode``
 LLM tool (enum only). No transcript keyword matching.
@@ -23,7 +23,8 @@ SETTING_KEY = "voice_mode"
 MODE_LOCAL = "local"
 MODE_PIPECAT = "pipecat_fast"
 MODE_DIARIZE = "diarize"
-MODES = (MODE_LOCAL, MODE_PIPECAT, MODE_DIARIZE)
+MODE_HARU = "haru"
+MODES = (MODE_LOCAL, MODE_PIPECAT, MODE_DIARIZE, MODE_HARU)
 DEFAULT_MODE = MODE_LOCAL
 
 ENABLE_ENV = "REACHY_PIPECAT_ENABLED"
@@ -31,6 +32,8 @@ URL_ENV = "REACHY_PIPECAT_URL"
 TRANSPORT_ENV = "REACHY_PIPECAT_TRANSPORT"
 DIARIZER_ENV = "REACHY_DIARIZER"
 FALLBACK_ENV = "REACHY_PIPECAT_FALLBACK"
+HARU_ENABLE_ENV = "REACHY_HARU_ENABLED"
+HARU_URL_ENV = "REACHY_HARU_URL"
 
 TRANSPORT_SMALLWEBRTC = "smallwebrtc"
 TRANSPORT_WEBSOCKET = "websocket_protobuf"
@@ -49,6 +52,8 @@ PATH_PIPECAT = "pipecat"
 PATH_DIARIZE = "diarize"
 PATH_BLOCKED = "blocked"
 PATH_PIPECAT_UNAVAILABLE = "pipecat_unavailable"
+PATH_HARU = "haru"
+PATH_HARU_UNAVAILABLE = "haru_unavailable"
 
 PIPECAT_FALLBACK_LINE = (
     "I can't use the fast voice path right now. "
@@ -254,6 +259,40 @@ def pipecat_enabled() -> bool:
         return False
 
 
+def haru_url() -> str | None:
+    raw = _env(HARU_URL_ENV)
+    return raw or None
+
+
+def haru_enabled() -> bool:
+    """May the Haru (speech.cpp ``/v1/dialogue``) client run?
+
+    Env flag + a ``ws://`` / ``wss://`` URL + processing_scope. Haru is a
+    LAN service, so ``device`` scope blocks it like any LAN resource.
+    """
+    if not _truthy(HARU_ENABLE_ENV):
+        return False
+    url = haru_url()
+    if not url or not url.lower().startswith(("ws://", "wss://")):
+        return False
+    try:
+        from ..core.processing_scope import allows_url
+        return bool(allows_url("haru", url))
+    except Exception:
+        return False
+
+
+def unavailable_haru_session(reason: str = "haru unavailable") -> VoiceSession:
+    """Haru cannot run: fail closed (no local STT/LLM/TTS swap, no line)."""
+    log.error("voice_mode=haru unavailable — %s (not using local STT/LLM/TTS)", reason)
+    session = VoiceSession(
+        mode=MODE_HARU, path=PATH_HARU_UNAVAILABLE, speak=None,
+        fail_closed=True, log=reason,
+    )
+    record_voice_path(session.path, reason=reason)
+    return session
+
+
 def resolve_session(
     *,
     diarizer_available: bool | None = None,
@@ -290,6 +329,19 @@ def resolve_session(
         except Exception:
             reason = "pipecat unavailable"
         return unavailable_pipecat_session(reason)
+    if mode == MODE_HARU:
+        if haru_enabled():
+            session = VoiceSession(
+                mode=mode, path=PATH_HARU, speak=None, fail_closed=False,
+                log="speech.cpp dialogue",
+            )
+            record_voice_path(session.path)
+            return session
+        if not _truthy(HARU_ENABLE_ENV) or not haru_url():
+            reason = "REACHY_HARU_ENABLED / REACHY_HARU_URL unset"
+        else:
+            reason = "REACHY_HARU_URL not ws(s):// or blocked by processing_scope"
+        return unavailable_haru_session(reason)
     if mode != MODE_DIARIZE:
         return VoiceSession(
             mode=mode, path="local", speak=None, fail_closed=False,

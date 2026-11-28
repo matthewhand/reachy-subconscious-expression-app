@@ -85,3 +85,8 @@ def test_configured_label_names_haru(monkeypatch):
     from reachy_subconscious_expression_app.core import live_contracts
     vm.set_mode("haru")
     assert live_contracts.configured_voice_path_label() == "haru (configured)"
+
+
+def test_wake_word_map_accepts_haru():
+    from reachy_subconscious_expression_app.wakewords import pipeline_map as pm
+    assert pm.parse_wakeword_voice_modes("okay_nabu:haru") == {"okay_nabu": "haru"}

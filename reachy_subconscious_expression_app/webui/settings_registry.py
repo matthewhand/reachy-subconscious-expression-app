@@ -77,6 +77,13 @@ def coerce_fields(
             if spec.max is not None and num > spec.max:
                 return None, f"{spec.name} must be <= {spec.max}"
             cleaned[spec.name] = num
+        elif spec.type == "text":
+            if raw is None:
+                raw = ""
+            if not isinstance(raw, str):
+                return None, f"{spec.name} must be text"
+            if spec.max_length is not None and len(raw) > spec.max_length:
+                return None, f"{spec.name} must be at most {spec.max_length} characters"
         elif spec.type in ("choice", "radio") and spec.options is not None:
             if raw not in spec.options:
                 return None, (
@@ -92,7 +99,7 @@ class Field:
     """A single editable field within a setting (drives the generic UI)."""
 
     name: str
-    type: str                       # "bool" | "number" | "choice" | "radio"
+    type: str                       # "bool" | "number" | "choice" | "radio" | "text"
     label: str
     min: Optional[float] = None
     max: Optional[float] = None
@@ -105,6 +112,16 @@ class Field:
     # Radio: visible labels (On-device / LAN / Cloud) and one-line help.
     option_labels: Optional[dict[str, str]] = None
     option_help: Optional[dict[str, str]] = None
+    # Greyed/disabled unless every named field holds the given value
+    # (e.g. Haru's card fields only while ``mode`` is ``haru``).
+    enabled_when: Optional[dict[str, str]] = None
+    # Always disabled; the reason is shown beside the control (a capability
+    # the selected backend does not have, such as tools on Haru).
+    disabled_reason: Optional[str] = None
+    # "text" fields: a one-line input (or a textarea when multiline).
+    max_length: Optional[int] = None
+    placeholder: Optional[str] = None
+    multiline: bool = False
 
 
 # ---- domain sections (M106) -----------------------------------------------
@@ -719,6 +736,91 @@ def _processing_scope_clear() -> bool:
     return changed
 
 
+_VOICE_MODES = ["local", "pipecat_fast", "diarize", "haru"]
+_HARU_ONLY = {"mode": "haru"}
+# Settings-card field -> haru_config key.
+_HARU_FIELDS = {
+    "haru_language": "language", "haru_name": "name", "haru_persona": "persona",
+    "haru_relationship": "relationship", "haru_situation": "situation",
+    "haru_backchannel": "backchannel", "haru_eop_bias": "eop_bias",
+    "haru_guidance_scale": "guidance_scale", "haru_temperature": "temperature",
+    "haru_speak_first": "speak_first",
+}
+
+
+def _voice_backend_fields() -> list[Field]:
+    from ..conversation import haru_config as hc
+    tools_reason = hc.CAPABILITIES["tools"]["reason"]
+    return [
+        Field("mode", "radio", "Voice backend", options=list(_VOICE_MODES),
+              option_labels={
+                  "local": "Local pipeline",
+                  "pipecat_fast": "Pipecat (LAN)",
+                  "diarize": "Speaker-aware",
+                  "haru": "Haru-4B speech-to-speech (LAN)",
+              },
+              option_help={
+                  "local": "Wake word, then speech-to-text, Reachy's LLM with tools, "
+                           "and text-to-speech (audio.cpp hub / LiteLLM aliases).",
+                  "pipecat_fast": "Pipecat voice server; Reachy's persona and tools are sent.",
+                  "diarize": "Speaker-aware transcription; stops if the diarizer is down.",
+                  "haru": "Full-duplex speech.cpp /v1/dialogue. Listens and speaks at "
+                          "once; uses the character card below. No tools.",
+              }),
+        Field("haru_language", "choice", "Haru language", options=list(hc.LANGUAGES),
+              enabled_when=_HARU_ONLY),
+        Field("haru_name", "text", "Haru name", max_length=hc.MAX_TEXT,
+              placeholder="Reachy", enabled_when=_HARU_ONLY),
+        Field("haru_persona", "text", "Haru persona (character card; empty = Reachy's persona)",
+              max_length=hc.MAX_TEXT, multiline=True, enabled_when=_HARU_ONLY),
+        Field("haru_relationship", "text", "Haru relationship", max_length=hc.MAX_TEXT,
+              enabled_when=_HARU_ONLY),
+        Field("haru_situation", "text", "Haru situation", max_length=hc.MAX_TEXT,
+              enabled_when=_HARU_ONLY),
+        Field("haru_backchannel", "choice", "Backchannels (mm-hm)",
+              options=list(hc.BACKCHANNELS), enabled_when=_HARU_ONLY),
+        Field("haru_eop_bias", "number", "Turn-taking bias (eop_bias; + speaks sooner)",
+              min=-10, max=10, step=0.5, enabled_when=_HARU_ONLY),
+        Field("haru_guidance_scale", "number", "Audio guidance (guidance_scale)",
+              min=1, max=2, step=0.1, enabled_when=_HARU_ONLY),
+        Field("haru_temperature", "number", "Text temperature",
+              min=0, max=2, step=0.05, enabled_when=_HARU_ONLY),
+        Field("haru_speak_first", "bool", "Haru speaks first", enabled_when=_HARU_ONLY),
+        Field("haru_tools", "bool", "Reachy tools", disabled_reason=tools_reason),
+    ]
+
+
+def _voice_backend_get() -> dict:
+    from ..conversation import haru_config as hc
+    from ..core import user_settings
+    mode = user_settings.get("voice_mode")
+    cfg = hc.load()
+    out: dict = {"mode": mode if mode in _VOICE_MODES else "local"}
+    for fname, key in _HARU_FIELDS.items():
+        out[fname] = cfg.get(key)
+    out["haru_tools"] = False
+    return out
+
+
+def _voice_backend_put(v: dict) -> tuple[bool, str]:
+    from ..conversation import haru_config as hc
+    from ..conversation import voice_mode as vm
+    if not isinstance(v, dict) or not v:
+        return False, "expected {mode} and/or haru_* fields"
+    mode = v.get("mode")
+    if mode is not None and mode not in _VOICE_MODES:
+        return False, "mode must be one of " + ", ".join(_VOICE_MODES)
+    changes = {key: v[fname] for fname, key in _HARU_FIELDS.items() if fname in v}
+    try:
+        if changes:
+            hc.save(changes)
+        if mode is not None:
+            vm.set_mode(mode)
+    except ValueError as exc:
+        return False, str(exc)
+    return True, ""
+
+
 REGISTRY: list[Setting] = [
     Setting(
         key="processing_scope",
@@ -743,6 +845,16 @@ REGISTRY: list[Setting] = [
         get=_processing_scope_get, put=_processing_scope_put,
         clear=_processing_scope_clear,
         tier="family", auto_save=True, section="audio",
+    ),
+    Setting(
+        key="voice_backend",
+        label="Voice backend",
+        help=("Which voice path runs after a wake word. A per-wake-word map "
+              "(Voice profiles) still wins for that wake word. Haru options "
+              "apply from the next conversation."),
+        fields=_voice_backend_fields(),
+        get=_voice_backend_get, put=_voice_backend_put,
+        tier="family", auto_save=False, section="audio",
     ),
     Setting(
         key="guard_on_boot",

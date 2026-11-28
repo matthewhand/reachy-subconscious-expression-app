@@ -23,7 +23,7 @@ tool                        what it changes
 ``set_volume_preference``   preferred speaker level (applied now + on wake)
 ``set_processing_scope``    device / lan / cloud — where speech and chat run
 ``set_think_cue``           thinking cue per processing scope
-``set_voice_mode``          local / pipecat_fast / diarize voice path
+``set_voice_mode``          local / pipecat_fast / diarize / haru voice path
 ``report_settings``         reads every setting back (read-only)
 ``sleep_quiet``             read or set the Sleep (quiet) window (issue #123)
 ``quiet_hours``             alias of ``sleep_quiet``
@@ -371,15 +371,17 @@ class SetVoiceModeTool(_Tool):
         "pipecat_fast: wake word, then the fast AI voice path. "
         "diarize: speaker-aware mode that requires the configured "
         "diarization backend; if that backend is missing Reachy says so "
-        "and will not fall back to ordinary transcription."
+        "and will not fall back to ordinary transcription. "
+        "haru: Haru-4B speech-to-speech on the LAN (no tools)."
         + _CONFIRM
     )
     parameters_schema = {"type": "object", "properties": {
         "mode": {"type": "string",
-                 "enum": ["local", "pipecat_fast", "diarize"],
+                 "enum": ["local", "pipecat_fast", "diarize", "haru"],
                  "description": (
                      "local = usual voice; pipecat_fast = fast AI path; "
-                     "diarize = speaker-aware, fail visible if down."
+                     "diarize = speaker-aware, fail visible if down; "
+                     "haru = Haru-4B speech-to-speech, no tools."
                  )}},
         "required": ["mode"]}
 
@@ -387,7 +389,7 @@ class SetVoiceModeTool(_Tool):
         raw = kw.get("mode")
         if raw in (None, ""):
             raise user_settings.SettingError(
-                "Choose local, pipecat_fast, or diarize.")
+                "Choose local, pipecat_fast, diarize, or haru.")
         from ..conversation.voice_mode import set_mode
         v = set_mode(raw)
         spoken = {
@@ -395,6 +397,8 @@ class SetVoiceModeTool(_Tool):
             "pipecat_fast": "the fast voice path after a wake word",
             "diarize": "speaker-aware mode. If diarization is unavailable "
                        "I'll say so and stop",
+            "haru": "Haru, the speech-to-speech voice. I can't use my "
+                    "tools there",
         }[v]
         return {"ok": True, "voice_mode": v,
                 "say": f"Okay, I'll use {spoken}."}

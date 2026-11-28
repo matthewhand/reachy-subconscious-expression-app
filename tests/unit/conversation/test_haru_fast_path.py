@@ -13,7 +13,7 @@ from reachy_subconscious_expression_app.conversation import haru_client as hc
 from reachy_subconscious_expression_app.conversation import voice_mode as vm
 from reachy_subconscious_expression_app.core import user_settings as us
 
-from .test_pipecat_fast_path import _stub_modules, _handler
+from test_pipecat_fast_path import _stub_modules, _handler  # noqa: E402
 
 LP = "reachy_subconscious_expression_app.conversation.local_pipeline"
 
