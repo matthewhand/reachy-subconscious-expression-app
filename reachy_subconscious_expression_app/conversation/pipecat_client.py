@@ -45,6 +45,7 @@ from . import voice_mode as vm
 from . import wake_preroll
 from . import pipecat_mic_thread as _mic_thread
 from . import opus_proc as _opus_proc
+from . import pipecat_tools as _ptools
 from .wake_preroll import WAKE_PREROLL_MAX_S
 
 logger = logging.getLogger(__name__)
@@ -198,7 +199,9 @@ async def wait_peer_connected(pc: Any, stop: asyncio.Event, timeout: float) -> b
     return peer_connection_usable(pc) is not False
 
 
-def attach_data_channel(pc: Any, *, on_open: Any | None = None) -> Any:
+def attach_data_channel(
+    pc: Any, *, on_open: Any | None = None, on_message: Any | None = None,
+) -> Any:
     """Create the Pipecat ``chat`` data channel *before* ``createOffer``.
 
     Raises ``DataChannelFailed`` if the peer cannot create the channel.
@@ -213,7 +216,7 @@ def attach_data_channel(pc: Any, *, on_open: Any | None = None) -> Any:
         raise DataChannelFailed(str(exc)) from exc
     if channel is None:
         raise DataChannelFailed("createDataChannel returned None")
-    _bind_data_channel_events(channel, on_open=on_open)
+    _bind_data_channel_events(channel, on_open=on_open, on_message=on_message)
     return channel
 
 
@@ -260,7 +263,9 @@ def note_rtvi_text(message: Any) -> None:
         pass
 
 
-def _bind_data_channel_events(channel: Any, *, on_open: Any | None = None) -> None:
+def _bind_data_channel_events(
+    channel: Any, *, on_open: Any | None = None, on_message: Any | None = None,
+) -> None:
     on = getattr(channel, "on", None)
     if on is None:
         return
@@ -285,6 +290,12 @@ def _bind_data_channel_events(channel: Any, *, on_open: Any | None = None) -> No
     def _on_message(message: Any = None, *_a: Any) -> None:
         logger.debug("pipecat client: data channel message")
         note_rtvi_text(message)
+        if on_message is not None:
+            try:
+                on_message(message)
+            except Exception:
+                logger.error("pipecat client: data channel message handler failed",
+                             exc_info=True)
 
     @channel.on("error")
     def _on_error(err: Any = None, *_a: Any) -> None:
@@ -1065,11 +1076,28 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
     return PacedPcmTrack()
 
 
-def session_options(*, voice_mode: str, persona: str = "") -> dict[str, str]:
-    body = {"voice_mode": voice_mode}
+def session_options(
+    *, voice_mode: str, persona: str = "", instructions: str = "",
+    tools: list[dict] | None = None,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {"voice_mode": voice_mode}
     if persona:
         body["persona"] = persona
+    # Issue #269: Reachy's persona and tool schemas for the server LLM.
+    if instructions:
+        body["instructions"] = _ptools.cap_utf8(instructions, _ptools.MAX_INSTRUCTION_BYTES)
+    if tools:
+        body["tools"] = list(tools)
     return body
+
+
+_TOOL_HOST: Any = None
+
+
+def set_tool_host(host: Any) -> None:
+    """Who supplies persona/tools and runs server tool calls (or ``None``)."""
+    global _TOOL_HOST
+    _TOOL_HOST = host
 
 
 READY_TIMEOUT_ENV = "REACHY_PIPECAT_READY_TIMEOUT_S"
@@ -1152,6 +1180,54 @@ class PipecatClient:
         if self._url_override:
             return self._url_override
         return vm.pipecat_url()
+
+    def _session_body(self, *, persona: str) -> dict[str, Any]:
+        host = _TOOL_HOST
+        instructions, tools = "", None
+        if host is not None:
+            try:
+                instructions = host.instructions() or ""
+            except Exception:
+                logger.warning("pipecat client: tool host instructions failed", exc_info=True)
+            try:
+                tools = host.tools() or None
+            except Exception:
+                logger.warning("pipecat client: tool host tools failed", exc_info=True)
+        return session_options(voice_mode=vm.MODE_PIPECAT, persona=persona,
+                               instructions=instructions, tools=tools)
+
+    def _on_dc_message(self, message: Any) -> None:
+        call = _ptools.parse_function_call(message)
+        if call is None:
+            return
+        try:
+            task = asyncio.get_running_loop().create_task(
+                self._run_tool_call(call), name="pipecat-tool-call",
+            )
+            self._remote_tasks.append(task)
+        except RuntimeError:
+            logger.error("pipecat client: no loop for tool call %s", call["function_name"])
+
+    async def _run_tool_call(self, call: dict) -> None:
+        name = call["function_name"]
+        host = _TOOL_HOST
+        if host is None:
+            content = json.dumps({"ok": False, "error": "no tools on this session"})
+        else:
+            logger.info("pipecat client: tool call name=%s", name)
+            try:
+                content = await host.dispatch(name, json.dumps(call.get("args") or {}))
+            except Exception as exc:
+                logger.exception("pipecat client: tool %s failed", name)
+                content = json.dumps({"ok": False, "error": type(exc).__name__})
+        channel = self._dc
+        if channel is None or getattr(channel, "readyState", "open") != "open":
+            logger.warning("pipecat client: tool %s result dropped, channel closed", name)
+            return
+        try:
+            channel.send(json.dumps(_ptools.function_call_result(call, content)))
+        except Exception:
+            logger.error("pipecat client: tool %s result send failed", name, exc_info=True)
 
     def _set_state(self, state: str) -> None:
         if state == self._state:
@@ -1721,7 +1797,7 @@ class PipecatClient:
                 persona = current_persona().id
             except Exception:
                 persona = ""
-            options = session_options(voice_mode=vm.MODE_PIPECAT, persona=persona)
+            options = self._session_body(persona=persona)
             started = await http.post(
                 urljoin(base + "/", "start"),
                 json={"transport": "webrtc", "body": options},
@@ -1795,6 +1871,7 @@ class PipecatClient:
                 self._dc = attach_data_channel(
                     pc,
                     on_open=lambda: self._start_data_channel_ping(self._dc),
+                    on_message=self._on_dc_message,
                 )
             except DataChannelFailed as exc:
                 logger.error("pipecat client: data channel failed: %s", exc)
