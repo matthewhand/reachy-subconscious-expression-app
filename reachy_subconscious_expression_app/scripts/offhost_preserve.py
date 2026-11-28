@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""Off-host preservation script for #239.
-
-Dry-run capable, configurable destination via OFFHOST_DEST env var,
-no credentials in repo, no upload operation now.
-
-Four private recovery archives on Ubuntu-Max are preserved. Originals
-remain untouched; checksums are verified against manifest; a report is
-emitted to stdout and (optionally) written to a JSON file.
-"""
+"""Verify source archive checksums for #239 without copying or modifying archives."""
 
 from __future__ import annotations
 
@@ -17,51 +9,36 @@ import json
 import logging
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-log = logging.getLogger("offhost_preserve")
-
-
-def _configure_logging() -> None:
-    """Configure logging only when script is invoked directly."""
-    if not logging.getLogger("offhost_preserve").handlers:
-        handler = logging.StreamHandler(sys.stderr)
-        handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
-        log.addHandler(handler)
-        log.setLevel(logging.INFO)
-
-
-_configure_logging()
+log = logging.getLogger(__name__)
 
 
 @dataclass
 class ArchiveEntry:
-    """One archive file with its expected checksum."""
-
     name: str
     path: Path
     expected_sha256: str
     size_bytes: int = 0
+    actual_sha256: str = ""
+    verified: bool = False
 
     def compute_sha256(self) -> str:
-        h = hashlib.sha256()
-        with self.path.open("rb") as f:
-            for chunk in iter(lambda: f.read(128 * 1024), b""):
-                h.update(chunk)
-        return h.hexdigest()
+        digest = hashlib.sha256()
+        with self.path.open("rb") as source:
+            for chunk in iter(lambda: source.read(128 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
 
     def verify(self) -> tuple[bool, str]:
-        """Return (ok, actual_sha256)."""
         actual = self.compute_sha256()
         return actual == self.expected_sha256, actual
 
 
 @dataclass
 class PreservationReport:
-    """Report produced by a dry-run or real preservation run."""
-
     archives: list[ArchiveEntry] = field(default_factory=list)
     destination: str = ""
     dry_run: bool = True
@@ -80,57 +57,22 @@ class PreservationReport:
                     "source": str(a.path),
                     "size_bytes": a.size_bytes,
                     "expected_sha256": a.expected_sha256,
-                    "actual_sha256": a.compute_sha256() if a.path.exists() else "",
-                    "verified": a.verify()[0],
+                    "actual_sha256": a.actual_sha256,
+                    "verified": a.verified,
                 }
                 for a in self.archives
             ],
         }
 
 
-# ---------------------------------------------------------------------------
-# Known archives (names and expected checksums must be filled by owner).
-# These are the four private recovery archives on Ubuntu-Max.
-# ---------------------------------------------------------------------------
-
-DEFAULT_MANIFEST: list[ArchiveEntry] = [
-    ArchiveEntry(
-        name="pipecat-terse-env",
-        path=Path("/home/matthewh/private-archives/pipecat-terse-env.tar.gz.enc"),
-        expected_sha256="OWNER_MUST_FILL",
-    ),
-    ArchiveEntry(
-        name="pipecat-terse-logs",
-        path=Path("/home/matthewh/private-archives/pipecat-terse-logs.tar.gz.enc"),
-        expected_sha256="OWNER_MUST_FILL",
-    ),
-    ArchiveEntry(
-        name="pipecat-terse-source-backup-1",
-        path=Path("/home/matthewh/private-archives/pipecat-terse-source-backup-1.tar.gz.enc"),
-        expected_sha256="OWNER_MUST_FILL",
-    ),
-    ArchiveEntry(
-        name="pipecat-terse-source-backup-2",
-        path=Path("/home/matthewh/private-archives/pipecat-terse-source-backup-2.tar.gz.enc"),
-        expected_sha256="OWNER_MUST_FILL",
-    ),
-]
-
-
-def load_manifest(manifest_path: Path | None) -> list[ArchiveEntry]:
-    """Load archive manifest from JSON file or use built-in defaults."""
-    if manifest_path and manifest_path.exists():
-        data = json.loads(manifest_path.read_text())
-        return [
-            ArchiveEntry(
-                name=e["name"],
-                path=Path(e["path"]),
-                expected_sha256=e["expected_sha256"],
-                size_bytes=e.get("size_bytes", 0),
-            )
-            for e in data.get("archives", [])
-        ]
-    return DEFAULT_MANIFEST
+def load_manifest(manifest_path: Path) -> list[ArchiveEntry]:
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("archives"), list) or not data["archives"]:
+        raise ValueError("manifest must contain a non-empty archives list")
+    return [
+        ArchiveEntry(name=e["name"], path=Path(e["path"]), expected_sha256=e["expected_sha256"])
+        for e in data["archives"]
+    ]
 
 
 def run_preservation(
@@ -139,105 +81,61 @@ def run_preservation(
     dry_run: bool,
     report_path: Path | None = None,
 ) -> PreservationReport:
-    """Verify checksums and (if not dry-run) copy to destination.
+    """Verify source checksums; a destination is only a report label."""
+    if not dry_run:
+        raise ValueError("copy is not supported; this tool verifies source archives only")
+    if not manifest:
+        raise ValueError("manifest must contain at least one archive")
 
-    The destination is an opaque string (path, s3://, gs://, etc.). This
-    script does not implement upload; the owner provides the actual copy
-    command or pipeline. We only validate checksums and produce a report.
-    """
-    report = PreservationReport(
-        archives=manifest, destination=destination, dry_run=dry_run
-    )
-
-    for entry in manifest:
-        if not entry.path.exists():
-            msg = f"missing: {entry.path}"
-            log.error(msg)
-            report.ok = False
-            report.errors.append(msg)
-            continue
-
-        entry.size_bytes = entry.path.stat().st_size
-        ok, actual = entry.verify()
-        if not ok:
-            msg = (
-                f"checksum mismatch for {entry.name}: "
-                f"expected {entry.expected_sha256[:16]}..., got {actual[:16]}..."
-            )
-            log.error(msg)
-            report.ok = False
-            report.errors.append(msg)
-        else:
-            log.info(
-                "%s: OK (%d bytes, sha256=%s...)",
-                entry.name,
-                entry.size_bytes,
-                actual[:16],
-            )
-
-        if not dry_run:
-            # In real mode the owner would invoke their chosen copy tool here.
-            # We emit a log line the owner can hook.
-            log.info("COPY %s -> %s/%s", entry.path, destination, entry.name)
-
-    if report_path:
-        report_path.write_text(json.dumps(report.to_json(), indent=2))
-        log.info("Report written to %s", report_path)
-
+    report = PreservationReport(destination=destination)
+    for source in manifest:
+        entry = replace(source, size_bytes=0, actual_sha256="", verified=False)
+        report.archives.append(entry)
+        try:
+            if not entry.path.is_file():
+                raise OSError(f"missing or not a regular file: {entry.path}")
+            entry.size_bytes = entry.path.stat().st_size
+            entry.verified, entry.actual_sha256 = entry.verify()
+            if not entry.verified:
+                report.errors.append(f"checksum mismatch for {entry.name}")
+        except OSError as exc:
+            report.errors.append(f"{entry.name}: {exc}")
+    report.ok = not report.errors
+    if report_path is not None:
+        fd = os.open(report_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            json.dump(report.to_json(), output, indent=2)
     return report
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(
-        description="Off-host preservation for #239 (dry-run by default)"
-    )
-    ap.add_argument(
-        "--manifest",
-        type=Path,
-        help="JSON manifest with archive paths and expected SHA-256 checksums",
-    )
-    ap.add_argument(
-        "--dest",
-        dest="destination",
-        default=os.environ.get("OFFHOST_DEST", ""),
-        help="Destination (path, s3://, gs://, etc.). Default: $OFFHOST_DEST",
-    )
-    ap.add_argument(
-        "--execute",
-        action="store_true",
-        help="Actually copy (default is dry-run). Requires --dest.",
-    )
-    ap.add_argument(
-        "--report",
-        type=Path,
-        help="Write JSON report to this file",
-    )
-    ap.add_argument(
-        "--verify-only",
-        action="store_true",
-        help="Only verify checksums; do not copy even with --execute",
-    )
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--manifest", type=Path, help="JSON manifest of source paths and SHA-256 checksums")
+    ap.add_argument("--dest", default=os.getenv("OFFHOST_DEST", ""), help="Optional report label only")
+    ap.add_argument("--execute", action="store_true", help="Unsupported; exits without copying")
+    ap.add_argument("--report", type=Path, help="Write a private JSON report to a new file")
+    ap.add_argument("--verify-only", action="store_true", help="Verify source checksums (default)")
     args = ap.parse_args(argv)
 
-    if args.execute and not args.destination:
-        log.error("--execute requires --dest or $OFFHOST_DEST")
+    if args.execute:
+        log.error("copy is not supported; this tool verifies source archives only")
         return 2
-
-    if not args.destination and not args.verify_only:
-        log.warning("No destination set (dry-run only); set --dest or $OFFHOST_DEST")
-
-    manifest = load_manifest(args.manifest)
-    dry_run = not args.execute or args.verify_only
-
-    report = run_preservation(manifest, args.destination, dry_run, args.report)
-
+    if args.manifest is None:
+        log.error("--manifest is required")
+        return 2
+    try:
+        manifest = load_manifest(args.manifest)
+        report = run_preservation(manifest, args.dest, dry_run=True, report_path=args.report)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        log.error("Source verification could not complete: %s", exc)
+        return 2
+    for error in report.errors:
+        log.error("%s", error)
     if report.ok:
-        log.info("Preservation %s: all archives verified", "dry-run" if dry_run else "execute")
-        return 0
-    else:
-        log.error("Preservation %s failed: %d error(s)", "dry-run" if dry_run else "execute", len(report.errors))
-        return 1
+        log.info("Source checksums verified; nothing was copied or restored")
+    return 0 if report.ok else 1
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     sys.exit(main())
