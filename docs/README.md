@@ -20,3 +20,4 @@
 - [Sleep lock](SLEEP_LOCK.md), [noise wake](NOISE_WAKE.md) and [voice settings](VOICE_SETTINGS.md)
 - [Wake pipelines](WAKE_PIPELINES.md), [barge-in](BARGE_IN.md) and [ROS 2 adapter](ROS2_READONLY_ADAPTER.md)
 - [Ephemeral paths](EPHEMERAL_PATHS.md) and [documentation audit](REVIEW_2026-09-29.md)
+- [Rover tools and motion gate](ROVER_TOOLS.md): voice/chat model tools for the 6WD base

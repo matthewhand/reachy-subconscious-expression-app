@@ -58,6 +58,7 @@ from .conv_introspection_tool import (
 )
 from .conv_prompt import install_prompt_filter, remove_prompt_filter
 from .conv_silence_tool import install_silence_tool, remove_silence_tool
+from .conv_rover_tool import install_rover_tools, remove_rover_tools
 from .conv_sleep_tool import install_sleep_tool, remove_sleep_tool
 from .conv_settings_tool import install_settings_tools, remove_settings_tools
 from .conv_guard_tool import install_enter_guard_tool, remove_enter_guard_tool
@@ -872,6 +873,11 @@ class ConvManager:
                 # Proof tool: desk_ping must appear in the HF session tool list.
                 self._ping_tool_token = install_ping_tool()
 
+                # Issue #268 — rover tools: read-only status/battery/IMU, plus slow,
+                # short moves that only work while a human has armed the motion gate.
+                # Removal (in finally) stops the wheels and disarms the gate.
+                self._rover_tool_token = install_rover_tools()
+
                 # Issue #11 — onboard/SaaS provider_mode tool (upgrade/downgrade/status).
                 self._saas_upgrade_tool_token = install_saas_upgrade_tool()
 
@@ -1079,6 +1085,7 @@ class ConvManager:
                 remove_submit_agent_tool(getattr(self, "_submit_agent_tool_token", None))
                 remove_agent_tool(getattr(self, "_agent_tool_token", None))
                 remove_saas_upgrade_tool(getattr(self, "_saas_upgrade_tool_token", None))
+                remove_rover_tools(getattr(self, "_rover_tool_token", None))
                 remove_ping_tool(getattr(self, "_ping_tool_token", None))
                 from .conv_realtime_tool import remove_realtime_arm_tool
                 remove_realtime_arm_tool(getattr(self, "_rt_arm_tool_token", None))
