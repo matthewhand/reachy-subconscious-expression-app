@@ -103,8 +103,15 @@ class RoverLink:
         s.dtr = True    # equal lines on open: no EN pulse
         s.rts = True
         s.open()
-        s.rts = False   # RTS first, then DTR, so (DTR=0, RTS=1) never occurs
-        s.dtr = False
+        try:
+            s.rts = False   # RTS first, then DTR, so (DTR=0, RTS=1) never occurs
+            s.dtr = False
+        except Exception:
+            try:
+                s.close()   # do not leak the descriptor of a half-configured port
+            except Exception:
+                pass
+            raise
         try:
             s.reset_input_buffer()
         except Exception:

@@ -199,3 +199,17 @@ def test_gate_has_no_user_settings_backdoor():
             assert all(a.name != "user_settings" for a in node.names)
         if isinstance(node, ast.Import):
             assert all("user_settings" not in a.name for a in node.names)
+
+
+def test_failed_write_leaves_no_tmp_file_and_stays_disarmed(tmp_path, wall, monkeypatch):
+    g = G.MotionGate(tmp_path / "g.json", clock=wall)
+
+    def boom(fd, data):
+        raise OSError("tmpfs full")
+
+    monkeypatch.setattr(G.os, "write", boom)
+    with pytest.raises(OSError):
+        g.arm(seconds=30, moves=1)
+    monkeypatch.undo()
+    assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")] == []
+    assert g.status().armed is False

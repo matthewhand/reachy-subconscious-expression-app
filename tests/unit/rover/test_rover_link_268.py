@@ -308,3 +308,21 @@ def test_stop_with_the_port_closed_sends_nothing_and_does_not_open_it(fake_seria
     link = make(fake_serial, clock)
     assert link.stop() is True
     assert fake_serial.writes == [] and fake_serial.is_open is False
+
+
+def test_open_closes_the_port_if_line_setup_fails(fake_serial, clock):
+    class Flaky(type(fake_serial)):
+        @property
+        def rts(self):
+            return self._rts
+
+        @rts.setter
+        def rts(self, v):
+            if v is False:
+                raise OSError("driver hiccup")
+            self._rts = v
+
+    s = Flaky()
+    link = L.RoverLink(BY_ID, serial_factory=lambda: s, clock=clock, sleep=clock.sleep, timer_factory=FakeTimer)
+    assert link.feedback() is None
+    assert s.closed and link._ser is None
