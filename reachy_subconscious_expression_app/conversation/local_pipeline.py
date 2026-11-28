@@ -1858,6 +1858,10 @@ class LocalPipelineHandler(ConversationHandler):
             try:
                 from . import pipecat_client
                 from . import voice_mode
+                from .pipecat_tools import LocalPipelineToolHost
+                # Issue #269: the server LLM gets Reachy's persona + tools and
+                # its calls run through this handler's registry dispatch.
+                pipecat_client.set_tool_host(LocalPipelineToolHost(self))
                 await pipecat_client.start_for_conversation()
                 ready = await pipecat_client.wait_until_ready()
                 if not ready:
