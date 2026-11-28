@@ -84,7 +84,7 @@ EMOJI_TO_CATEGORY: dict[str, str] = {
     # Surprise / curiosity
     "😮": "surprised", "😯": "surprised", "🤔": "inquiring", "🤨": "incomprehensible2",
     # Interest / attention
-    "👀": "attentive1", "🤔": "inquiring", "🧐": "inquiring2", "✋": "helpful1",
+    "👀": "attentive1", "🧐": "inquiring2", "✋": "helpful1",
     # Anger / frustration
     "😠": "furious", "😡": "furious", "😤": "frustrated",
     # Fear / anxiety
@@ -92,11 +92,11 @@ EMOJI_TO_CATEGORY: dict[str, str] = {
     # Love / appreciation
     "❤️": "grateful", "💕": "loving", "🥰": "loving",
     # Disgust / stop
-    "👎": "displeased1", "🚫": "go_away1", "✋": "helpful1",
+    "👎": "displeased1", "🚫": "go_away1",
     # Success / achievement
-    "👍": "success", "🎉": "cheerful", "🥳": "cheerful",
+    "👍": "success",
     # Confusion
-    "🤔": "inquiring", "🫤": "indifferent1",
+    "🫤": "indifferent1",
     # Neutral / acknowledgment
     "👏": "success2", "🙏": "grateful", "🤗": "comforting1",
 }
