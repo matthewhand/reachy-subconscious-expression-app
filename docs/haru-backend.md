@@ -38,7 +38,8 @@ or say "use Haru" (`set_voice_mode`). A per-wake-word map
   instructions as an assistant does". No tool calling.
 
 Reachy's defaults (`conversation/haru_config.py`): `language=en`,
-`name=Reachy`, persona = the active Reachy persona (capped at 400 chars),
+name and persona = the active Reachy persona's name and attitude (capped at
+400 chars; "Reachy" if none),
 `backchannel=low` (speaker next to mic), relationship/situation describing a
 home robot, official sampling defaults.
 

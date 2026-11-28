@@ -18,7 +18,7 @@ def _iso(tmp_path, monkeypatch):
 def test_defaults_are_english_reachy_card_with_official_sampling():
     cfg = hcfg.load()
     assert cfg["language"] == "en"
-    assert cfg["name"] == "Reachy"
+    assert cfg["name"] == ""  # empty -> the active Reachy persona's name
     assert cfg["backchannel"] == "low"
     assert cfg["guidance_scale"] == 1.5
     assert cfg["eop_bias"] == 0.0
@@ -30,7 +30,7 @@ def test_start_message_has_sample_rate_and_only_set_fields():
     msg = hcfg.start_message(hcfg.load())
     assert msg["type"] == "start"
     assert msg["sample_rate"] == 24000
-    assert msg["language"] == "en" and msg["name"] == "Reachy"
+    assert msg["language"] == "en" and msg["name"]
     assert "persona" in msg and msg["persona"]
     assert "tools" not in msg and "system_prompt" not in msg
     assert all(v not in ("", None) for v in msg.values())
@@ -41,6 +41,15 @@ def test_empty_persona_falls_back_to_reachy_persona(monkeypatch):
     hcfg.save({"persona": ""})
     msg = hcfg.start_message(hcfg.load())
     assert msg["persona"] == "A tiny cheerful robot."
+
+
+def test_empty_name_follows_the_active_persona(monkeypatch):
+    monkeypatch.setattr(hcfg, "_reachy_persona_name", lambda: "Nabu")
+    assert hcfg.start_message(hcfg.load())["name"] == "Nabu"
+    monkeypatch.setattr(hcfg, "_reachy_persona_name", lambda: "")
+    assert hcfg.start_message(hcfg.load())["name"] == "Reachy"
+    hcfg.save({"name": "Ritchie"})
+    assert hcfg.start_message(hcfg.load())["name"] == "Ritchie"
 
 
 def test_persona_is_capped_and_control_chars_stripped():

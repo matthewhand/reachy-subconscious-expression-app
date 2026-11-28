@@ -49,8 +49,8 @@ TEXT_FIELDS = ("name", "persona", "other_name", "relationship", "situation")
 # frequent "mm-hm"s feed back into a full-duplex model.
 DEFAULTS: dict[str, Any] = {
     "language": "en",
-    "name": "Reachy",
-    "persona": "",  # empty -> Reachy's active persona, capped
+    "name": "",  # empty -> the active Reachy persona's name (else "Reachy")
+    "persona": "",  # empty -> the active Reachy persona's attitude, capped
     "gender": "",
     "backchannel": "low",
     "other_name": "",
@@ -219,9 +219,19 @@ def _reachy_persona_text() -> str:
         return ""
 
 
+def _reachy_persona_name() -> str:
+    try:
+        from ..identity.personas import current_persona
+        return _clean_text(getattr(current_persona(), "name", ""))
+    except Exception:
+        return ""
+
+
 def start_message(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     """The ``{"type":"start", ...}`` message for one Haru conversation."""
     cfg = dict(load() if cfg is None else cfg)
+    if not cfg.get("name"):
+        cfg["name"] = _reachy_persona_name() or "Reachy"
     if not cfg.get("persona"):
         cfg["persona"] = _reachy_persona_text() or FALLBACK_PERSONA
     msg: dict[str, Any] = {"type": "start", "sample_rate": SAMPLE_RATE}
