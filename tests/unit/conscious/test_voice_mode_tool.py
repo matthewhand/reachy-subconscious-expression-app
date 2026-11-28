@@ -58,7 +58,7 @@ def test_tool_spec_has_no_urls_or_secrets_or_keyword_list():
     assert spec["name"] == "set_voice_mode"
     assert "aloud" in spec["description"]
     assert set(spec["parameters"]["properties"]["mode"]["enum"]) == {
-        "local", "pipecat_fast", "diarize",
+        "local", "pipecat_fast", "diarize", "haru",
     }
     for bad in ("password", "api_key", "token", "wifi", "url", "secret",
                 "network"):

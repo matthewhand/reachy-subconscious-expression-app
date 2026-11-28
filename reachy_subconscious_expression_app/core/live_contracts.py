@@ -892,6 +892,8 @@ def configured_voice_path_label() -> str:
             return "pipecat (configured)"
         if mode == vm.MODE_DIARIZE:
             return "diarize (configured)"
+        if mode == vm.MODE_HARU:
+            return "haru (configured)"
     except Exception:
         pass
     return "local (configured)"

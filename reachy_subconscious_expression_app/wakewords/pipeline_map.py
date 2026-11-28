@@ -63,7 +63,7 @@ TTS_PROVIDERS: tuple[str, ...] = (TTS_AUDIOCPP, TTS_F5)
 _STR_FIELDS = ("tts_model", "tts_voice", "realtime_model")
 
 WAKEWORD_VOICE_MODES_ENV = "REACHY_WAKEWORD_VOICE_MODES"
-VOICE_MODES = ("local", "pipecat_fast", "diarize")
+VOICE_MODES = ("local", "pipecat_fast", "diarize", "haru")
 
 
 @dataclass(frozen=True)

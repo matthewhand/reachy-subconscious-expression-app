@@ -49,7 +49,7 @@ key                         type      range / values    consumer
 ``think_cue_device``        enum      off|motion|motion+sound  thinking cue on-device
 ``think_cue_lan``           enum      off|motion|motion+sound  thinking cue on LAN
 ``think_cue_cloud``         enum      off|motion|motion+sound  thinking cue on cloud
-``voice_mode``              enum      local|pipecat_fast|diarize  which voice path runs
+``voice_mode``              enum      local|pipecat_fast|diarize|haru  which voice path runs
 ==========================  ========  ================  ====================================
 
 Wake-word listening on/off is owned by ``behaviours.listening`` (``off:voice``)
@@ -146,9 +146,10 @@ ALLOWED: dict[str, Spec] = {
                              doc="thinking cue while processing on the LAN"),
     "think_cue_cloud": Spec("enum", choices=("off", "motion", "motion+sound"),
                              doc="thinking cue while processing in the cloud"),
-    "voice_mode": Spec("enum", choices=("local", "pipecat_fast", "diarize"),
+    "voice_mode": Spec("enum", choices=("local", "pipecat_fast", "diarize", "haru"),
                        doc="voice path after a wake word: usual local, "
-                           "Pipecat fast path, or speaker-aware diarize"),
+                           "Pipecat fast path, speaker-aware diarize, or "
+                           "Haru speech-to-speech"),
 }
 
 _lock = threading.Lock()

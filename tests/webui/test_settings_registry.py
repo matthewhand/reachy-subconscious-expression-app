@@ -610,6 +610,7 @@ def test_section_assignment_is_the_documented_mapping():
 
     assert by_section["audio"] == {
         "antenna", "audio_normalize", "processing_scope", "tts_enabled",
+        "voice_backend",
     }
     assert by_section["vision"] == {
         "guard_on_boot", "guard_pan_interval", "guard_pan_angle",
