@@ -1,111 +1,224 @@
-"""Archive verification: non-destructive, refuses copy claims, never overwrites.
+"""Archive verification: read-only; refuses copy claims and unsafe members.
 
 Usage:
-  python -m scripts.archive_verify <archive_path> [--dry-run]
+  python scripts/archive_verify.py <archive_path> [--dry-run | --go] [--extract-to DIR]
 
-Checks:
-  - Archive must not contain copy-claim metadata (e.g. "COPY_TO:", "OVERWRITE:")
-  - No file within the archive may overwrite an existing file on disk
-  - Dry-run by default; --go performs verification-only checks (no extraction)
+The verifier never extracts, copies or writes anything. The archive is opened
+read-only; the only filesystem access besides the archive itself is stat()
+against --extract-to to detect existing-file conflicts — the target directory
+is never created.
+
+Dry-run (default) performs metadata checks plus targeted reads of symlink
+members (to resolve link targets). --go additionally reads every zip member to
+verify CRCs. Both modes are read-only; both exit 1 on any finding and 0 when
+clean. Tar header checksums are enforced by tarfile while listing, so they run
+in both modes.
+
+Checks (any hit fails the run):
+  copy-claim     member path components, or tar pax-header keys/values, that
+                 look like copy directives (COPY_TO / OVERWRITE followed by
+                 ':' or '_', case-insensitive)
+  unsafe member  absolute paths or any '..' path component
+  unsafe link    symlink/hardlink members whose target escapes the archive
+                 (absolute target or a '..' component)
+  overwrite      a non-directory member whose target under --extract-to
+                 already exists (file, symlink — including broken ones — or
+                 directory)
+  corrupt        unreadable or malformed container; zip CRC mismatch (--go)
+
+Format is sniffed with tarfile.is_tarfile / zipfile.is_zipfile, so .tgz,
+.tar.bz2, .tar.xz and extension-less archives are all supported.
 """
 from __future__ import annotations
 
 import argparse
+import re
 import sys
-from pathlib import Path
 import tarfile
 import zipfile
+import zlib
+from pathlib import Path
+from typing import Any, Iterable, TypeAlias
+
+ArchiveMember: TypeAlias = tarfile.TarInfo | zipfile.ZipInfo
+_CLAIM_NAME_RE = re.compile(r"^(COPY_TO|OVERWRITE)[_:]", re.IGNORECASE)
+_CLAIM_KEY_RE = re.compile(r"^(COPY_TO|OVERWRITE)(?:[:_]|$)", re.IGNORECASE)
+_CLAIM_VALUE_RE = re.compile(r"(COPY_TO|OVERWRITE)[:_]", re.IGNORECASE)
 
 
-def _basename(name: str) -> str:
-    """Get the basename from a path, handling both POSIX and Windows separators."""
-    return name.split("/")[-1].split("\\")[-1]
+def _member_name(member: object) -> str:
+    """Member filename for both tarfile.TarInfo and zipfile.ZipInfo."""
+    name = getattr(member, "filename", None)
+    if name is None:
+        name = getattr(member, "name", "")
+    return str(name)
 
 
-def check_no_overwrite(extract_to: Path, members) -> list[str]:
-    """Return list of members that would overwrite existing files."""
-    conflicts = []
+def _path_parts(name: str) -> list[str]:
+    return name.replace("\\", "/").split("/")
+
+
+def _is_unsafe_path(name: str) -> bool:
+    """True for absolute paths, drive letters, or any '..' component."""
+    if name.startswith(("/", "\\")) or (len(name) >= 2 and name[1] == ":"):
+        return True
+    return ".." in _path_parts(name)
+
+
+def _claim_hits_in_name(name: str) -> bool:
+    """True when any path component looks like a copy directive."""
+    return any(_CLAIM_NAME_RE.match(part) for part in _path_parts(name))
+
+
+def _member_is_dir(member: object) -> bool:
+    isdir = getattr(member, "isdir", None)  # TarInfo
+    if callable(isdir):
+        return bool(isdir())
+    is_dir = getattr(member, "is_dir", None)  # ZipInfo
+    if callable(is_dir):
+        return bool(is_dir())
+    return False
+
+
+def _claim_findings(members: list[ArchiveMember]) -> list[str]:
+    """Copy-claim hits in member names and tar pax headers."""
+    findings: list[str] = []
     for m in members:
-        if hasattr(m, "filename"):
-            name = m.filename  # ZipInfo
-        else:
-            name = m.name  # TarInfo
+        name = _member_name(m)
+        if _claim_hits_in_name(name):
+            findings.append(f"copy-claim in member name: {name}")
+        pax = getattr(m, "pax_headers", None) or {}
+        for key, value in pax.items():
+            if _CLAIM_KEY_RE.match(str(key)) or _CLAIM_VALUE_RE.search(str(value)):
+                findings.append(f"copy-claim in pax header: {key}={value}")
+    return findings
+
+
+def _tar_unsafe_findings(members: list[ArchiveMember]) -> list[str]:
+    """Unsafe names and escaping tar link targets."""
+    findings: list[str] = []
+    for m in members:
+        name = m.name
+        if _is_unsafe_path(name):
+            findings.append(f"unsafe member name: {name}")
+            continue
+        if m.issym() or m.islnk():
+            target = m.linkname or ""
+            if _is_unsafe_path(target):
+                kind = "symlink" if m.issym() else "hardlink"
+                findings.append(f"unsafe {kind} target: {name} -> {target}")
+    return findings
+
+
+def _zip_is_symlink(info: zipfile.ZipInfo) -> bool:
+    return (info.external_attr >> 16) & 0o170000 == 0o120000  # S_IFLNK
+
+
+def check_no_overwrite(extract_to: Path, members: list[ArchiveMember]) -> list[str]:
+    """Members whose target under ``extract_to`` already exists.
+
+    Non-directory members only; a target counts as existing when it is a file,
+    a symlink (even broken), or a directory. Never creates ``extract_to``.
+    """
+    conflicts: list[str] = []
+    for m in members:
+        name = _member_name(m)
+        if not name or name.endswith("/") or _member_is_dir(m):
+            continue
+        if _is_unsafe_path(name):
+            continue  # already reported as unsafe; do not stat outside the tree
         target = extract_to / name
-        if target.exists() and target.is_file():
+        if target.exists() or target.is_symlink():
             conflicts.append(name)
     return conflicts
 
 
 def verify_tar_archive(archive_path: Path, extract_to: Path, dry_run: bool = True) -> dict:
-    """Verify a .tar or .tar.gz archive."""
-    results = {"archive": str(archive_path), "conflicts": [], "has_claims": False}
+    """Read-only verification of a tar archive (plain, gz, bz2, xz)."""
+    results: dict = {
+        "archive": str(archive_path),
+        "claims": [],
+        "unsafe": [],
+        "conflicts": [],
+        "corrupt": None,
+    }
     try:
         with tarfile.open(archive_path, "r:*") as tf:
-            members = tf.getmembers()
-            for m in members:
-                base = _basename(m.name)
-                if base.startswith("COPY_TO_") or base.startswith("OVERWRITE_"):
-                    results["has_claims"] = True
-                    results["conflicts"].append(f"copy claim in archive member: {m.name}")
-                if hasattr(m, "pax_headers") and m.pax_headers:
-                    for k, v in m.pax_headers.items():
-                        if "copy" in k.lower() or "overwrite" in k.lower():
-                            results["has_claims"] = True
-                            results["conflicts"].append(f"copy claim in pax header: {k}={v}")
-            if not dry_run:
-                conflicts = check_no_overwrite(extract_to, members)
-                if conflicts:
-                    results["conflicts"].extend(conflicts)
-            else:
-                conflicts = check_no_overwrite(extract_to, members)
-                if conflicts:
-                    results["conflicts"].extend(
-                        [f"(dry-run) would conflict: {c}" for c in conflicts]
-                    )
-    except Exception as e:
-        results["error"] = str(e)
+            members = tf.getmembers()  # header checksums enforced here
+    except (tarfile.TarError, EOFError, OSError, zlib.error) as e:
+        results["corrupt"] = f"unreadable tar: {e}"
+        return results
+    results["claims"] = _claim_findings(members)
+    results["unsafe"] = _tar_unsafe_findings(members)
+    prefix = "(dry-run) " if dry_run else ""
+    results["conflicts"] = [f"{prefix}{c}" for c in check_no_overwrite(extract_to, members)]
     return results
 
 
 def verify_zip_archive(archive_path: Path, extract_to: Path, dry_run: bool = True) -> dict:
-    """Verify a .zip archive."""
-    results = {"archive": str(archive_path), "conflicts": [], "has_claims": False}
+    """Read-only verification of a zip archive."""
+    results: dict = {
+        "archive": str(archive_path),
+        "claims": [],
+        "unsafe": [],
+        "conflicts": [],
+        "corrupt": None,
+    }
     try:
-        with zipfile.ZipFile(archive_path, "r") as zf:
-            for info in zf.infolist():
-                base = _basename(info.filename)
-                if base.startswith("COPY_TO_") or base.startswith("OVERWRITE_"):
-                    results["has_claims"] = True
-                    results["conflicts"].append(f"copy claim in archive member: {info.filename}")
-            if not dry_run:
-                conflicts = check_no_overwrite(extract_to, zf.infolist())
-                if conflicts:
-                    results["conflicts"].extend(conflicts)
-            else:
-                conflicts = check_no_overwrite(extract_to, zf.infolist())
-                if conflicts:
-                    results["conflicts"].extend(
-                        [f"(dry-run) would conflict: {c}" for c in conflicts]
-                    )
-    except Exception as e:
-        results["error"] = str(e)
+        zf = zipfile.ZipFile(archive_path, "r")
+    except (zipfile.BadZipFile, OSError) as e:
+        results["corrupt"] = f"unreadable zip: {e}"
+        return results
+    with zf:
+        infos = zf.infolist()
+        results["claims"] = _claim_findings(infos)
+        unsafe: list[str] = []
+        for info in infos:
+            name = info.filename
+            if _is_unsafe_path(name):
+                unsafe.append(f"unsafe member name: {name}")
+                continue
+            if _zip_is_symlink(info):
+                try:
+                    target = zf.read(info).decode("utf-8", "replace")
+                except (zipfile.BadZipFile, EOFError, OSError) as e:
+                    unsafe.append(f"unreadable symlink member {name}: {e}")
+                    continue
+                if _is_unsafe_path(target):
+                    unsafe.append(f"unsafe symlink target: {name} -> {target}")
+        results["unsafe"] = unsafe
+        prefix = "(dry-run) " if dry_run else ""
+        results["conflicts"] = [f"{prefix}{c}" for c in check_no_overwrite(extract_to, infos)]
+        if not dry_run:
+            findings = _zip_integrity_findings(zf)
+            if findings:
+                results["corrupt"] = "; ".join(findings)
     return results
 
 
+def _zip_integrity_findings(zf: zipfile.ZipFile) -> list[str]:
+    """CRC-check every member; returns human-readable findings."""
+    try:
+        bad = zf.testzip()
+    except (zipfile.BadZipFile, EOFError, OSError) as e:
+        return [f"unreadable zip member: {e}"]
+    return [f"CRC mismatch: {bad}"] if bad else []
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Archive verification (non-destructive)")
-    parser.add_argument("archive", help="Path to archive (.tar, .tar.gz, .zip)")
+    parser = argparse.ArgumentParser(description="Archive verification (read-only)")
+    parser.add_argument("archive", help="Path to archive (.tar, .tar.gz, .tgz, .zip, ...)")
     parser.add_argument(
         "--dry-run", action="store_true", default=True,
-        help="Check without extracting (default)"
+        help="Metadata-only checks; no full data verification (default)",
     )
     parser.add_argument(
         "--go", action="store_false", dest="dry_run",
-        help="Perform verification checks (extraction not performed)"
+        help="Full verification: also CRC-checks every zip member (still read-only)",
     )
     parser.add_argument(
         "--extract-to", default="/tmp/archive_verify_dest",
-        help="Directory to check for conflicts against"
+        help="Directory to stat for existing-file conflicts (never created)",
     )
     args = parser.parse_args(argv)
 
@@ -115,31 +228,39 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     extract_to = Path(args.extract_to)
-    extract_to.mkdir(parents=True, exist_ok=True)
 
-    results = {}
-    suffix = archive_path.suffix.lower()
-    if suffix in (".tar", ".gz"):
+    try:
+        is_tar = tarfile.is_tarfile(archive_path)
+        is_zip = zipfile.is_zipfile(archive_path)
+    except OSError as e:
+        print(f"Error: cannot read archive: {e}", file=sys.stderr)
+        return 1
+
+    if is_tar:
         results = verify_tar_archive(archive_path, extract_to, args.dry_run)
-    elif suffix == ".zip":
+    elif is_zip:
         results = verify_zip_archive(archive_path, extract_to, args.dry_run)
     else:
-        print(f"Unsupported archive format: {suffix}", file=sys.stderr)
+        print(f"Error: unsupported archive format (not tar or zip): {archive_path}", file=sys.stderr)
         return 1
 
-    if results.get("has_claims"):
-        print(f"FAIL: Archive contains copy-claim metadata: {results['conflicts']}")
+    problems = 0
+    if results["claims"]:
+        print(f"FAIL: copy-claim in archive: {results['claims']}")
+        problems += 1
+    if results["unsafe"]:
+        print(f"FAIL: unsafe member: {results['unsafe']}")
+        problems += 1
+    if results["conflicts"]:
+        print(f"FAIL: archive would overwrite existing files: {results['conflicts']}")
+        problems += 1
+    if results["corrupt"]:
+        print(f"FAIL: corrupt archive: {results['corrupt']}")
+        problems += 1
+    if problems:
         return 1
 
-    if results.get("conflicts"):
-        print(f"FAIL: Archive would overwrite existing files: {results['conflicts']}")
-        return 1
-
-    if results.get("error"):
-        print(f"ERROR: {results['error']}", file=sys.stderr)
-        return 1
-
-    print(f"PASS: Archive verification OK — no copy claims, no overwrite conflicts")
+    print("PASS: Archive verification OK — no copy-claim, unsafe, overwrite or integrity findings")
     return 0
 
 
