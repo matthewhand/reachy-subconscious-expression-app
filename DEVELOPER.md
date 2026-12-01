@@ -102,13 +102,17 @@ Run the off-robot gate from the repository root with isolated state and
 loopback available for headless browser tests.
 
 ```bash
-python -m ruff check reachy_subconscious_expression_app &&
+python -m ruff check reachy_subconscious_expression_app scripts/archive_verify.py &&
   python -m pytest tests -q --continue-on-collection-errors
 ```
 
 The gate expects no lint errors, pytest failures or collection errors.
 Pytest reports dependency-gated skips for tests that need optional SDK
-assets, models or motion clips.
+assets, models or motion clips. Leave `REACHY_TEST_LIVE_HF` unset for this
+run; setting it to `1` permits a real Hugging Face model probe.
+
+`python scripts/archive_verify.py` is a checkout-only tool. Neither mode
+extracts files; `--go` additionally reads ZIP contents to verify CRCs.
 
 ## Commits
 Split by theme; no mega-commits. Test gate before considering a change done. No force-push to master without explicit approval.
