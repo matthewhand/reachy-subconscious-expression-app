@@ -86,6 +86,8 @@ def test_step_publishes_categorisation_event(queue, history_file, monkeypatch):
 
 
 def test_event_model_honours_env_override(queue, history_file, monkeypatch):
+    for key in ("CONVERSATION_BACKEND", "LOCAL_LLM_URL", "OPENAI_BASE_URL"):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("EXPRESS_HF_MODEL", "my-org/Custom-Expression-7B")
     ex = make_express(queue, fake_llm)
     assert ex.step() is not None

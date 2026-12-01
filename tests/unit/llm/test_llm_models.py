@@ -183,6 +183,7 @@ def test_set_empty_model_id_returns_400(client, isolated_llm_state):
 
 def test_test_route_400_when_no_hf_token(client, isolated_llm_state, monkeypatch, tmp_path):
     """If ~/.cache/huggingface/token doesn't exist, test route should refuse."""
+    monkeypatch.delenv("HF_TOKEN", raising=False)
     # Redirect $HOME so the token file lookup misses
     monkeypatch.setenv("HOME", str(tmp_path / "fake-home"))
     monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "fake-home")

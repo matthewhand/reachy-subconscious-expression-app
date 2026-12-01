@@ -1,11 +1,12 @@
 """E2E for M31 — model picker UI on /backends.
 
 Drives the dropdown + freeform input + save + (live) test button.
-The live HF probe is gated on the HF token file existing.
+The live HF probe requires explicit opt-in plus a usable token file.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -97,8 +98,8 @@ def _hf_token_usable() -> bool:
 
 
 @pytest.mark.skipif(
-    not _hf_token_usable(),
-    reason="no HF token (or OAuth token expired); can't run the live model probe",
+    os.environ.get("REACHY_TEST_LIVE_HF") != "1" or not _hf_token_usable(),
+    reason="live HF probe requires REACHY_TEST_LIVE_HF=1 and a usable token",
 )
 def test_test_button_probes_real_hf_model(live_server, page):
     """Click the Test button against a known-good curated model. Asserts the

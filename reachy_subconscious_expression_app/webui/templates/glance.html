@@ -858,6 +858,7 @@
                 <div class="meta text-meta" style="margin:6px 0" data-testid="express-audio-meta">
                   SFX filter <strong x-text="pickFilter"></strong>
                   · <span x-text="visible().length + ' shown'"></span>
+                  · <a :href="hud()._url('/animation_audio')" href="/animation_audio">Animation audio</a>
                 </div>
                 <div data-testid="express-empty" x-show="degraded" x-cloak class="t-danger text-meta" style="margin:8px 0">
                   Catalog empty or degraded — emotion/dance libraries failed to load.
