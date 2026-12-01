@@ -32,6 +32,6 @@ jobs:
       - name: Install Chromium for browser tests
         run: python -m playwright install --with-deps chromium
       - name: Check production Python with Ruff
-        run: python -m ruff check reachy_subconscious_expression_app
+        run: python -m ruff check reachy_subconscious_expression_app scripts/archive_verify.py
       - name: Run off-robot pytest
         run: python -m pytest tests --tb=line -q --continue-on-collection-errors

@@ -33,17 +33,30 @@ from __future__ import annotations
 
 import argparse
 import re
+import stat
 import sys
 import tarfile
 import zipfile
 import zlib
 from pathlib import Path
-from typing import Any, Iterable, TypeAlias
+from typing import TypeAlias
 
 ArchiveMember: TypeAlias = tarfile.TarInfo | zipfile.ZipInfo
 _CLAIM_NAME_RE = re.compile(r"^(COPY_TO|OVERWRITE)[_:]", re.IGNORECASE)
 _CLAIM_KEY_RE = re.compile(r"^(COPY_TO|OVERWRITE)(?:[:_]|$)", re.IGNORECASE)
 _CLAIM_VALUE_RE = re.compile(r"(COPY_TO|OVERWRITE)[:_]", re.IGNORECASE)
+_MAX_LINK_BYTES = 4096
+_ZIP_READ_ERRORS = (zipfile.BadZipFile, EOFError, OSError, RuntimeError, zlib.error)
+
+
+class _StrictTarInfo(tarfile.TarInfo):
+    @classmethod
+    def fromtarfile(cls, archive: tarfile.TarFile) -> tarfile.TarInfo:
+        # TarFile.next otherwise treats several bad headers after the first as EOF.
+        try:
+            return super().fromtarfile(archive)
+        except (tarfile.InvalidHeaderError, tarfile.TruncatedHeaderError) as exc:
+            raise tarfile.ReadError(str(exc)) from exc
 
 
 def _member_name(member: object) -> str:
@@ -117,19 +130,31 @@ def _zip_is_symlink(info: zipfile.ZipInfo) -> bool:
 def check_no_overwrite(extract_to: Path, members: list[ArchiveMember]) -> list[str]:
     """Members whose target under ``extract_to`` already exists.
 
-    Non-directory members only; a target counts as existing when it is a file,
-    a symlink (even broken), or a directory. Never creates ``extract_to``.
+    Existing real directories are allowed for directory members. Reject
+    symlinked or non-directory parents without following them.
     """
     conflicts: list[str] = []
     for m in members:
         name = _member_name(m)
-        if not name or name.endswith("/") or _member_is_dir(m):
-            continue
         if _is_unsafe_path(name):
             continue  # already reported as unsafe; do not stat outside the tree
-        target = extract_to / name
-        if target.exists() or target.is_symlink():
-            conflicts.append(name)
+        parts = [*extract_to.parts, *(p for p in _path_parts(name) if p not in ("", "."))]
+        current = Path()
+        for index, part in enumerate(parts):
+            current /= part
+            try:
+                mode = current.lstat().st_mode
+            except FileNotFoundError:
+                break
+            except OSError as exc:
+                conflicts.append(f"{name}: cannot inspect destination ({exc.strerror})")
+                break
+            last = index == len(parts) - 1
+            if (not last or _member_is_dir(m)) and not stat.S_ISDIR(mode):
+                conflicts.append(f"{name}: destination component is not a real directory: {current}")
+                break
+            if last and not _member_is_dir(m):
+                conflicts.append(name)
     return conflicts
 
 
@@ -143,8 +168,8 @@ def verify_tar_archive(archive_path: Path, extract_to: Path, dry_run: bool = Tru
         "corrupt": None,
     }
     try:
-        with tarfile.open(archive_path, "r:*") as tf:
-            members = tf.getmembers()  # header checksums enforced here
+        with tarfile.open(archive_path, "r:*", tarinfo=_StrictTarInfo) as tf:
+            members = tf.getmembers()
     except (tarfile.TarError, EOFError, OSError, zlib.error) as e:
         results["corrupt"] = f"unreadable tar: {e}"
         return results
@@ -179,9 +204,12 @@ def verify_zip_archive(archive_path: Path, extract_to: Path, dry_run: bool = Tru
                 unsafe.append(f"unsafe member name: {name}")
                 continue
             if _zip_is_symlink(info):
+                if info.file_size > _MAX_LINK_BYTES:
+                    unsafe.append(f"oversized symlink target: {name}")
+                    continue
                 try:
                     target = zf.read(info).decode("utf-8", "replace")
-                except (zipfile.BadZipFile, EOFError, OSError) as e:
+                except _ZIP_READ_ERRORS as e:
                     unsafe.append(f"unreadable symlink member {name}: {e}")
                     continue
                 if _is_unsafe_path(target):
@@ -198,11 +226,15 @@ def verify_zip_archive(archive_path: Path, extract_to: Path, dry_run: bool = Tru
 
 def _zip_integrity_findings(zf: zipfile.ZipFile) -> list[str]:
     """CRC-check every member; returns human-readable findings."""
-    try:
-        bad = zf.testzip()
-    except (zipfile.BadZipFile, EOFError, OSError) as e:
-        return [f"unreadable zip member: {e}"]
-    return [f"CRC mismatch: {bad}"] if bad else []
+    for info in zf.infolist():
+        try:
+            # Opening by name would check the last duplicate every time.
+            with zf.open(info) as member:
+                while member.read(1024 * 1024):
+                    pass
+        except _ZIP_READ_ERRORS as exc:
+            return [f"unreadable zip member {info.filename}: {exc}"]
+    return []
 
 
 def main(argv: list[str] | None = None) -> int:

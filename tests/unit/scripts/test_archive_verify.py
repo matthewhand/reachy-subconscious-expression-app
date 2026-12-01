@@ -463,10 +463,66 @@ def test_dry_run_with_conflict_marker_present(conflict_tar: Path, tmp_path: Path
 # ---------------------------------------------------------------------------
 
 
-def test_no_mkdir_when_dest_missing(clean_tar: Path, tmp_path: Path):
+@pytest.mark.parametrize("mode", ["--dry-run", "--go"])
+def test_no_mkdir_when_dest_missing(clean_tar: Path, tmp_path: Path, mode: str):
     """If --extract-to points at a path that does not exist, the script must
     NOT create it; only stat existing paths."""
     missing = tmp_path / "nonexistent_verify_dir"
-    code, out = run_script(str(clean_tar), "--extract-to", str(missing))
+    code, out = run_script(str(clean_tar), mode, "--extract-to", str(missing))
     assert code == 0, out
     assert not missing.exists()
+
+
+@pytest.mark.parametrize("mode", ["--dry-run", "--go"])
+def test_tar_rejects_bad_second_header(tmp_path: Path, mode: str):
+    archive = tmp_path / "bad.tar"
+    with tarfile.open(archive, "w") as tf:
+        tf.addfile(tarfile.TarInfo("first"))
+        tf.addfile(tarfile.TarInfo("second"))
+    content = bytearray(archive.read_bytes())
+    content[tarfile.BLOCKSIZE] ^= 1
+    archive.write_bytes(content)
+    code, out = run_script(str(archive), mode)
+    assert code == 1, out
+    assert "unreadable tar" in out
+
+
+def test_zip_checks_first_duplicate(tmp_path: Path):
+    archive = tmp_path / "duplicate.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("duplicate.txt", b"first payload")
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            zf.writestr("duplicate.txt", b"second payload")
+    archive.write_bytes(archive.read_bytes().replace(b"first payload", b"wrong payload"))
+    code, out = run_script(str(archive), "--go")
+    assert code == 1, out
+    assert "CRC" in out
+
+
+def test_destination_rejects_symlink_parent(tmp_path: Path):
+    archive = tmp_path / "nested.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("nested/missing.txt", "content")
+    destination = tmp_path / "dest"
+    destination.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (destination / "nested").symlink_to(outside, target_is_directory=True)
+    code, out = run_script(str(archive), "--extract-to", str(destination))
+    assert code == 1, out
+    assert "not a real directory" in out
+    assert not (outside / "missing.txt").exists()
+
+
+@pytest.mark.parametrize(("size", "exit_code"), [(4096, 0), (4097, 1)])
+def test_zip_symlink_target_size(tmp_path: Path, size: int, exit_code: int):
+    archive = tmp_path / "link.zip"
+    info = zipfile.ZipInfo("link")
+    info.create_system = 3
+    info.external_attr = 0o120777 << 16
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr(info, b"a" * size)
+    code, out = run_script(str(archive))
+    assert code == exit_code, out
+    if exit_code:
+        assert "oversized symlink target" in out

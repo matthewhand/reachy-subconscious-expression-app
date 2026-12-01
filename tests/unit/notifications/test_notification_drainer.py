@@ -2671,8 +2671,17 @@ def test_m2013_executor_walks_all_stages_when_no_tts(monkeypatch):
     assert played == ["curious1", "cheerful1", "settle1"]
 
 
+@pytest.fixture
+def enabled_aplay(monkeypatch):
+    from reachy_subconscious_expression_app.subconscious import motion_executor
+    from reachy_subconscious_expression_app.tts import audio_sink
+
+    monkeypatch.setattr(motion_executor, "_tts_master_on", lambda: True)
+    monkeypatch.setattr(audio_sink, "get_sink", audio_sink.AplayAudioSink)
+
+
 def test_m2013_executor_early_stops_when_tts_finishes_mid_sequence(
-    monkeypatch, tmp_path,
+    monkeypatch, tmp_path, enabled_aplay,
 ):
     """When TTS aplay finishes after stage 1 but BEFORE stage 3, the
     executor must NOT start stage 3 (don't truncate mid-primitive). Stage 2
@@ -2755,7 +2764,7 @@ def test_m2013_executor_early_stops_when_tts_finishes_mid_sequence(
 
 
 def test_m2013_executor_closer_holds_when_tts_outlasts_sequence(
-    monkeypatch, tmp_path,
+    monkeypatch, tmp_path, enabled_aplay,
 ):
     """When TTS aplay is still running after the closer (final stage)
     finishes, the executor WAITS for aplay to drain (closer "holds"). We
@@ -2833,7 +2842,7 @@ def test_m2013_executor_closer_holds_when_tts_outlasts_sequence(
 
 
 def test_m2013_executor_single_stage_preserves_legacy_aplay_path(
-    monkeypatch, tmp_path,
+    monkeypatch, tmp_path, enabled_aplay,
 ):
     """When desire.primitives has 1 entry (the legacy path), the executor
     must NOT use the parallel Popen path — it must use the historical
