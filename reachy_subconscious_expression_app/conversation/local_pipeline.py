@@ -1598,10 +1598,10 @@ class LocalPipelineHandler(ConversationHandler):
         self._voice_path_touched_at = now
 
     def _prime_voice_session(self):
-        """Read voice_mode. Default local — no extra sockets."""
+        """Read voice_mode plus an explicit saved wake pipeline; default local."""
         try:
             from . import voice_mode
-            self._voice_session = voice_mode.resolve_session()
+            self._voice_session = voice_mode.resolve_session_with_saved_profile()
             logger.info(
                 "Local pipeline voice_mode=%s path=%s",
                 self._voice_session.mode, self._voice_session.path,

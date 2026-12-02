@@ -293,6 +293,32 @@ def unavailable_haru_session(reason: str = "haru unavailable") -> VoiceSession:
     return session
 
 
+def _pipecat_session() -> VoiceSession:
+    """Pipecat availability and fail-closed policy shared by both selectors."""
+    if pipecat_enabled():
+        session = VoiceSession(
+            mode=MODE_PIPECAT, path=PATH_PIPECAT, speak=None, fail_closed=False,
+            log="smallwebrtc",
+        )
+        record_voice_path(session.path)
+        return session
+    reason = "pipecat unavailable"
+    try:
+        from ..core.processing_scope import current as scope_now
+        from ..core.processing_scope import pipecat_lan_only
+        if scope_now() in ("lan", "device") and not pipecat_lan_only():
+            reason = (
+                f"cloud egress under {scope_now()} "
+                "(set REACHY_PIPECAT_ALLOW_CLOUD=1 to opt in; "
+                "REACHY_PIPECAT_LAN_ONLY only after verifying LAN-only models)"
+            )
+        elif not _truthy(ENABLE_ENV) or not pipecat_url():
+            reason = "adapter not enabled or REACHY_PIPECAT_URL unset"
+    except Exception:
+        reason = "pipecat unavailable"
+    return unavailable_pipecat_session(reason)
+
+
 def resolve_session(
     *,
     diarizer_available: bool | None = None,
@@ -307,28 +333,8 @@ def resolve_session(
             log="default local pipeline",
         )
     if mode == MODE_PIPECAT:
-        if pipecat_enabled():
-            session = VoiceSession(
-                mode=mode, path=PATH_PIPECAT, speak=None, fail_closed=False,
-                log="smallwebrtc",
-            )
-            record_voice_path(session.path)
-            return session
-        reason = "pipecat unavailable"
-        try:
-            from ..core.processing_scope import current as scope_now
-            from ..core.processing_scope import pipecat_lan_only
-            if scope_now() in ("lan", "device") and not pipecat_lan_only():
-                reason = (
-                    f"cloud egress under {scope_now()} "
-                    "(set REACHY_PIPECAT_ALLOW_CLOUD=1 to opt in; "
-                    "REACHY_PIPECAT_LAN_ONLY only after verifying LAN-only models)"
-                )
-            elif not _truthy(ENABLE_ENV) or not pipecat_url():
-                reason = "adapter not enabled or REACHY_PIPECAT_URL unset"
-        except Exception:
-            reason = "pipecat unavailable"
-        return unavailable_pipecat_session(reason)
+        return _pipecat_session()
+
     if mode == MODE_HARU:
         if haru_enabled():
             session = VoiceSession(
@@ -370,3 +376,36 @@ def resolve_session(
         mode=mode, path="blocked", speak=DIARIZE_UNAVAILABLE_LINE,
         fail_closed=True, diarizer=name, log=f"diarizer={name} down",
     )
+
+
+def resolve_session_with_saved_profile(
+    *, wake_id: str | None = None,
+    diarizer_available: bool | None = None,
+    diarizer_name: str | None = None,
+) -> VoiceSession:
+    """Resolve a session including a saved wake-word voice-profile pipeline.
+
+    Only an explicit saved ``pipecat`` pipeline can change the default local
+    path, and only when the existing Pipecat scope guard allows it. No paid
+    fallback and no silent local swap when the adapter is unavailable.
+    """
+    session = resolve_session(
+        wake_id=wake_id,
+        diarizer_available=diarizer_available,
+        diarizer_name=diarizer_name,
+    )
+    if session.mode != MODE_LOCAL or _session_override in MODES:
+        return session
+    try:
+        ident = wake_id
+        if ident is None:
+            from ..identity.personas import current_persona
+            ident = getattr(current_persona(), "id", None)
+        from ..core import voice_profile as vp
+        pipeline = vp.saved_wake_pipeline(ident)
+    except Exception:
+        log.debug("saved wake voice profile unavailable", exc_info=True)
+        return session
+    if pipeline != "pipecat":
+        return session
+    return _pipecat_session()
