@@ -57,6 +57,10 @@ one shared stash, and untracked private evidence. **None were modified,
 committed, pushed or cleaned for this outage.** Keep private issue
 #227 open until a read-only fresh inventory and safe reconciliation.
 
+Continue in the [Git reconciliation register (#227)](GIT_RECONCILIATION_REGISTER_227.md);
+refresh its placeholder SHAs with `scripts/git_inventory_readonly.py` on the
+robot before any action.
+
 ## Open safety PRs and merge gates
 
 - #225: conversation shutdown; requires three consecutive complete
