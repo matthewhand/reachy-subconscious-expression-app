@@ -166,6 +166,18 @@ def _get_stored(level: str, ident: str) -> VoiceProfile:
     return VoiceProfile(**fields_dict)
 
 
+def saved_wake_pipeline(wake_id: str | None) -> str:
+    """Explicit saved wake pipeline only; never inherit default/env values."""
+    if not wake_id:
+        return ""
+    try:
+        value = _get_stored("wake", str(wake_id)).pipeline
+    except Exception:  # noqa: BLE001
+        log.debug("saved wake pipeline unreadable", exc_info=True)
+        return ""
+    return value if value in ("local", "pipecat", "diarize") else ""
+
+
 # ---------- Options cache ----------
 
 _options_cache: tuple[str, dict[str, list[ProfileOption]]] | None = None

@@ -246,3 +246,52 @@ def test_diarizer_env_default_is_moss(monkeypatch):
     assert vm.configured_diarizer() == "nemo"
     monkeypatch.setenv(vm.DIARIZER_ENV, "whisper")
     assert vm.configured_diarizer() == "moss"
+
+
+def test_saved_profile_pipecat_consumed_at_resolve(monkeypatch):
+    """An explicit saved wake pipecat pipeline selects Pipecat at resolve time (#282)."""
+    from reachy_subconscious_expression_app.core import voice_profile as vp
+
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, PIPECAT_LAN)
+    monkeypatch.setenv("REACHY_PIPECAT_LAN_ONLY", "1")
+    ps.set_scope("lan")
+    vp.clear_options_cache()
+    vp._store_cache = None
+    vp.save_profile("wake", "okay_nabu", vp.VoiceProfile(pipeline="pipecat"))
+
+    session = vm.resolve_session_with_saved_profile(wake_id="okay_nabu")
+    assert session.mode == vm.MODE_PIPECAT
+    assert session.path == "pipecat"
+    assert session.fail_closed is False
+
+
+def test_saved_profile_local_is_noop(monkeypatch):
+    """A saved local pipeline leaves the default local session unchanged (#282)."""
+    from reachy_subconscious_expression_app.core import voice_profile as vp
+
+    vp.clear_options_cache()
+    vp._store_cache = None
+    vp.save_profile("wake", "okay_nabu", vp.VoiceProfile(pipeline="local"))
+
+    session = vm.resolve_session_with_saved_profile(wake_id="okay_nabu")
+    assert session.mode == vm.MODE_LOCAL
+    assert session.path == "local"
+
+
+def test_session_override_wins_over_saved_profile(monkeypatch):
+    """An explicit set_voice_mode override is not replaced by a saved profile (#282)."""
+    from reachy_subconscious_expression_app.core import voice_profile as vp
+
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, PIPECAT_LAN)
+    monkeypatch.setenv("REACHY_PIPECAT_LAN_ONLY", "1")
+    ps.set_scope("lan")
+    vp.clear_options_cache()
+    vp._store_cache = None
+    vp.save_profile("wake", "okay_nabu", vp.VoiceProfile(pipeline="pipecat"))
+
+    vm.set_mode(vm.MODE_LOCAL)
+    session = vm.resolve_session_with_saved_profile(wake_id="okay_nabu")
+    assert session.mode == vm.MODE_LOCAL
+    assert session.path == "local"

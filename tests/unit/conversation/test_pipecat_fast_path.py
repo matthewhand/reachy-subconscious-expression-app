@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import importlib
 import sys
 import types
@@ -970,3 +972,117 @@ async def test_pump_ignores_a_silent_stream_and_closes_the_reply(lp, monkeypatch
     h2._admit_pipecat_frame(_voiced(), now=0.0)
     queued = sum(h2._admit_pipecat_frame(b"\x00\x00" * 960, now=0.02 * i) for i in range(1, 200))
     assert queued == 29  # 0.02..0.58 s inside the tail, nothing after
+
+
+def _fake_pipecat_startup(monkeypatch):
+    """Fake transport controls: no sockets, no services, no hardware."""
+    started = []
+
+    async def fake_start():
+        started.append(True)
+
+    class FakeTransport:
+        ready = True
+
+        async def take_remote_pcm(self, timeout=0.1):
+            return None
+
+        async def reconnect_after_drop(self):
+            return False
+
+        async def wait_until_ready(self, timeout=None):
+            return True
+
+        def request_close(self):
+            return None
+
+        async def close(self):
+            return None
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.start_for_conversation",
+        fake_start,
+    )
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.get_client",
+        lambda: FakeTransport(),
+    )
+    return started
+
+
+@pytest.mark.asyncio
+async def test_saved_wake_startup_explicit_pipecat(lp, monkeypatch):
+    """Saved wake backend wins at start_up; default mode is local, legacy map empty."""
+    from reachy_subconscious_expression_app.core import voice_profile as vp
+    from reachy_subconscious_expression_app.wakewords import pipeline_map as pm
+
+    monkeypatch.delenv(pm.WAKEWORD_VOICE_MODES_ENV, raising=False)
+    us.set_value(vm.SETTING_KEY, vm.MODE_LOCAL)
+    _enable_pipecat(monkeypatch)
+    vp.clear_options_cache()
+    vp._store_cache = None
+    vp.save_profile("wake", "okay_nabu", vp.VoiceProfile(pipeline="pipecat"))
+
+    started = _fake_pipecat_startup(monkeypatch)
+    h = _handler(lp)
+    await asyncio.wait_for(h.start_up(), timeout=10)
+    try:
+        assert started == [True]
+        assert h._voice_session.path == "pipecat"
+        # Runtime egress label reflects the chosen path, not the default (#282).
+        assert vm.voice_path() == "pipecat"
+    finally:
+        await h.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_saved_wake_startup_inherited_pipecat_is_ignored(lp, monkeypatch):
+    """Default/env inheritance must not stand in for an explicit saved wake choice."""
+    from reachy_subconscious_expression_app.core import voice_profile as vp
+    from reachy_subconscious_expression_app.wakewords import pipeline_map as pm
+
+    monkeypatch.delenv(pm.WAKEWORD_VOICE_MODES_ENV, raising=False)
+    us.set_value(vm.SETTING_KEY, vm.MODE_LOCAL)
+    _enable_pipecat(monkeypatch)
+    monkeypatch.setenv("REACHY_PIPELINE", "pipecat")
+    vp.clear_options_cache()
+    vp._store_cache = None
+    vp.save_profile("default", "", vp.VoiceProfile(pipeline="pipecat"))
+
+    started = _fake_pipecat_startup(monkeypatch)
+    h = _handler(lp)
+    await asyncio.wait_for(h.start_up(), timeout=10)
+    try:
+        assert started == []
+        assert h._voice_session.path == "local"
+    finally:
+        await h.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_saved_wake_startup_denied_scope_fails_closed(lp, monkeypatch):
+    """Explicit saved Pipecat selection reuses the existing unavailable/fail-closed policy."""
+    from reachy_subconscious_expression_app.core import voice_profile as vp
+    from reachy_subconscious_expression_app.wakewords import pipeline_map as pm
+
+    monkeypatch.delenv(pm.WAKEWORD_VOICE_MODES_ENV, raising=False)
+    us.set_value(vm.SETTING_KEY, vm.MODE_LOCAL)
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, "http://pipecat-host.lan:8186")
+    monkeypatch.delenv("REACHY_PIPECAT_LAN_ONLY", raising=False)
+    monkeypatch.delenv("REACHY_PIPECAT_ALLOW_CLOUD", raising=False)
+    ps.set_scope("lan")
+    vp.clear_options_cache()
+    vp._store_cache = None
+    vp.save_profile("wake", "okay_nabu", vp.VoiceProfile(pipeline="pipecat"))
+
+    started = _fake_pipecat_startup(monkeypatch)
+    h = _handler(lp)
+    await asyncio.wait_for(h.start_up(), timeout=10)
+    try:
+        assert started == []
+        assert h._voice_session.mode == vm.MODE_PIPECAT
+        assert h._voice_session.path == vm.PATH_PIPECAT_UNAVAILABLE
+        assert h._voice_session.fail_closed is True
+    finally:
+        await h.shutdown()

@@ -311,5 +311,42 @@ def test_resolve_profile_returns_missing(monkeypatch):
     # Missing fields should be populated if any were dropped
 
 
+def test_saved_wake_pipeline_explicit_only(monkeypatch):
+    """saved_wake_pipeline returns only an explicit saved wake pipeline (#282)."""
+    vp.clear_options_cache()
+    vp._store_cache = None
+    monkeypatch.setenv("REACHY_PROCESSING_SCOPE", "cloud")
+
+    assert vp.saved_wake_pipeline(None) == ""
+    assert vp.saved_wake_pipeline("") == ""
+
+    vp.save_profile("wake", "okay_nabu", vp.VoiceProfile(pipeline="pipecat"))
+    assert vp.saved_wake_pipeline("okay_nabu") == "pipecat"
+
+
+def test_saved_wake_pipeline_ignores_inherited_levels(monkeypatch):
+    """default/env pipelines must not stand in for an explicit wake choice (#282)."""
+    vp.clear_options_cache()
+    vp._store_cache = None
+    monkeypatch.setenv("REACHY_PROCESSING_SCOPE", "cloud")
+    monkeypatch.setenv("REACHY_PIPELINE", "pipecat")
+
+    vp.save_profile("default", "", vp.VoiceProfile(pipeline="pipecat"))
+    assert vp.saved_wake_pipeline("okay_nabu") == ""
+
+
+def test_saved_wake_pipeline_rejects_unknown_value(monkeypatch):
+    """An out-of-enum stored pipeline resolves to empty, never a live path (#282)."""
+    vp.clear_options_cache()
+    vp._store_cache = None
+    monkeypatch.setenv("REACHY_PROCESSING_SCOPE", "cloud")
+
+    vp.store_file().write_text(
+        '{"wake": {"okay_nabu": {"pipeline": "carrier_pigeon"}}}'
+    )
+    vp._store_cache = None
+    assert vp.saved_wake_pipeline("okay_nabu") == ""
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
