@@ -2,6 +2,16 @@
 
 Source documentation rechecked on 2026-11-13. See the dated audit for scope.
 
+## Owner acceptance as of 2 December 2026
+
+The hardware-free demo can run from a wheel on a development machine. Three issues remain open for the installed product.
+
+| Issue | Evidence still required |
+| --- | --- |
+| [#227 · Robot Git recovery](docs/GIT_RECONCILIATION_REGISTER_227.md) | Refresh the robot's branch, stash and worktree inventory. Verify recovery of unique commits and working files before reconciling protected refs. |
+| [#232 · HA dashboard and daemon](docs/DAEMON_APP_STATUS.md) | Verify the saved HA card, installed registration, daemon discovery and a single motor owner. Confirm the shutdown and rollback procedure under supervision. |
+| [#239 · Off-host recovery](docs/OUTAGE_PRESERVATION_RUNBOOK_239.md) | Verify transfer to approved encrypted storage and an isolated restore of the four private archives. Retain the originals and the restricted Pipecat source. |
+
 ## Deployment reference
 
 | Service | Role |

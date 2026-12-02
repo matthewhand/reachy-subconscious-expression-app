@@ -82,6 +82,49 @@ def installed_wheel(tmp_path_factory):
     return target, consumer, env
 
 
+def test_installed_daemon_entry_point(installed_wheel):
+    from importlib.metadata import distributions
+
+    target, _, _ = installed_wheel
+    (distribution,) = distributions(path=[str(target)])
+    (entry,) = distribution.entry_points.select(group="reachy_mini_apps")
+    assert entry.name == PACKAGE
+    assert entry.value == f"{PACKAGE}.main:ReachySubconsciousExpressionApp"
+    module = Path(*entry.module.split(".")).with_suffix(".py")
+    assert module.as_posix() in {str(path) for path in distribution.files}
+    assert (target / module).is_file()
+
+
+def test_installed_class_with_sdk(installed_wheel):
+    target, consumer, env = installed_wheel
+    probe = r"""
+from importlib.metadata import distributions
+from importlib.util import find_spec
+from pathlib import Path
+import sys
+
+target = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(target))
+if find_spec("reachy_mini") is None:
+    print("SDK absent")
+else:
+    from reachy_mini.apps.app import ReachyMiniApp
+
+    (distribution,) = distributions(path=[str(target)])
+    (entry,) = distribution.entry_points.select(group="reachy_mini_apps")
+    cls = entry.load()
+    assert issubclass(cls, ReachyMiniApp)
+    assert Path(sys.modules[cls.__module__].__file__).resolve().is_relative_to(target)
+    print("SDK class loaded")
+"""
+    result = _run(
+        [sys.executable, "-I", "-c", probe, str(target)], cwd=consumer, env=env,
+    ).strip().splitlines()
+    if result[-1] == "SDK absent":
+        pytest.skip("The consumer interpreter has no Reachy Mini SDK")
+    assert result[-1] == "SDK class loaded"
+
+
 # Run a new isolated interpreter outside both checkouts. Only the explicit
 # wheel installation is added, never the repository or temporary build source.
 SMOKE = r"""

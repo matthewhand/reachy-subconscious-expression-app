@@ -1,3 +1,4 @@
+---
 title: Reachy Subconscious Expression
 emoji: 🌒
 colorFrom: indigo
@@ -6,6 +7,7 @@ sdk: static
 pinned: false
 short_description: Subconscious body language for Reachy Mini chats
 tags: [reachy_mini, reachy_mini_python_app]
+---
 
 # reachy-subconscious-expression-app
 
@@ -36,37 +38,23 @@ LLM, but with key differences:*
    - Async agents (Hermes: external API, SSE progress, result injects or queues)
    - Event ingress (POST /notify, MQTT; configure via env)
 
-**Quick start (WebUI, no motors — safe to run anytime):**
+## Try the WebUI
+
+From the root of this checkout, use Python 3.12 or newer. The demo simulates the robot and listens on this computer's loopback interface.
 
 ```bash
-venv/bin/python -m uvicorn reachy_subconscious_expression_app.webui.server:app \
-  --host 0.0.0.0 --port 8082
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install .
+python -m reachy_subconscious_expression_app.webui --demo
 ```
 
-Open `http://<ip>:8082` — lands on **Glance** (`/glance`): Operating Mode pad
-(Sleep / Active / Guard / Puppet). Glance-first. Deeper knobs under **Settings — Core**.
+Open [Glance](http://127.0.0.1:8082/glance). Try Sleep, Statue, Animated, Chat or Guard. Puppet opens an overlay. Stop the preview with Ctrl+C. The [demo guide](docs/DEMO.md) describes which controls are simulated.
 
-**Demo mode** (hardware-free WebUI preview):
+## Running on a Reachy Mini
 
-```bash
-python -m reachy_subconscious_expression_app.webui --demo --port 0
-```
+Choose one motor owner. In standalone mode, systemd runs the folded app and a WebUI sidecar. In daemon-managed mode, the daemon discovers the installed app through the `reachy_mini_apps` entry point and supplies the robot connection. See [daemon registration and rollback](docs/DAEMON_APP_STATUS.md) before changing launch modes.
 
-See docs/DEMO.md for full details.
+The guardian manages lifecycle and motor ownership. The conversation thread handles speech and tools, and the expression thread consumes queued motion requests. See the [architecture diagram](docs/ARCHITECTURE.html).
 
-**Two deploy modes:**
-- **Standalone/dedicated:** systemd runs `folded_app` + WebUI sidecar.
-- **Daemon-managed (M63):** daemon discovers app via `reachy_mini_apps` entry point,
-  launches `python -u -m reachy_subconscious_expression_app.main`, injects robot
-  connection into `run(reachy_mini, stop_event)`. App takes shared file motor lock
-  before SDK connection. Run one mode at a time. See docs/DAEMON_APP_STATUS.md.
-
-**Role diagram:** guardian (lifecycle + motor-safety mutex) → conscious (mic, LLM,
-tools, TTS) + subconscious (motors, TTS 4 engines, expression LLM, queue drainer).
-Contract: JSON-line "motion desires" queue.
-
-**What's tested:** unit, WebUI and browser checks. DEVELOPER.md for test setup.
-UAT_PLAN.md for live acceptance.
-
-For full architecture diagram: docs/ARCHITECTURE.html (or /static/architecture.html
-in the WebUI).
+See [release status](STATUS.md) for outstanding acceptance gates, the [developer guide](DEVELOPER.md) for offline checks, and the [UAT plan](docs/UAT_PLAN.md) for supervised hardware acceptance.

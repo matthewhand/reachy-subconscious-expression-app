@@ -135,13 +135,15 @@ record waypoints and play the move back as a tiny performance.</p>
     <p class="mp-plabel">suggested primitives &middot; real registry names</p>
     <div id="mp-prims" class="mp-prims" data-testid="lab-moodpad-primitives"></div>
     <div class="mp-fire-row">
+      {% if not demo_mode %}
       <button id="mp-play-robot" class="btn btn--primary" type="button"
               data-testid="lab-moodpad-play-robot" disabled
               title="POST /express/emotion|dance/{name} (FAMILY)">Play on robot</button>
+      {% endif %}
       <span class="mono mp-status" id="mp-live-status" data-testid="lab-moodpad-live-status"
             role="status" aria-live="polite" style="margin:0;min-height:1em"></span>
     </div>
-    <p class="mp-note">Play on robot enqueues a real primitive (FAMILY).</p>
+    {% if not demo_mode %}<p class="mp-note">Play on robot enqueues a real primitive (FAMILY).</p>{% endif %}
   </section>
 
   <section class="card" aria-label="Avatar preview and sequencer">
@@ -294,7 +296,7 @@ record waypoints and play the move back as a tiny performance.</p>
   }
 
   function syncPlayRobot() {
-    playRobotBtn.disabled = fireBusy || !selected;
+    if (playRobotBtn) playRobotBtn.disabled = fireBusy || !selected;
   }
 
   function renderPrims(reg, entries) {
@@ -384,7 +386,7 @@ record waypoints and play the move back as a tiny performance.</p>
     });
   }
 
-  playRobotBtn.addEventListener('click', function () {
+  if (playRobotBtn) playRobotBtn.addEventListener('click', function () {
     if (!selected || fireBusy) return;
     var name = selected.name, kind = selected.kind;
     fireBusy = true;
@@ -431,7 +433,7 @@ record waypoints and play the move back as a tiny performance.</p>
       setLiveStatus('');
       renderPrims(reg);
       var gen = ++moodFetchGen;
-      fetchMoodPrims(reg, gen);
+      if (playRobotBtn) fetchMoodPrims(reg, gen);
       var n = performance.now();
       if (n - announced >= 500) { announced = n; liveEl.textContent = region; }
     }
@@ -742,7 +744,7 @@ record waypoints and play the move back as a tiny performance.</p>
   refreshSeq();
   setMood(v, a);
   ui();
-  probeCatalog();
+  if (playRobotBtn) probeCatalog();
   requestAnimationFrame(function (t) {
     last = t;
     requestAnimationFrame(tick);

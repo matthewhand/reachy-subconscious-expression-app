@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import builtins
+from html.parser import HTMLParser
 import importlib.util
 import os
 from pathlib import Path
 from unittest.mock import Mock
+from urllib.parse import urljoin, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -68,6 +70,41 @@ def test_pages_are_labelled_as_mocked(client, path):
     assert response.status_code == 200
     assert 'data-testid="demo-banner"' in response.text
     assert "mocked robot, no hardware" in response.text
+
+
+def test_preview_navigation_stays_within_the_demo(client):
+    class Links(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.hrefs = set()
+
+        def handle_starttag(self, tag, attrs):
+            href = dict(attrs).get("href")
+            if tag == "a" and href:
+                self.hrefs.add(href)
+
+    pages = ["/glance", "/diary", "/settings", "/lab", "/lab/deck",
+             "/lab/rhythm", "/lab/copilot", "/lab/moodpad"]
+    destinations = set()
+    for page in pages:
+        response = client.get(page)
+        response.raise_for_status()
+        links = Links()
+        links.feed(response.text)
+        for href in links.hrefs:
+            url = urlsplit(urljoin(str(response.url), href))
+            if url.netloc == response.url.netloc.decode():
+                destinations.add(url.path)
+
+    assert {"/glance", "/lab", "/settings"} <= destinations
+    for destination in sorted(destinations):
+        assert client.get(destination).is_success, destination
+
+
+def test_demo_moodpad_offers_local_playback_only(client):
+    html = client.get("/lab/moodpad").text
+    assert 'data-testid="lab-moodpad-play-robot"' not in html
+    assert 'data-testid="lab-moodpad-play"' in html
 
 
 def test_inherited_paths_and_credentials_are_ignored(tmp_path, monkeypatch):

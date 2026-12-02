@@ -65,6 +65,7 @@
 
 <section>
   <h2>Settings — Core</h2>
+  {% if not demo_mode %}
   <div class="settings-start-here info-card" data-testid="settings-start-here"
        style="margin:0 0 14px">
     <strong style="font-size:13px">Start here</strong>
@@ -74,6 +75,7 @@
       <li><a :href="_url('/credentials')" href="/credentials">Credentials</a> / <a :href="_url('/backends')" href="/backends">Backends</a></li>
     </ol>
   </div>
+  {% endif %}
 </section>
 
 <!-- M106 — collapsible domain sections.

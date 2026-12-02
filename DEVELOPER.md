@@ -10,14 +10,9 @@ references. Confirm the target checkout before making a deployment.
 - `systemd/` — unit examples for guardian + webui
 - `.grok/workflows/` — multi-agent workflows (e.g. `ui-screenshot-iterate`)
 
-## Services
-```bash
-sudo systemctl restart reachy-subconscious-webui    # dashboard only
-sudo systemctl restart reachy-subconscious-guardian # motors + conv + wake
-# daemon first if motor slot sticky:
-sudo systemctl restart reachy-mini-daemon.service && sleep 15
-sudo systemctl restart reachy-subconscious-guardian.service
-```
+## Service diagnosis
+
+Start with the [no-restart diagnosis matrix](docs/DAEMON_APP_STATUS.md#no-restart-diagnosis-matrix). Inspect the unit state, current app and motor owner before proposing a change. A stuck slot requires the owner's verified shutdown and rollback procedure.
 
 ## Ephemeral paths
 Live IPC defaults live under `/tmp/reachy-*` (tmpfs). Do **not** invent new hard-coded paths.

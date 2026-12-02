@@ -103,11 +103,13 @@
   the panel emits the config this schedule would produce — and the night-volume
   window can be applied to the live robot.</p>
 
+  {% if not demo_mode %}
   <div class="rh-grad" data-testid="lab-rhythm-graduated" role="status">
     <strong>Sandbox.</strong> This experiment graduated to
     <a href="/schedule">/schedule</a> (topbar calendar). The timeline editor
     below stays here for experimentation — operators should use the core page.
   </div>
+  {% endif %}
 
   <div class="rh-wrap">
     <section class="card" data-testid="lab-rhythm-timeline" aria-label="Daily rhythm timeline">

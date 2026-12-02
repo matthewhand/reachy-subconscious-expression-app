@@ -205,9 +205,11 @@
               <span class="muted text-meta" data-testid="sleep-wake-count"
                     x-text="wakeArmedCountLabel()"></span>
             </div>
+            {% if not demo_mode %}
             <a class="mode-panel__config-link text-meta" data-testid="sleep-wake-settings-link"
                :href="_url('/wake_words')" href="/wake_words"
                title="Engine, thresholds, per-word mode routing">Full settings</a>
+            {% endif %}
           </div>
 
           <div class="meta text-meta" style="margin:6px 0" data-testid="sleep-wake-meta"
@@ -604,6 +606,7 @@
             <span class="sensor-strip__dock-name">Voice</span>
             <span class="sr-only" x-text="!hud().audioReady() ? 'Voice · …' : (hud().announceOn() ? 'Voice on' : 'Voice off')"></span>
           </button>
+          {% if not demo_mode %}
           <a :href="hud()._url('/voice')" href="/voice"
              class="btn topbar-audio-btn topbar-announce__voice"
              data-testid="dock-announce-voice"
@@ -612,6 +615,7 @@
             <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
             <span class="sr-only">Voice settings</span>
           </a>
+          {% endif %}
           <div class="topbar-sfx" data-testid="dock-sfx"
                @keydown.escape.window="hud().sfxMenuOpen = false"
                @click.outside="hud().sfxMenuOpen = false">
@@ -858,7 +862,9 @@
                 <div class="meta text-meta" style="margin:6px 0" data-testid="express-audio-meta">
                   SFX filter <strong x-text="pickFilter"></strong>
                   · <span x-text="visible().length + ' shown'"></span>
+                  {% if not demo_mode %}
                   · <a :href="hud()._url('/animation_audio')" href="/animation_audio">Animation audio</a>
+                  {% endif %}
                 </div>
                 <div data-testid="express-empty" x-show="degraded" x-cloak class="t-danger text-meta" style="margin:8px 0">
                   Catalog empty or degraded — emotion/dance libraries failed to load.
