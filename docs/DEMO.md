@@ -17,9 +17,11 @@ application. The demo binds to loopback by default. Pass `--host` and
 Sleep, Statue, Animated, Guard, chat, volume, listening and e-stop use
 in-memory state shared by visitors to that instance. Restarting the demo
 resets it. E-stop stays latched until explicitly cleared in the demo.
-The camera returns bundled pose images. Lab and Settings display example
-data, with a simulated power selector. Credential and integration endpoints
-are unavailable.
+The camera returns bundled pose images. Settings offers a simulated power selector.
+In Lab, Deck controls the simulated robot, Rhythm edits a timeline, and Mood
+Pad plays recorded waypoints on the avatar. Copilot saves its preview in browser
+storage. Reset it from the Copilot drawer. Credential inputs and hardware-only
+actions are available in the installed operator interface.
 
 The demo does not load the live WebUI, guardian, daemon or integrations. It
 does not need XDG, IPC, robot configuration or credential files. Do not

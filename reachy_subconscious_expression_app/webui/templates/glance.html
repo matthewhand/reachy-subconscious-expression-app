@@ -69,6 +69,7 @@
                x-show="previewing" x-cloak>Preview</div>
         </div>
       </div>
+      {% if not demo_mode %}
       <div class="mode-card__pose" data-testid="puppet-pose-actions">
         <button type="button" class="btn" data-testid="puppet-reset-head"
                 :disabled="busy || isPending() || motorBusy"
@@ -79,6 +80,7 @@
         <span class="muted text-meta" role="status" aria-live="polite" x-text="motorRes"
               data-testid="puppet-motors-result"></span>
       </div>
+      {% endif %}
     </div>
     <div style="margin-bottom: 24px; border-bottom: 1px solid var(--border); padding-bottom: 16px;">
       <div class="glance-mode-pad" style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
@@ -126,6 +128,7 @@
       </div>
     </div>
 
+    {% if not demo_mode %}
     <div class="mode-schedule" data-testid="modes-schedule">
       <div class="mode-schedule__head">
         <strong>Schedule</strong>
@@ -143,13 +146,16 @@
       <div class="muted text-meta" data-testid="modes-schedule-now" x-text="scheduleNow"></div>
       <div class="muted text-meta" data-testid="modes-schedule-next" x-text="scheduleNext"></div>
     </div>
+    {% endif %}
 
     <div style="margin-bottom: 24px;">
+      {% if not demo_mode %}
       <div class="stack-row" style="margin-bottom:8px">
         <button type="button" class="btn" data-testid="toggle-sfx"
                 :class="sfxEnabled ? 'btn--primary' : ''"
                 @click="sfxEnabled = !sfxEnabled; toggleSfx()">Sound Effects</button>
       </div>
+      {% endif %}
       <div class="stack-row" style="margin-bottom:8px">
         <button type="button" class="btn" data-testid="toggle-wakeword"
                 :class="wakeListeningShown() ? 'btn--primary' : ''"
@@ -163,16 +169,19 @@
           <span x-text="wakeListeningButtonLabel()"></span>
         </button>
       </div>
+      {% if not demo_mode %}
       <div class="stack-row" style="margin-bottom:8px">
         <button type="button" class="btn" data-testid="toggle-object-detection"
                 :class="objectDetectionEnabled ? 'btn--primary' : ''"
                 @click="objectDetectionEnabled = !objectDetectionEnabled; toggleObjectDetection()">Object Detection</button>
       </div>
+      {% endif %}
     </div>
 
     {# Panel is a sibling of the tabs inside .mode-card so kiosk shows
        Sleep / Active / Guard actions on the same card. #}
     <div class="mode-panel" role="tabpanel" data-testid="mode-specifics">
+      {% if not demo_mode %}
       <div x-show="mode==='sleep'" data-testid="panel-sleep"
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">Motors at rest. Wake words below.</p>
@@ -205,11 +214,9 @@
               <span class="muted text-meta" data-testid="sleep-wake-count"
                     x-text="wakeArmedCountLabel()"></span>
             </div>
-            {% if not demo_mode %}
             <a class="mode-panel__config-link text-meta" data-testid="sleep-wake-settings-link"
                :href="_url('/wake_words')" href="/wake_words"
                title="Engine, thresholds, per-word mode routing">Full settings</a>
-            {% endif %}
           </div>
 
           <div class="meta text-meta" style="margin:6px 0" data-testid="sleep-wake-meta"
@@ -368,6 +375,7 @@
           </div>
         </div>
       </div>
+      {% endif %}
       <div x-show="mode==='active'" data-testid="panel-active"
            {% if _im != 'active' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">Conversation lives here.</p>
@@ -477,6 +485,7 @@
           </div>
         </div>
 
+        {% if not demo_mode %}
         <div data-testid="guard-zone-controls" id="guard-pan-controls" class="stack-row">
           <button type="button" class="btn" @click="pan('left')" data-testid="guard-pan-left"
                   :disabled="!guardEngaged || panBusy" title="Look left">Left</button>
@@ -529,6 +538,7 @@
           <span class="muted text-meta" role="status" aria-live="polite"
                 x-show="notifyExpressionMsg" x-cloak x-text="notifyExpressionMsg"></span>
         </div>
+        {% endif %}
       </div>
     </div>
     </div>
@@ -591,6 +601,7 @@
     </div>
     <div id="glance-audio-view" class="sensor-strip" data-testid="sensor-strip">
       <div class="sensor-strip__dock" data-testid="sensor-dock">
+        {% if not demo_mode %}
         <div class="sensor-strip__dock-btns">
           <button type="button" class="btn topbar-audio-btn"
                   data-testid="dock-announce-toggle"
@@ -606,7 +617,6 @@
             <span class="sensor-strip__dock-name">Voice</span>
             <span class="sr-only" x-text="!hud().audioReady() ? 'Voice · …' : (hud().announceOn() ? 'Voice on' : 'Voice off')"></span>
           </button>
-          {% if not demo_mode %}
           <a :href="hud()._url('/voice')" href="/voice"
              class="btn topbar-audio-btn topbar-announce__voice"
              data-testid="dock-announce-voice"
@@ -615,7 +625,6 @@
             <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
             <span class="sr-only">Voice settings</span>
           </a>
-          {% endif %}
           <div class="topbar-sfx" data-testid="dock-sfx"
                @keydown.escape.window="hud().sfxMenuOpen = false"
                @click.outside="hud().sfxMenuOpen = false">
@@ -672,6 +681,7 @@
             </div>
           </div>
         </div>
+        {% endif %}
         <div class="sensor-strip__dock-volume" data-testid="dock-volume"
              :title="'Speaker volume (ALSA) — ' + hud().volumeLabel() + (hud().speakersMuted() ? ' · mute-all latched' : '')">
           <label class="sr-only" for="dock-volume-slider"
@@ -715,6 +725,9 @@
     <div class="puppet-overlay puppet-slideout" data-testid="panel-puppet"
          data-slideout-edge="left">
         <div class="puppet-slideout__head" data-testid="puppet-slideout-head">Puppet</div>
+        {% if demo_mode %}
+        <a href="/lab/moodpad">Preview a movement in Mood Pad</a>
+        {% else %}
         <p class="mode-panel__blurb">
           Puppet is the left pane, not a mode — works in Sleep, Active, or Guard.
           Motors run one job at a time (queued if busy). E-stop still wins.
@@ -862,9 +875,7 @@
                 <div class="meta text-meta" style="margin:6px 0" data-testid="express-audio-meta">
                   SFX filter <strong x-text="pickFilter"></strong>
                   · <span x-text="visible().length + ' shown'"></span>
-                  {% if not demo_mode %}
                   · <a :href="hud()._url('/animation_audio')" href="/animation_audio">Animation audio</a>
-                  {% endif %}
                 </div>
                 <div data-testid="express-empty" x-show="degraded" x-cloak class="t-danger text-meta" style="margin:8px 0">
                   Catalog empty or degraded — emotion/dance libraries failed to load.
@@ -938,6 +949,7 @@
             </div>
           </div>
         </div>
+        {% endif %}
       </div>
   </div>
   {% if not demo_mode %}

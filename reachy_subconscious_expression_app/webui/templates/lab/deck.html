@@ -98,9 +98,11 @@
    aria-live="polite">Motors energized</p>
 <p class="lab-sub">Your operator console — drag tiles by the ⋮⋮ grip, expand one
 with ⤢, and everything stays where you left it.</p>
+{% if not demo_mode %}
 <p class="lab-sub" style="margin-top:-14px;font-family:var(--mono);font-size:11px"
    data-testid="lab-deck-live-note">
   Controls labelled <span class="live-tag">live</span> hit FAMILY endpoints.</p>
+{% endif %}
 
 <div class="board" id="board" data-testid="lab-deck-board" data-mode="active">
 
@@ -108,7 +110,7 @@ with ⤢, and everything stays where you left it.</p>
            data-testid="lab-deck-tile-robot">
     <header class="tile-head"><span class="glyph" aria-hidden="true">✦</span>
       <h2 class="tile-title">Robot</h2>
-      <span class="live-tag" title="FAMILY">live</span>
+      {% if not demo_mode %}<span class="live-tag" title="FAMILY">live</span>{% endif %}
       <button type="button" class="expand" data-testid="lab-deck-expand-robot"
               aria-label="Expand robot tile" aria-expanded="false">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip-robot">⋮⋮</span></header>
     <p class="status" id="st-robot" data-testid="lab-deck-status-robot"
@@ -131,7 +133,7 @@ with ⤢, and everything stays where you left it.</p>
            data-testid="lab-deck-tile-motors">
     <header class="tile-head"><span class="glyph" aria-hidden="true">⚙&#65038;</span>
       <h2 class="tile-title">Motors</h2>
-      <span class="live-tag" title="Reset head is FAMILY">live</span>
+      {% if not demo_mode %}<span class="live-tag" title="Reset head is FAMILY">live</span>{% endif %}
       <button type="button" class="expand" data-testid="lab-deck-expand-motors"
               aria-label="Expand motors tile" aria-expanded="false">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip-motors">⋮⋮</span></header>
     <p class="status" id="st-motors" data-testid="lab-deck-status-motors"
@@ -141,9 +143,11 @@ with ⤢, and everything stays where you left it.</p>
               id="sw-torque" data-testid="lab-deck-torque"
               aria-label="Toggle torque"></button>
       <span class="sw-label">Torque</span>
+      {% if not demo_mode %}
       <button type="button" class="btn" id="reset-head"
               data-testid="lab-deck-reset-head"
               title="POST /control/reset_head">Reset head</button>
+      {% endif %}
     </div>
   </section>
 
@@ -151,7 +155,7 @@ with ⤢, and everything stays where you left it.</p>
            data-testid="lab-deck-tile-voice">
     <header class="tile-head"><span class="glyph" aria-hidden="true">&#9834;</span>
       <h2 class="tile-title">Voice</h2>
-      <span class="live-tag" title="Volume is FAMILY">live</span>
+      {% if not demo_mode %}<span class="live-tag" title="Volume is FAMILY">live</span>{% endif %}
       <button type="button" class="expand" data-testid="lab-deck-expand-voice"
               aria-label="Expand voice tile" aria-expanded="false">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip-voice">⋮⋮</span></header>
     <p class="status" id="st-voice" data-testid="lab-deck-status-voice">Unmuted — output at 60%</p>
@@ -171,7 +175,7 @@ with ⤢, and everything stays where you left it.</p>
            data-testid="lab-deck-tile-chat">
     <header class="tile-head"><span class="glyph" aria-hidden="true">&#10077;</span>
       <h2 class="tile-title">Conversation</h2>
-      <span class="live-tag" title="Chat gate is FAMILY">live</span>
+      {% if not demo_mode %}<span class="live-tag" title="Chat gate is FAMILY">live</span>{% endif %}
       <button type="button" class="expand" data-testid="lab-deck-expand-chat"
               aria-label="Expand chat tile" aria-expanded="false">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip-chat">⋮⋮</span></header>
     <p class="status" id="st-chat" data-testid="lab-deck-transcript">conv process: idle</p>
@@ -206,7 +210,7 @@ with ⤢, and everything stays where you left it.</p>
            data-testid="lab-deck-tile-words">
     <header class="tile-head"><span class="glyph" aria-hidden="true">&#9673;</span>
       <h2 class="tile-title">Wake words</h2>
-      <span class="live-tag" title="Armed set is FAMILY">live</span>
+      {% if not demo_mode %}<span class="live-tag" title="Armed set is FAMILY">live</span>{% endif %}
       <button type="button" class="expand" data-testid="lab-deck-expand-words"
               aria-label="Expand wake words tile" aria-expanded="false">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip-words">⋮⋮</span></header>
     <p class="status" id="st-words" data-testid="lab-deck-status-words">2 of 3 wake words armed</p>
@@ -287,7 +291,7 @@ with ⤢, and everything stays where you left it.</p>
   function tiles() { return all('.board .tile'); }
   function setLiveChip(on) {
     var chip = $('#live-chip');
-    chip.textContent = on ? 'live' : 'offline';
+    chip.textContent = on ? (document.documentElement.dataset.demo === 'on' ? 'sim' : 'live') : 'offline';
   }
 
   /* ---------- persistence ---------- */
@@ -589,7 +593,8 @@ with ⤢, and everything stays where you left it.</p>
       $('#st-voice').textContent = 'Volume failed — ' + String(e && e.message || e);
     });
   });
-  $('#reset-head').addEventListener('click', function () {
+  var resetHead = $('#reset-head');
+  if (resetHead) resetHead.addEventListener('click', function () {
     if (!window.labConfirm('Reset head')) return;
     $('#st-motors').textContent = 'Resetting head…';
     jsonPost('/control/reset_head', {}).then(function (r) {

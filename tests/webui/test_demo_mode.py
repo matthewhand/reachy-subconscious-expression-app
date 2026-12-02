@@ -101,10 +101,18 @@ def test_preview_navigation_stays_within_the_demo(client):
         assert client.get(destination).is_success, destination
 
 
-def test_demo_moodpad_offers_local_playback_only(client):
-    html = client.get("/lab/moodpad").text
-    assert 'data-testid="lab-moodpad-play-robot"' not in html
-    assert 'data-testid="lab-moodpad-play"' in html
+@pytest.mark.parametrize(("page", "visible", "absent"), [
+    ("/settings", "power-save", ("night-volume-save", "quiet-enable", "vision-llm-unconfigured")),
+    ("/glance?mode=puppet", "panel-puppet", ("puppet-reset-head", "puppet-stand", "puppet-tts-play")),
+    ("/lab/moodpad", "lab-moodpad-play", ("lab-moodpad-play-robot",)),
+    ("/lab/rhythm", "lab-rhythm-copy-json", ("lab-rhythm-apply",)),
+    ("/lab/deck", "lab-deck-estop", ("lab-deck-reset-head",)),
+])
+def test_preview_controls(client, page, visible, absent):
+    html = client.get(page).text
+    assert f'data-testid="{visible}"' in html
+    for item in absent:
+        assert f'data-testid="{item}"' not in html
 
 
 def test_inherited_paths_and_credentials_are_ignored(tmp_path, monkeypatch):

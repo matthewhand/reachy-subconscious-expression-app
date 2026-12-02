@@ -80,7 +80,7 @@
 
 <h1 class="lab-h">Copilot</h1>
 <p class="lab-sub">Ask for a change in plain language. A local intent matcher drafts
-change-cards with the exact diff; nothing sticks until you press apply.</p>
+change-cards with the exact diff. {% if demo_mode %}Apply saves the preview in this browser.{% else %}Nothing sticks until you press apply.{% endif %}</p>
 
 <div class="cop-grid">
 
@@ -111,7 +111,8 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
 
 <script>(function () {
   'use strict';
-  var LS = 'lab.copilot.v1';
+  var preview = document.documentElement.dataset.demo === 'on';
+  var LS = preview ? 'lab.copilot.demo.v1' : 'lab.copilot.v1';
   var WAKE_IDS = ['okay_nabu', 'hey_luna', 'hey_mycroft', 'okay_computer', 'alexa',
     'choo_choo_homie', 'hey_home_assistant', 'hey_monster', 'stop'];
   var ARMABLE = ['okay_nabu', 'hey_luna', 'hey_mycroft', 'okay_computer', 'alexa',
@@ -267,6 +268,8 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
     }
   }
   function writeLive(key, val) {
+    // Preview changes are saved by the card in its browser-local store.
+    if (preview) return Promise.resolve({ok: true});
     try {
       if (COPILOT_UNWIRED.indexOf(key) > -1 || COPILOT_WIRED.indexOf(key) < 0)
         return Promise.resolve({
