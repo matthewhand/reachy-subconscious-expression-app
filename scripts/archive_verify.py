@@ -107,6 +107,19 @@ def _claim_findings(members: list[ArchiveMember]) -> list[str]:
     return findings
 
 
+def _duplicate_findings(members: list[ArchiveMember]) -> list[str]:
+    """Member names that appear more than once (can shadow on extraction)."""
+    seen: set[str] = set()
+    dupes: set[str] = set()
+    for m in members:
+        name = _member_name(m)
+        if name in seen:
+            dupes.add(name)
+        else:
+            seen.add(name)
+    return [f"duplicate member name: {name}" for name in sorted(dupes)]
+
+
 def _tar_unsafe_findings(members: list[ArchiveMember]) -> list[str]:
     """Unsafe names and escaping tar link targets."""
     findings: list[str] = []
@@ -174,7 +187,7 @@ def verify_tar_archive(archive_path: Path, extract_to: Path, dry_run: bool = Tru
         results["corrupt"] = f"unreadable tar: {e}"
         return results
     results["claims"] = _claim_findings(members)
-    results["unsafe"] = _tar_unsafe_findings(members)
+    results["unsafe"] = _tar_unsafe_findings(members) + _duplicate_findings(members)
     prefix = "(dry-run) " if dry_run else ""
     results["conflicts"] = [f"{prefix}{c}" for c in check_no_overwrite(extract_to, members)]
     return results
@@ -214,7 +227,7 @@ def verify_zip_archive(archive_path: Path, extract_to: Path, dry_run: bool = Tru
                     continue
                 if _is_unsafe_path(target):
                     unsafe.append(f"unsafe symlink target: {name} -> {target}")
-        results["unsafe"] = unsafe
+        results["unsafe"] = unsafe + _duplicate_findings(infos)
         prefix = "(dry-run) " if dry_run else ""
         results["conflicts"] = [f"{prefix}{c}" for c in check_no_overwrite(extract_to, infos)]
         if not dry_run:

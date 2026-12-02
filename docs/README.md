@@ -21,4 +21,6 @@
 - [Wake pipelines](WAKE_PIPELINES.md), [barge-in](BARGE_IN.md) and [ROS 2 adapter](ROS2_READONLY_ADAPTER.md)
 - [Ephemeral paths](EPHEMERAL_PATHS.md) and [documentation audit](REVIEW_2026-09-29.md)
 - [Git reconciliation register (#227)](GIT_RECONCILIATION_REGISTER_227.md): read-only branch/stash/worktree register template and refresh procedure
+- [Outage preservation runbook (#239)](OUTAGE_PRESERVATION_RUNBOOK_239.md): encrypted off-host destination, checksum and restore procedure
+- [Restricted artifact classification (#239)](RESTRICTED_ARTIFACT_CLASSIFICATION_239.md): categories that must never reach a source repo
 - [Rover tools and motion gate](ROVER_TOOLS.md): voice/chat model tools for the 6WD base

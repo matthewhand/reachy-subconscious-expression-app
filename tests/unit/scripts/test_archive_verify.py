@@ -526,3 +526,16 @@ def test_zip_symlink_target_size(tmp_path: Path, size: int, exit_code: int):
     assert code == exit_code, out
     if exit_code:
         assert "oversized symlink target" in out
+
+
+def test_tar_duplicate_member_flagged(tmp_path: Path):
+    archive = tmp_path / "dup.tar"
+    with tarfile.open(archive, "w") as tf:
+        for _ in range(2):
+            info = tarfile.TarInfo("dup.txt")
+            data = b"payload"
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    code, out = run_script(str(archive))
+    assert code == 1, out
+    assert "duplicate member name" in out
