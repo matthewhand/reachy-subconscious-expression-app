@@ -1,6 +1,10 @@
 <nav class="demo-banner" data-testid="demo-banner" aria-label="Demo">
   <strong>DEMO — mocked robot, no hardware</strong>
+  {% if page == "glance" and initial_mode == "puppet" %}
+  <a href="/lab/moodpad" data-testid="demo-puppet-preview">Mood Pad</a>
+  {% else %}
   <a href="/glance">Glance</a>
+  {% endif %}
   <a href="/lab">Lab</a>
   <a href="/settings">Settings</a>
 </nav>

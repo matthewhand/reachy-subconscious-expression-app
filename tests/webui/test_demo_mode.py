@@ -105,7 +105,7 @@ def test_preview_navigation_stays_within_the_demo(client):
 
 @pytest.mark.parametrize(("page", "visible", "absent"), [
     ("/settings", "power-save", ("night-volume-save", "quiet-enable", "vision-llm-unconfigured")),
-    ("/glance?mode=puppet", "panel-puppet", ("puppet-reset-head", "puppet-stand", "puppet-tts-play")),
+    ("/glance?mode=puppet", "demo-puppet-preview", ("puppet-reset-head", "puppet-stand", "puppet-tts-play")),
     ("/lab/moodpad", "lab-moodpad-play", ("lab-moodpad-play-robot",)),
     ("/lab/rhythm", "lab-rhythm-copy-json", ("lab-rhythm-apply",)),
     ("/lab/deck", "lab-deck-estop", ("lab-deck-reset-head",)),
