@@ -91,9 +91,11 @@ def test_preview_navigation_stays_within_the_demo(client):
         response.raise_for_status()
         links = Links()
         links.feed(response.text)
+        page_url = str(response.url)
+        origin = urlsplit(page_url)
         for href in links.hrefs:
-            url = urlsplit(urljoin(str(response.url), href))
-            if url.netloc == response.url.netloc.decode():
+            url = urlsplit(urljoin(page_url, href))
+            if (url.scheme, url.netloc) == (origin.scheme, origin.netloc):
                 destinations.add(url.path)
 
     assert {"/glance", "/lab", "/settings"} <= destinations
