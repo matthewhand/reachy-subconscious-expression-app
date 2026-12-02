@@ -100,14 +100,16 @@
   <h1 class="lab-h">Rhythm</h1>
   <p class="lab-sub">The robot's whole day as one editable 24-hour timeline. Sculpt
   sleep, quiet hours and guard windows directly instead of filling scattered forms;
-  the panel emits the config this schedule would produce — and the night-volume
-  window can be applied to the live robot.</p>
+  the panel emits the config this schedule would produce.{% if not demo_mode %}
+  The night-volume window can be applied to the live robot.{% endif %}</p>
 
+  {% if not demo_mode %}
   <div class="rh-grad" data-testid="lab-rhythm-graduated" role="status">
     <strong>Sandbox.</strong> This experiment graduated to
     <a href="/schedule">/schedule</a> (topbar calendar). The timeline editor
     below stays here for experimentation — operators should use the core page.
   </div>
+  {% endif %}
 
   <div class="rh-wrap">
     <section class="card" data-testid="lab-rhythm-timeline" aria-label="Daily rhythm timeline">
@@ -143,6 +145,7 @@
         <button class="btn btn--primary" id="rh-copy" data-testid="lab-rhythm-copy-json">Copy JSON</button>
         <button class="btn" id="rh-restore" data-testid="lab-rhythm-restore">Restore defaults</button>
       </div>
+      {% if not demo_mode %}
       <div class="rh-live" style="margin-top:12px;border-top:1px solid var(--border);padding-top:12px">
         <p style="margin:0 0 8px;font-size:12px;color:var(--muted)">
           Night-volume window applies for real (live config). Quiet and guard
@@ -156,6 +159,7 @@
         <p id="rh-apply-msg" data-testid="lab-rhythm-apply-msg" role="status"
            style="margin:6px 0 0;font-size:11px;min-height:1em"></p>
       </div>
+      {% endif %}
     </aside>
   </div>
 
@@ -294,7 +298,8 @@
       syncChip();
     });
   }
-  document.getElementById('rh-apply').addEventListener('click', function () {
+  var applyButton = document.getElementById('rh-apply');
+  if (applyButton) applyButton.addEventListener('click', function () {
     var btn = this, msgEl = document.getElementById('rh-apply-msg');
     btn.disabled = true;
     msgEl.textContent = 'applying…';
@@ -784,7 +789,7 @@
   renderAll();
   updateNow();
   setInterval(updateNow, 30000);
-  loadLive();
+  if (applyButton) loadLive();
 })();
 </script>
 {% endblock %}

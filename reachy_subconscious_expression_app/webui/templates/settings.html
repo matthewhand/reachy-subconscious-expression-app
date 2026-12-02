@@ -65,6 +65,7 @@
 
 <section>
   <h2>Settings — Core</h2>
+  {% if not demo_mode %}
   <div class="settings-start-here info-card" data-testid="settings-start-here"
        style="margin:0 0 14px">
     <strong style="font-size:13px">Start here</strong>
@@ -74,6 +75,7 @@
       <li><a :href="_url('/credentials')" href="/credentials">Credentials</a> / <a :href="_url('/backends')" href="/backends">Backends</a></li>
     </ol>
   </div>
+  {% endif %}
 </section>
 
 <!-- M106 — collapsible domain sections.
@@ -290,6 +292,7 @@
 
   <!-- ===== Audio & voice ===== (antenna registry card, plus the bespoke
        quiet-mode and night-volume panels). -->
+  {% if not demo_mode %}
   {% call section("audio", "Audio & voice", panels=2) %}
 
   <!-- Quiet mode (moved here from the Signals and Behaviours tabs so it has
@@ -480,9 +483,11 @@
     </div>
   </div>
   {% endcall %}
+  {% endif %}
 
   <!-- ===== Vision & guard ===== (all guard_* registry cards + the M99
        deep-pass vision-LLM panel). -->
+  {% if not demo_mode %}
   {% call section("vision", "Vision & guard", panels=((1 if vision_llm else 0) + 1)) %}
 
   <!-- M99 — Guard vision DEEP-PASS config panel (user-provided LLM-vision
@@ -618,6 +623,7 @@
 
   {% include "_guard_gallery_browser.html" %}
   {% endcall %}
+  {% endif %}
 
   <!-- ===== Behaviour ===== (auto-sleep, mood micro-expressions +
        notification-LLM registry cards + the bespoke power panel). -->
@@ -714,6 +720,7 @@
 
   <!-- ===== Integrations ===== (MCP-in-conversation registry card + HA
        media players to pause during urgent notifies). -->
+  {% if not demo_mode %}
   {% call section("integrations", "Integrations", panels=1) %}
   <div class="settings-card setting-row" style="margin-top:16px"
        data-testid="setting-urgent-media"
@@ -784,11 +791,14 @@
     </div>
   </div>
   {% endcall %}
+  {% endif %}
 
   <!-- ===== Display ===== (the WebUI display knobs: 2D HUD + top-bar
        capture thumbnail registry cards). -->
+  {% if not demo_mode %}
   {% call section("display", "Display") %}
   {% endcall %}
+  {% endif %}
 
 </section>
 

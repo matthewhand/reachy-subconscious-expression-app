@@ -4,6 +4,7 @@
 EXPERIMENTS = (
     {
         "slug": "deck",
+        "demo_blurb": "Arrange controls and try simulated modes, volume and e-stop.",
         "title": "Deck",
         "chip": "operate",
         "status": "live-wired",
@@ -17,6 +18,7 @@ EXPERIMENTS = (
     },
     {
         "slug": "rhythm",
+        "demo_blurb": "Edit a daily timeline and copy the proposed schedule as JSON.",
         "title": "Rhythm",
         "chip": "configure",
         "status": "graduated",
@@ -29,6 +31,7 @@ EXPERIMENTS = (
     },
     {
         "slug": "moodpad",
+        "demo_blurb": "Explore moods, record waypoints and play the motion on the avatar.",
         "title": "Mood Pad",
         "chip": "express",
         "status": "live-wired",
@@ -41,6 +44,7 @@ EXPERIMENTS = (
     },
     {
         "slug": "copilot",
+        "demo_blurb": "Draft configuration changes in plain language and apply them to a browser-local preview.",
         "title": "Copilot",
         "chip": "configure",
         "status": "live-wired",

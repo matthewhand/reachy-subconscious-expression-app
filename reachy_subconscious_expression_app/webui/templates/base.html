@@ -1299,6 +1299,7 @@
          aria-label="Lab — experimental pages">
         <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></svg>
       </a>
+      {% if not demo_mode %}
       <!-- Active Stack Indicator: Local LAN vs Cloud Hugging Face -->
       <a :href="_url('/status')" href="/status" class="topbar-stack-badge"
          data-testid="topbar-active-stack"
@@ -1314,6 +1315,7 @@
          aria-label="Connected Services Status">
         <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
       </a>
+      {% endif %}
 
       <a :href="_url('/settings')" href="/settings" class="btn topbar-icon-btn{{ ' active' if in_settings else '' }}"
          data-testid="topbar-settings"

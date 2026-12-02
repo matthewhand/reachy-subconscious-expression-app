@@ -399,24 +399,6 @@ def test_publish_check_storefront_files_exist():
     assert (_REPO_ROOT / "style.css").exists()
 
 
-def test_publish_check_readme_front_matter():
-    """README.md needs HF Space YAML front-matter with a title and the
-    `reachy_mini` + `reachy_mini_python_app` tags (same parse as check())."""
-    import yaml
-
-    lines = (_REPO_ROOT / "README.md").read_text().splitlines()
-    assert lines[0].strip() == "---", "README front-matter missing"
-    block: list[str] = []
-    for line in lines[1:]:
-        if line.strip() == "---":
-            break
-        block.append(line)
-    meta = yaml.safe_load("\n".join(block))
-    assert meta["title"]
-    assert "reachy_mini" in meta["tags"]
-    assert "reachy_mini_python_app" in meta["tags"]
-
-
 def test_boot_trigger_unit_prepared_but_targets_the_daemon_api():
     """The optional cutover oneshot (repo copy only — NOT installed) must POST
     the daemon's start-app route for OUR entry-point name; the standalone

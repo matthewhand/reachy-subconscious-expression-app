@@ -11,10 +11,10 @@ or Settings — checklist in <code>docs/LAB.md</code> and below.</p>
 {% for exp in lab_experiments %}
   <div class="card" data-testid="lab-card-{{ exp.slug }}">
     <span class="chip">{{ exp.chip }}</span>
-    {% if exp.status == 'graduated' %}
+    {% if not demo_mode and exp.status == 'graduated' %}
     <span class="chip" data-testid="lab-status-{{ exp.slug }}"
           style="border-color:var(--ok);color:var(--ok)">graduated</span>
-    {% elif exp.status == 'live-wired' %}
+    {% elif not demo_mode and exp.status == 'live-wired' %}
     <span class="chip" data-testid="lab-status-{{ exp.slug }}"
           style="border-color:var(--ember);color:var(--ember)">live-wired</span>
     {% else %}
@@ -23,8 +23,8 @@ or Settings — checklist in <code>docs/LAB.md</code> and below.</p>
     <h2 style="font-size:16px;margin:10px 0 6px">
       <a href="/lab/{{ exp.slug }}" style="color:inherit">{{ exp.title }}</a>
     </h2>
-    <p style="margin:0;color:var(--muted);font-size:13px">{{ exp.blurb }}</p>
-    {% if exp.core_route %}
+    <p style="margin:0;color:var(--muted);font-size:13px">{{ exp.demo_blurb if demo_mode else exp.blurb }}</p>
+    {% if exp.core_route and not demo_mode %}
     <p style="margin:10px 0 0;font-size:12px">
       Core UI: <a href="{{ exp.core_route }}" data-testid="lab-core-{{ exp.slug }}">{{ exp.core_route }}</a>
     </p>
@@ -43,6 +43,7 @@ or Settings — checklist in <code>docs/LAB.md</code> and below.</p>
     <li>Deep-link from Glance (topbar icon, Modes rail, or pad).</li>
     <li>Contract-test lab copy + core route + Glance link. Mark the catalog <code>graduated</code>.</li>
   </ol>
+  {% if not demo_mode %}
   <p style="margin:12px 0 0;font-size:13px;color:var(--muted)">
     <strong>Rhythm</strong> already did this: sandbox stays at
     <a href="/lab/rhythm">/lab/rhythm</a>; operators use
@@ -50,5 +51,6 @@ or Settings — checklist in <code>docs/LAB.md</code> and below.</p>
     (calendar icon). Next graduate: pick the page you open instead of the form
     it would replace, then follow the list.
   </p>
+  {% endif %}
 </section>
 {% endblock %}

@@ -186,11 +186,13 @@
 </nav>
 <main class="lab-main">
 {% block content %}{% endblock %}
+{% if not demo_mode %}
 <p class="lab-note" data-testid="lab-footer">/lab prototypes explore future operator
 surfaces for Reachy Mini. Sandbox state stays in this tab; controls labelled
 <strong>live</strong> or <strong>Apply to robot</strong> call FAMILY endpoints.
 Rhythm graduated to <a href="/schedule">/schedule</a>. Promotion checklist:
 <code>docs/LAB.md</code>.</p>
+{% endif %}
 </main>
 </body>
 </html>
