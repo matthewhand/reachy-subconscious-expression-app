@@ -8,12 +8,15 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 log = logging.getLogger(__name__)
+
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
 @dataclass
@@ -69,10 +72,28 @@ def load_manifest(manifest_path: Path) -> list[ArchiveEntry]:
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("archives"), list) or not data["archives"]:
         raise ValueError("manifest must contain a non-empty archives list")
-    return [
-        ArchiveEntry(name=e["name"], path=Path(e["path"]), expected_sha256=e["expected_sha256"])
-        for e in data["archives"]
-    ]
+    entries: list[ArchiveEntry] = []
+    seen: set[str] = set()
+    for raw in data["archives"]:
+        name = raw.get("name")
+        raw_path = raw.get("path")
+        expected = raw.get("expected_sha256")
+        if not isinstance(name, str) or not name:
+            raise ValueError("each archive needs a non-empty name")
+        if name in seen:
+            raise ValueError(f"duplicate archive name: {name}")
+        seen.add(name)
+        if not isinstance(raw_path, str) or not raw_path:
+            raise ValueError(f"{name}: path must be a non-empty string")
+        path = Path(raw_path)
+        if not path.is_absolute():
+            raise ValueError(f"{name}: path must be absolute: {raw_path}")
+        if not isinstance(expected, str) or not _SHA256_RE.match(expected):
+            raise ValueError(f"{name}: expected_sha256 must be 64 hex chars: {expected!r}")
+        entries.append(
+            ArchiveEntry(name=name, path=path, expected_sha256=expected.lower())
+        )
+    return entries
 
 
 def run_preservation(
@@ -92,6 +113,8 @@ def run_preservation(
         entry = replace(source, size_bytes=0, actual_sha256="", verified=False)
         report.archives.append(entry)
         try:
+            if entry.path.is_symlink():
+                raise OSError(f"refusing symlinked source: {entry.path}")
             if not entry.path.is_file():
                 raise OSError(f"missing or not a regular file: {entry.path}")
             entry.size_bytes = entry.path.stat().st_size

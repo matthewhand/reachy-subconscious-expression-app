@@ -45,6 +45,48 @@ managed app running.
    local holder. The app must acquire the same file lock used by the
    standalone guardian before the SDK context, mixer setup or WebUI starts.
 
+## App lifecycle
+
+A Reachy Mini app moves through distinct stages; a failure at one stage does
+not imply the others. Diagnose the exact stage before requesting any change.
+
+| Stage | Meaning | Read-only check |
+|-------|---------|-----------------|
+| Installed | Wheel metadata present in the shared apps environment | `importlib.metadata` entry-point read (step 3) |
+| Registered | Exactly one `reachy_mini_apps` entry point resolves to `…main:ReachySubconsciousExpressionApp` | entry-point value check |
+| Discovered | Daemon lists the app as available/installed | `GET /api/apps/list-available/installed` |
+| Start-requested | A start request has been issued (optional boot unit or dashboard) | `GET /api/apps/current-app-status` |
+| Running | App holds the daemon slot and the shared motor lock as sole owner | `GET /api/daemon/robot-app-lock-status` + `motor_lock.status()` |
+| Stopped | Slot and shared lock released, motors at rest | lock status + unit states |
+
+## No-restart diagnosis matrix
+
+Only the left column is permitted without separate explicit owner permission.
+
+| Action | Restart needed | Allowed offline / read-only |
+|--------|----------------|-----------------------------|
+| Read HA entity registry and dashboard view | No | Yes |
+| `GET` the three daemon REST endpoints | No | Yes |
+| Read installed entry-point metadata | No | Yes |
+| Read `motor_lock.status()` / unit states | No | Yes |
+| Load new app code / cut over install | Yes (approved window) | No — owner-gated |
+| Enable the optional daemon boot unit | Yes | No — owner-gated |
+| HAOS Core restart / dashboard edit / package install | Yes | No — owner-gated |
+
+## Offline inventory register
+
+The following can be inventoried from source without touching the robot; the
+offline test `tests/unit/app/test_daemon_app_lifecycle_232.py` asserts them.
+
+- Entry points: `pyproject.toml` `[project.scripts]` and
+  `[project.entry-points."reachy_mini_apps"]`.
+- Units: `systemd/reachy-subconscious-guardian.service`,
+  `reachy-subconscious-body.service`, `reachy-subconscious-webui.service`,
+  and the optional `reachy-subconscious-daemon-app-boot.service`.
+- Runtime modules: `main.py` (daemon entry, takes the lock before the SDK),
+  `folded_app.py` (standalone/injected serve, returns rc 3 on `MotorLockHeld`),
+  and `core/motor_lock.py` (shared flock + daemon probe + heartbeat).
+
 ## Acceptance and rollback
 
 The off-robot gate checks the installed wheel's entry point, all 14 starter

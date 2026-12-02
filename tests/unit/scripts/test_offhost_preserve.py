@@ -79,3 +79,59 @@ def test_serializing_snapshot_does_not_reopen_archive(archive):
     report = op.run_preservation(op.load_manifest(manifest), "", dry_run=True)
     source.unlink()
     assert report.to_json()["archives"][0]["actual_sha256"] == digest
+
+
+def test_malformed_checksum_is_rejected(tmp_path):
+    source = tmp_path / "a.enc"
+    source.write_bytes(b"x")
+    manifest = tmp_path / "m.json"
+    manifest.write_text(json.dumps({"archives": [
+        {"name": "a", "path": str(source), "expected_sha256": "not-a-hash"},
+    ]}))
+    assert op.main(["--manifest", str(manifest)]) == 2
+
+
+def test_uppercase_checksum_is_accepted(tmp_path):
+    source = tmp_path / "a.enc"
+    source.write_bytes(b"x")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest().upper()
+    manifest = tmp_path / "m.json"
+    manifest.write_text(json.dumps({"archives": [
+        {"name": "a", "path": str(source), "expected_sha256": digest},
+    ]}))
+    assert op.main(["--manifest", str(manifest)]) == 0
+
+
+def test_symlinked_source_is_refused(tmp_path):
+    real = tmp_path / "real.enc"
+    real.write_bytes(b"x")
+    link = tmp_path / "link.enc"
+    link.symlink_to(real)
+    digest = hashlib.sha256(real.read_bytes()).hexdigest()
+    manifest = tmp_path / "m.json"
+    manifest.write_text(json.dumps({"archives": [
+        {"name": "a", "path": str(link), "expected_sha256": digest},
+    ]}))
+    output = tmp_path / "report.json"
+    assert op.main(["--manifest", str(manifest), "--report", str(output)]) == 1
+    assert "symlinked" in json.loads(output.read_text())["errors"][0]
+
+
+def test_duplicate_names_are_rejected(tmp_path):
+    source = tmp_path / "a.enc"
+    source.write_bytes(b"x")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    manifest = tmp_path / "m.json"
+    manifest.write_text(json.dumps({"archives": [
+        {"name": "a", "path": str(source), "expected_sha256": digest},
+        {"name": "a", "path": str(source), "expected_sha256": digest},
+    ]}))
+    assert op.main(["--manifest", str(manifest)]) == 2
+
+
+def test_relative_path_is_rejected(tmp_path):
+    manifest = tmp_path / "m.json"
+    manifest.write_text(json.dumps({"archives": [
+        {"name": "a", "path": "relative/a.enc", "expected_sha256": "0" * 64},
+    ]}))
+    assert op.main(["--manifest", str(manifest)]) == 2
