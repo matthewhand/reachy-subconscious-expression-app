@@ -38,15 +38,18 @@
     <div style="margin-top:10px" data-testid="signals-motor">
       Motor:
       <span class="motor_controller"
-            x-text="motorPrim">{{ ((snap.motor_controller or {}).get('current_primitive')) or 'idle' if snap else 'n/a' }}</span>
+            x-text="motorPrim">{{ (((snap.motor_controller or {}).get('current_primitive')) or 'idle' if snap else 'n/a') | tojson }}</span>
     </div>
   </div>
 </section>
 <script>
 function signals() {
+  const motorLabel = (prim) => {
+    if (prim == null || prim === '' || prim === 'None') return 'idle';
+    return String(prim);
+  };
   return {
-    amb: null, hist: [],
-    motorPrim: {{ (((snap.motor_controller or {}).get('current_primitive')) or 'idle' if snap else 'n/a') | tojson }},
+    amb: null, hist: [], motorPrim: 'idle',
     async load() {
       try {
         const s = await (await reachyFetch('/state')).json();
@@ -55,7 +58,7 @@ function signals() {
         const prim = (s.subconscious && s.subconscious.current_primitive)
           || (s.motor_controller && s.motor_controller.current_primitive)
           || null;
-        this.motorPrim = prim || 'idle';
+        this.motorPrim = motorLabel(prim);
       } catch (e) {}
     },
   };
