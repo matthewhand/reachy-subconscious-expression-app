@@ -1,3 +1,6 @@
+// #338 — single canonical "active, not chatting" line (was duplicated).
+const GLANCE_ACTIVE_NOT_CHATTING = 'Awake — not chatting. Speak when ready.';
+
 function expressLive(cat) {
   cat = cat || { dances: [], emotions: [], audio_pick_filter: 'all', degraded: true, counts: {} };
   return {
@@ -1123,7 +1126,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         return 'Sleeping — use Active tab or a wake word';
       }
       if (this.liveMode === 'active' || s === 'idle') {
-        return 'Awake, not chatting — speak when ready; Hang up is idle until a chat starts';
+        return GLANCE_ACTIVE_NOT_CHATTING;
       }
       return 'Conversation controls for the Active lifecycle';
     },
@@ -1138,7 +1141,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       if (!s || s === 'unknown' || !this.liveMode) {
         return 'Lifecycle unknown/offline — not confirmed awake. Waiting for guardian.';
       }
-      return 'Awake — not chatting. Speak when ready, or change persona above.';
+      return GLANCE_ACTIVE_NOT_CHATTING;
     },
     hangBusyOuter() {
       try { return !!(Alpine.$data(document.body).hangBusy); } catch (e) { return false; }
