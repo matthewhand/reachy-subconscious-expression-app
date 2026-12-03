@@ -35,6 +35,12 @@ Mismatch makes the robot sound like two characters. Announcement TTS is therefor
 - [x] Keep gate OFF by default (no auto-enable on “match”)
 - Residual: many notify/narrator paths still pin `announce_engine="piper"` — not flipped in Phase 1
 
+Known `announce_engine="piper"` pins (intentional, hard-pinned; see #409):
+
+| File | Paths |
+|------|-------|
+| `narrator/__main__.py` | news / dev / phil beats (narrator piper voices) |
+
 ### Phase 2 — runtime (production)
 - [x] On persona switch, sync announce **voice file** to `Persona.voice` (piper id) via `set_current_persona` → `set_voice_selection` — **does not** touch gate or engine file
 - [x] High-urgency / loud notifies: `announce_voice=None` on content desire → `resolve_announce_voice` maps current persona when gate ON; gate OFF suppresses speak (intro stays espeak)
