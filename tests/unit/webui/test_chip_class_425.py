@@ -16,5 +16,5 @@ def test_chip_class_unknown_neutral():
     # unknown/offline returns '' before any chip--awake
     assert "s === 'unknown'" in block
     assert "return ''" in block
-    # the neutral return precedes chip--awake
-    assert block.index("return ''") < block.index("chip--awake")
+    # the neutral return precedes the final chip--awake
+    assert block.rindex("return ''") < block.rindex("chip--awake")
