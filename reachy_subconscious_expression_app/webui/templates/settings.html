@@ -831,8 +831,9 @@
   {% endcall %}
   {% endif %}
 
-  <!-- ===== Display ===== (the WebUI display knobs: 2D HUD + top-bar
-       capture thumbnail registry cards). -->
+  <!-- ===== Display ===== (the WebUI display knobs: top-bar capture
+       thumbnail registry cards). The dead 2D HUD toggle was removed (#303);
+       the unwired schematic stays out of the live UI. -->
   {% if not demo_mode %}
   {% call section("display", "Display") %}
   {% endcall %}

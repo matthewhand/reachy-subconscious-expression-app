@@ -395,20 +395,6 @@ def _guard_panorama_mode_put(v: dict) -> tuple[bool, str]:
         return False, "expected {enabled: bool}"
 
 
-def _hud_2d_get() -> dict:
-    from . import hud
-    return {"enabled": hud.enabled()}
-
-
-def _hud_2d_put(v: dict) -> tuple[bool, str]:
-    from . import hud
-    try:
-        hud.set_enabled(bool(v["enabled"]))
-        return True, ""
-    except (KeyError, TypeError):
-        return False, "expected {enabled: bool}"
-
-
 def _mcp_in_conversation_get() -> dict:
     from ..conscious import conv_mcp_settings
     return {"enabled": conv_mcp_settings.enabled()}
@@ -981,18 +967,6 @@ REGISTRY: list[Setting] = [
         fields=[Field("enabled", "bool", "Antennas follow noise")],
         get=_antenna_get, put=_antenna_put, tier="family", auto_save=True,
         section="audio",
-    ),
-    Setting(
-        key="hud_2d",
-        label="2D HUD",
-        help=("(No live effect today — kept for the future Signals HUD.) "
-              "Reserved toggle for the M92 2D HUD schematic (part callouts). "
-              "The slim Signals monitoring page does not show this HUD — the "
-              "toggle is not wired to live Signals. Default on; change only "
-              "if a future layout re-attaches the widget."),
-        fields=[Field("enabled", "bool", "2D HUD")],
-        get=_hud_2d_get, put=_hud_2d_put, tier="family", auto_save=True,
-        section="display",
     ),
     Setting(
         key="slack_unprefixed",
