@@ -368,6 +368,7 @@ class SetVoiceModeTool(_Tool):
         "Set how Reachy talks after a wake word. Pick exactly one value "
         "from the enum — do not invent a mode from their wording. "
         "local: the usual wake-word voice (default). "
+        "auto: use the configured Pipecat server's active pipeline. "
         "pipecat_fast: wake word, then the fast AI voice path. "
         "diarize: speaker-aware mode that requires the configured "
         "diarization backend; if that backend is missing Reachy says so "
@@ -377,9 +378,9 @@ class SetVoiceModeTool(_Tool):
     )
     parameters_schema = {"type": "object", "properties": {
         "mode": {"type": "string",
-                 "enum": ["local", "pipecat_fast", "diarize", "haru"],
+                 "enum": ["local", "auto", "pipecat_fast", "diarize", "haru"],
                  "description": (
-                     "local = usual voice; pipecat_fast = fast AI path; "
+                     "local = usual voice; auto = Pipecat active pipeline; pipecat_fast = fast AI path; "
                      "diarize = speaker-aware, fail visible if down; "
                      "haru = Haru-4B speech-to-speech, no tools."
                  )}},
@@ -389,11 +390,12 @@ class SetVoiceModeTool(_Tool):
         raw = kw.get("mode")
         if raw in (None, ""):
             raise user_settings.SettingError(
-                "Choose local, pipecat_fast, diarize, or haru.")
+                "Choose local, auto, pipecat_fast, diarize, or haru.")
         from ..conversation.voice_mode import set_mode
         v = set_mode(raw)
         spoken = {
             "local": "the usual voice",
+            "auto": "the Pipecat server's active pipeline",
             "pipecat_fast": "the fast voice path after a wake word",
             "diarize": "speaker-aware mode. If diarization is unavailable "
                        "I'll say so and stop",

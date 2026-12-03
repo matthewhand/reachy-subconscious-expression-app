@@ -41,6 +41,7 @@ from urllib.parse import urljoin
 import httpx
 
 from . import pipecat_transport as pt
+from . import pipeline_catalog
 from . import voice_mode as vm
 from . import wake_preroll
 from . import pipecat_mic_thread as _mic_thread
@@ -1167,6 +1168,10 @@ class PipecatClient:
         self._trickle_q: asyncio.Queue[dict[str, Any]] | None = None
         self.session_id: str | None = None
         self.pc_id: str | None = None
+        self.auto_pipeline = False
+        self.catalog: pipeline_catalog.PipelineCatalog | None = None
+        self.failure: str | None = None
+        self._phase = "discovery"
 
     @property
     def state(self) -> str:
@@ -1197,6 +1202,15 @@ class PipecatClient:
                                instructions=instructions, tools=tools)
 
     def _on_dc_message(self, message: Any) -> None:
+        if self.auto_pipeline and isinstance(message, str) and len(message) <= 16384:
+            try:
+                event = json.loads(message)
+            except (ValueError, RecursionError):
+                event = None
+            if (isinstance(event, dict) and event.get("label") == "rtvi-ai"
+                    and event.get("type") == "error" and isinstance(event.get("data"), dict)):
+                self.failure = "pipeline_stopped" if event["data"].get("fatal") is True else "pipeline_error"
+                return
         call = _ptools.parse_function_call(message)
         if call is None:
             return
@@ -1291,7 +1305,11 @@ class PipecatClient:
         if not url or not (enabled() or self._url_override):
             self._set_state("disabled")
             return
+        if self.auto_pipeline:
+            self.failure = None
         if not aiortc_available():
+            if self.auto_pipeline:
+                self.failure = "adapter"
             # A leftover _pc from a failed session is not a substitute.
             leftover = self._pc
             self._pc = None
@@ -1755,6 +1773,8 @@ class PipecatClient:
             self._set_state("closed")
             raise
         except Exception:
+            if self.auto_pipeline:
+                self.failure = self._phase
             logger.exception("pipecat client: session failed")
             self._ready = False
             self._set_state("disconnected")
@@ -1782,15 +1802,24 @@ class PipecatClient:
         if not base:
             self._set_state("disabled")
             return
-        pt.make_transport(vm.pipecat_transport_name(), base_url=base)
+        auto = self.auto_pipeline
+        self.catalog = None
+        self.failure = None
+        self._phase = "discovery"
+        pt.make_transport(vm.TRANSPORT_SMALLWEBRTC if auto else vm.pipecat_transport_name(), base_url=base)
         self._set_state("connecting")
         timeout = httpx.Timeout(connect=2.0, read=8.0, write=4.0, pool=2.0)
-        async with httpx.AsyncClient(timeout=timeout) as http:
-            status = await http.get(urljoin(base + "/", "status"))
-            body = status.json()
-            transports = body.get("transports") or []
-            if "webrtc" not in transports:
-                raise RuntimeError("runner does not list webrtc")
+        policy = {"trust_env": False, "follow_redirects": False} if auto else {}
+        async with httpx.AsyncClient(timeout=timeout, **policy) as http:
+            if auto:
+                catalog = await pipeline_catalog.discover(http, base)
+            else:
+                status = await http.get(urljoin(base + "/", "status"))
+                body = status.json()
+                if "webrtc" not in (body.get("transports") or []):
+                    raise RuntimeError("runner does not list webrtc")
+                catalog = None
+            self._phase = "signaling"
             persona = ""
             try:
                 from ..identity.personas import current_persona
@@ -1806,7 +1835,7 @@ class PipecatClient:
                 raise RuntimeError(f"POST /start HTTP {started.status_code}")
             start_body = started.json()
             self.session_id = start_body.get("sessionId")
-            ice = ice_servers_from_start(start_body)
+            ice = [] if auto else ice_servers_from_start(start_body)
 
             pc = _new_peer_connection(ice)
             self._pc = pc
@@ -1927,6 +1956,7 @@ class PipecatClient:
                 raise RuntimeError("failed to apply remote SDP")
             await self._patch_ice(http, base, list(ice_candidates))
             ice_candidates.clear()
+            self._phase = "media"
             if not await wait_peer_connected(pc, self._stop, ready_timeout_s()):
                 raise RuntimeError("peer connection did not become connected")
             self._ice_connected = True
@@ -1939,6 +1969,8 @@ class PipecatClient:
                 logger.info(
                     "pipecat client: cancelled leftover ICE gather after connect"
                 )
+        self.catalog = catalog
+        self._phase = "connection"
         self._mark_ready()
         self._set_state("connected")
         try:
@@ -2016,11 +2048,13 @@ async def wait_until_ready(timeout: float | None = None) -> bool:
     return bool(getattr(client, "ready", False))
 
 
-async def start_for_conversation() -> None:
+async def start_for_conversation(*, auto: bool = False) -> None:
     try:
         if not enabled():
             return
-        await get_client().ensure_running()
+        client = get_client()
+        client.auto_pipeline = auto
+        await client.ensure_running()
     except Exception:
         logger.exception("pipecat client: start failed")
 

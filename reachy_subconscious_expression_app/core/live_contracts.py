@@ -827,6 +827,8 @@ def write_voice_path(
     updated_at: float | None = None,
     pid: int | None = None,
     file: Path | None = None,
+    pipeline_catalog: dict | None = None,
+    pipeline_error: str | None = None,
 ) -> bool:
     """Publish the live voice path for the WebUI (separate process)."""
     payload = {
@@ -835,6 +837,10 @@ def write_voice_path(
         "updated_at": float(updated_at) if updated_at is not None else time.time(),
         "pid": int(pid) if pid is not None else os.getpid(),
     }
+    if pipeline_catalog is not None:
+        payload["pipeline_catalog"] = pipeline_catalog
+    if pipeline_error:
+        payload["pipeline_error"] = pipeline_error
     return _atomic_write_json(file or voice_path_file(), payload)
 
 
@@ -888,6 +894,8 @@ def configured_voice_path_label() -> str:
     try:
         from reachy_subconscious_expression_app.conversation import voice_mode as vm
         mode = vm.current()
+        if mode == vm.MODE_AUTO:
+            return "pipecat auto (configured)"
         if mode == vm.MODE_PIPECAT:
             return "pipecat (configured)"
         if mode == vm.MODE_DIARIZE:

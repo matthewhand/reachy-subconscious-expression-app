@@ -7,6 +7,13 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 
+def auto_pipecat_requested() -> bool:
+    """Whether the active wake/session mode delegates voice to Pipecat."""
+    from . import voice_mode
+
+    return voice_mode.current() == voice_mode.MODE_AUTO
+
+
 def get_realtime_handler(deps: Any, gradio_mode: bool = False, instance_path: Optional[str] = None):
     """
     Returns the appropriate realtime handler based on CONVERSATION_BACKEND env var.
@@ -22,9 +29,11 @@ def get_realtime_handler(deps: Any, gradio_mode: bool = False, instance_path: Op
 
     try:
         from ..core.processing_scope import prefer_local_pipeline
-        if prefer_local_pipeline() and backend not in ("local", "local_pipeline"):
+        if (auto_pipecat_requested() or prefer_local_pipeline()) and backend not in (
+            "local", "local_pipeline"
+        ):
             logger.info(
-                "processing_scope forces local pipeline (was %s)", backend,
+                "voice routing selects local handler (was %s)", backend,
             )
             backend = "local_pipeline"
     except Exception:
@@ -68,7 +77,9 @@ def get_handler_module_class() -> tuple[str, str]:
     backend = (os.getenv("CONVERSATION_BACKEND") or "").lower().strip() or "huggingface"
     try:
         from ..core.processing_scope import prefer_local_pipeline
-        if prefer_local_pipeline() and backend not in ("local", "local_pipeline"):
+        if (auto_pipecat_requested() or prefer_local_pipeline()) and backend not in (
+            "local", "local_pipeline"
+        ):
             backend = "local_pipeline"
     except Exception:
         pass

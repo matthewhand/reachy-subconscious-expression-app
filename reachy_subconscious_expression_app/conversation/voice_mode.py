@@ -22,9 +22,10 @@ log = logging.getLogger("voice_mode")
 SETTING_KEY = "voice_mode"
 MODE_LOCAL = "local"
 MODE_PIPECAT = "pipecat_fast"
+MODE_AUTO = "auto"
 MODE_DIARIZE = "diarize"
 MODE_HARU = "haru"
-MODES = (MODE_LOCAL, MODE_PIPECAT, MODE_DIARIZE, MODE_HARU)
+MODES = (MODE_LOCAL, MODE_AUTO, MODE_PIPECAT, MODE_DIARIZE, MODE_HARU)
 DEFAULT_MODE = MODE_LOCAL
 
 ENABLE_ENV = "REACHY_PIPECAT_ENABLED"
@@ -105,14 +106,22 @@ def clear_voice_path() -> None:
         pass
 
 
-def record_voice_path(path: str | None, *, reason: str = "") -> None:
+def record_voice_path(
+    path: str | None, *, reason: str = "", pipeline_catalog: dict | None = None,
+    pipeline_error: str | None = None,
+) -> None:
     global _last_voice_path
     _last_voice_path = path
     if not path:
         return
     try:
         from ..core import live_contracts
-        live_contracts.write_voice_path(path, reason=reason)
+        diagnostics = {}
+        if pipeline_catalog is not None:
+            diagnostics["pipeline_catalog"] = pipeline_catalog
+        if pipeline_error:
+            diagnostics["pipeline_error"] = pipeline_error
+        live_contracts.write_voice_path(path, reason=reason, **diagnostics)
     except Exception:
         pass
 
@@ -134,6 +143,9 @@ def voice_path() -> str:
 def current(*, wake_id: str | None = None) -> str:
     if _session_override in MODES:
         return _session_override
+    raw = user_settings.get(SETTING_KEY)
+    if raw == MODE_AUTO:
+        return MODE_AUTO
     wid = wake_id
     if wid is None:
         try:
@@ -149,7 +161,6 @@ def current(*, wake_id: str | None = None) -> str:
                 return mapped
         except Exception:
             pass
-    raw = user_settings.get(SETTING_KEY)
     if raw in MODES:
         return str(raw)
     return DEFAULT_MODE
@@ -193,28 +204,33 @@ def pipecat_fallback() -> str:
     return raw if raw in FALLBACKS else DEFAULT_FALLBACK
 
 
-def unavailable_pipecat_session(reason: str = "pipecat unavailable") -> VoiceSession:
+def unavailable_pipecat_session(
+    reason: str = "pipecat unavailable", *, mode: str = MODE_PIPECAT,
+    pipeline_error: str = "configuration",
+) -> VoiceSession:
     """Session when ``pipecat_fast`` cannot run. Default is fail-closed."""
-    if pipecat_fallback() == FALLBACK_LOCAL:
+    if mode != MODE_AUTO and pipecat_fallback() == FALLBACK_LOCAL:
         log.warning(
             "voice_mode=pipecat_fast unavailable — falling back to local (%s)",
             reason,
         )
         session = VoiceSession(
-            mode=MODE_PIPECAT, path=PATH_LOCAL, speak=PIPECAT_FALLBACK_LINE,
+            mode=mode, path=PATH_LOCAL, speak=PIPECAT_FALLBACK_LINE,
             fail_closed=False, log=reason,
         )
     else:
         log.error(
-            "voice_mode=pipecat_fast unavailable — %s "
-            "(REACHY_PIPECAT_FALLBACK=none; not using local STT/LLM/TTS)",
-            reason,
+            "voice_mode=%s unavailable — %s (no fallback to local STT/LLM/TTS)",
+            mode, reason,
         )
         session = VoiceSession(
-            mode=MODE_PIPECAT, path=PATH_PIPECAT_UNAVAILABLE, speak=None,
+            mode=mode, path=PATH_PIPECAT_UNAVAILABLE, speak=None,
             fail_closed=True, log=reason,
         )
-    record_voice_path(session.path, reason=reason)
+    if mode == MODE_AUTO:
+        record_voice_path(session.path, reason=reason, pipeline_error=pipeline_error)
+    else:
+        record_voice_path(session.path, reason=reason)
     return session
 
 
@@ -293,11 +309,11 @@ def unavailable_haru_session(reason: str = "haru unavailable") -> VoiceSession:
     return session
 
 
-def _pipecat_session() -> VoiceSession:
+def _pipecat_session(mode: str = MODE_PIPECAT) -> VoiceSession:
     """Pipecat availability and fail-closed policy shared by both selectors."""
     if pipecat_enabled():
         session = VoiceSession(
-            mode=MODE_PIPECAT, path=PATH_PIPECAT, speak=None, fail_closed=False,
+            mode=mode, path=PATH_PIPECAT, speak=None, fail_closed=False,
             log="smallwebrtc",
         )
         record_voice_path(session.path)
@@ -316,7 +332,7 @@ def _pipecat_session() -> VoiceSession:
             reason = "adapter not enabled or REACHY_PIPECAT_URL unset"
     except Exception:
         reason = "pipecat unavailable"
-    return unavailable_pipecat_session(reason)
+    return unavailable_pipecat_session(reason, mode=mode)
 
 
 def resolve_session(
@@ -332,8 +348,8 @@ def resolve_session(
             mode=mode, path="local", speak=None, fail_closed=False,
             log="default local pipeline",
         )
-    if mode == MODE_PIPECAT:
-        return _pipecat_session()
+    if mode in (MODE_PIPECAT, MODE_AUTO):
+        return _pipecat_session(mode)
 
     if mode == MODE_HARU:
         if haru_enabled():
