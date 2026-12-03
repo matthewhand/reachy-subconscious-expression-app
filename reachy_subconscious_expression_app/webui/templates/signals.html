@@ -38,18 +38,20 @@
     <div style="margin-top:10px" data-testid="signals-motor">
       Motor:
       <span class="motor_controller"
-            x-text="motorPrim">{{ (((snap.motor_controller or {}).get('current_primitive')) or 'idle' if snap else 'n/a') | tojson }}</span>
+            x-text="motorPrim">{{ (((snap.motor_controller or {}).get('current_primitive')) or 'Idle' if snap else 'n/a') | tojson }}</span>
     </div>
   </div>
 </section>
 <script>
 function signals() {
   const motorLabel = (prim) => {
-    if (prim == null || prim === '' || prim === 'None') return 'idle';
-    return String(prim);
+    if (prim == null || prim === '' || prim === 'None') return 'Idle';
+    // #392 — operator language: "simple_nod" -> "Simple nod".
+    const s = String(prim).replace(/[_-]+/g, ' ').trim();
+    return s.charAt(0).toUpperCase() + s.slice(1);
   };
   return {
-    amb: null, hist: [], motorPrim: 'idle',
+    amb: null, hist: [], motorPrim: 'Idle',
     async load() {
       try {
         const s = await (await reachyFetch('/state')).json();
