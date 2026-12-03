@@ -169,6 +169,23 @@ def _jpeg_size(jpeg):
     return 0, 0
 
 
+def _camera_detections_haar_enabled() -> bool:
+    """Whether GET /camera/detections may run Haar in the WebUI process (#46).
+
+    Default ON (preserves behaviour). Set ``REACHY_CAMERA_DETECTIONS_HAAR=0``
+    to skip in-process Haar and return gallery-only detections — use when the
+    WebUI process must not do CV work (e.g. a constrained host).
+    """
+    import os
+
+    return os.environ.get("REACHY_CAMERA_DETECTIONS_HAAR", "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+
+
 def _camera_detections_payload():
     """JSON body for GET /camera/detections. Never raises into the route."""
     from ...behaviours import camera_stream
@@ -204,7 +221,7 @@ def _camera_detections_payload():
             detections = gallery["detections"]
             via = "gallery"
             ts = gallery["ts"]
-        elif jpeg:
+        elif jpeg and _camera_detections_haar_enabled():
             try:
                 detections, dw, dh = _haar_live_detections(jpeg)
                 if dw:
@@ -213,6 +230,9 @@ def _camera_detections_payload():
             except Exception:
                 detections = []
                 via = "haar_error"
+        elif jpeg:
+            # Haar disabled in-process (#46): report the frame but no CV work.
+            via = "haar_disabled"
         age = (now - ts) if ts else None
         payload = {
             "ok": True,
