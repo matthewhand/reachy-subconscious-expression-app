@@ -115,6 +115,9 @@ def tick() -> str:
     state["last_phil_voice"] = phil_voice
 
     q = DesiresQueue()
+    # #409 — these three narrator beats intentionally hard-pin engine="piper"
+    # (narrator uses the piper news/dev/phil voices); they are NOT flipped to the
+    # soft-prefer network-TTS path. Inventory: narrator/__main__.py only.
     q.enqueue(MotionDesire(
         source="reaction", intent="alert", prosody="energetic", intensity=0.45,
         primitives=[pick_news_primitive(mood)],
