@@ -459,6 +459,9 @@
         finally { this.saving = false; }
       },
       phaseClass(p) {
+        // #395 — 'pending' (clock night, not yet applied) is visually distinct
+        // from 'dimmed' (applied night).
+        if (p === 'night' && this.applied_phase !== 'night') return 'badge badge--state badge--pending';
         return { day:'badge badge--state badge--active', night:'badge badge--state badge--idle', disabled:'badge badge--state badge--off' }[p] || 'badge badge--state badge--unconfigured';
       },
       phaseLabel() {
