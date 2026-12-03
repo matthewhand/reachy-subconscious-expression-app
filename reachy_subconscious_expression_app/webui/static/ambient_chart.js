@@ -104,12 +104,14 @@ function renderChart(container, data, sinceS) {
     style: 'background:var(--bg);border:1px solid var(--border);border-radius:4px;display:block',
   });
 
-  // ---- compute y-domain: 0..max(0.5, 1.5*maxRms) so spikes show ----
+  // ---- compute y-domain: 0..max(0.5, loud, 1.5*maxRms) so quiet series
+  // still fill the plot (the threshold bands top out at `loud`) (#326) ----
+  const th = data.thresholds || { silent: 0.005, quiet: 0.025, normal: 0.08, loud: 0.16 };
   const rmsVals = (data.samples || [])
     .map(s => s.rms)
     .filter(v => v != null && !Number.isNaN(v));
   const maxRms = rmsVals.length ? Math.max(...rmsVals) : 0;
-  const yMax = Math.max(0.5, maxRms * 1.5);
+  const yMax = Math.max(0.5, th.loud, maxRms * 1.5);
 
   // ---- ts domain: [ts_now - sinceS, ts_now] ----
   const tsEnd = data.ts_now || (Date.now() / 1000);
@@ -124,7 +126,6 @@ function renderChart(container, data, sinceS) {
   }
 
   // ---- threshold bands as faint horizontal stripes ----
-  const th = data.thresholds || { silent: 0.005, quiet: 0.025, normal: 0.08, loud: 0.16 };
   // Each band: [lo, hi, color]. very_loud is open-ended → capped at yMax.
   const bands = [
     [0,            th.silent,   BAND_COLORS.silent],
@@ -230,6 +231,8 @@ function renderPills(currentSinceS, onPick) {
     b.type = 'button';
     b.textContent = p.label;
     const active = p.s === currentSinceS;
+    b.setAttribute('aria-pressed', active ? 'true' : 'false');
+    b.setAttribute('aria-label', `Ambient window ${p.label}`);
     b.style.cssText = `
       padding:2px 8px;font-size:11px;border-radius:10px;cursor:pointer;
       border:1px solid ${active ? '#2d7a44' : 'var(--border)'};
