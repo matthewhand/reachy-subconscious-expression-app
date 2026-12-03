@@ -79,6 +79,10 @@ reachy_subconscious_expression_app = [
     "webui/data/**/*",
     "data/mcp_servers_starter.json",
     "skills/*.md",
+    "wakewords/models/*.json",
+    "wakewords/models/*.tflite",
+    "wakewords/models/openWakeWord/*.json",
+    "wakewords/models/openWakeWord/*.tflite",
 ]
 
 [tool.pytest.ini_options]
