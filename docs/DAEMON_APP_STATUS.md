@@ -35,11 +35,11 @@ managed app running.
    ~~~
 
    An empty list for version 0.0.1 matches the stale editable install found
-   on the robot. Version 0.0.2 gives the replacement wheel a distinct
-   identity. Build it from a reviewed commit, record the commit and wheel
-   SHA-256, and verify its registration in an isolated apps environment
-   before staging it for an approved install. The repository ignores generated
-   package metadata so a source checkout cannot ship a stale copy.
+   on the robot. The [verified 0.0.3 wheel](AUTO_VOICE.md#verified-package)
+   registers the app in an isolated apps environment. For any replacement
+   wheel, record the reviewed source commit and SHA-256 and verify registration
+   before staging it for an approved install. The repository excludes generated
+   package metadata.
 4. Check the standalone guardian and WebUI unit states and the shared motor
    lock. For a managed launch, the daemon must report this app as its sole
    local holder. The app must acquire the same file lock used by the
