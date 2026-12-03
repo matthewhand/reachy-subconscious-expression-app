@@ -60,3 +60,37 @@ For Pipecat setup, the error/status guide and the verified 0.0.3 wheel, see [Rea
 The guardian manages lifecycle and motor ownership. The conversation thread handles speech and tools, and the expression thread consumes queued motion requests. See the [architecture diagram](docs/ARCHITECTURE.html).
 
 See [release status](STATUS.md) for outstanding acceptance gates, the [developer guide](DEVELOPER.md) for offline checks, and the [UAT plan](docs/UAT_PLAN.md) for supervised hardware acceptance.
+
+## Roadmap TODO
+
+Hand off any item below to a less-experienced agent: each has a private-repo
+GitHub issue with Intent / Success / Constraints / Owner and step-by-step handoff
+notes. Full detail lives in [ROADMAP.md](ROADMAP.md).
+
+**Now**
+
+- [ ] #298 — Verify Glance/Settings across the viewport matrix (Playwright, per-viewport console/overflow/E-STOP/44px).
+- [ ] #299 — Confirm a live conversation reaches `session.update` and `/transcript` (resolve LiteLLM 401).
+- [ ] #300 — Expand the Playwright capture matrix beyond one PNG per tab.
+- [ ] #301 — Consolidate agent-tool delegation (D3) after real `agent-tool-usage.json` counts.
+- [ ] #296 — Provide wake-word assets for a fresh daemon install (0.0.3 wheel ships zero models) + offline packaging check.
+- [ ] #312 — Remove the Voice WIP banner once Phase 3 parity criteria are met.
+
+**Next**
+
+- [ ] #302 — Wire a non-LLM sleep/stop voice path (no transcript keyword matching).
+- [ ] #303 — Decide the 2D HUD: remove the dead toggle or re-attach the schematic to Signals.
+- [ ] #304 — M65 HA Assist real pipeline for `ha_assist` (if still desired).
+- [ ] #310 — Decide / re-implement the secondary active-mode persona (D5).
+- [ ] #308 — P3 polish + #46 leftover (ambient Y-scale, 44px sleep-wake, Integrations naming, idle mtime gate).
+
+**Later**
+
+- [ ] #309 — Daemon 50 Hz rate knob (upstream-blocked).
+- [ ] #305 — #41 guardian-state cross-process merge-under-flock.
+- [ ] #315 — #36 `/voice/deps` 202 job + progress endpoint.
+- [ ] #306 — #36 camera MJPEG generator off the sync loop.
+- [ ] #314 — #38 Copilot guard-hours live endpoint (product decision).
+- [ ] #307 — #43 per-label confidence floor; drop Haar from the patrol decision.
+- [ ] #311 — Hermes webhook/SSE if Hermes adds push (D4).
+- [ ] #313 — Full USER_GUIDE prose rewrite.

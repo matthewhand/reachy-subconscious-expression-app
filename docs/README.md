@@ -13,6 +13,7 @@
 - [**WebUI Makeover**](WEBUI_MAKEOVER.md): Glance-first WebUI design, kiosk overlays, and 3D kinematics.
 - [**Deployment Guide**](DEPLOY.md): Standalone systemd vs. daemon-managed M63 app.
 - [**Technical Debt**](DEBT.md): Tracked architectural debt and mitigation status.
+- [**Roadmap**](../ROADMAP.md): Now / Next / Later, each item linked to a private-repo issue. Handoff summary in the [README Roadmap TODO](../README.md#roadmap-todo).
 
 ## Operator and integration references
 

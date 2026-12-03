@@ -1,6 +1,19 @@
 # STATUS
 
-Source documentation rechecked on 2026-11-13. See the dated audit for scope.
+Source documentation rechecked on 2026-12-03. See the dated audit for scope.
+
+## Current state (2026-12-03)
+
+- **Git:** `master` clean and in sync with `origin/master` (`e1eafea`). Dangling
+  branches/worktrees/stashes cleared; the only non-master remote branch is the
+  protected/deployed `feat/lab-live-wire`.
+- **Issues:** all previously open outage/reconciliation issues (#227, #232, #239)
+  closed with offline scope delivered and hardware/HAOS acceptance handed off.
+  Open work is tracked as roadmap issues (#296, #298–#315) — see
+  [ROADMAP.md](ROADMAP.md) and the [README Roadmap TODO](README.md#roadmap-todo).
+- **Verification:** full offline suite green in a correct environment; local
+  `cv2`/`mcp` gaps are environmental (CI installs `opencv-python-headless<5` and
+  `mcp>=1.27.2,<2`).
 
 ## Owner acceptance as of 2 December 2026
 
@@ -119,12 +132,13 @@ confirming the running revision before deployment.
 
 | Item | Status |
 |------|--------|
-| Voice Phase 3 (chat/announce parity) | **WIP banner stays** |
-| Conversation actually speaking | HF realtime session.update has been aborting startup; hook now retries/restarts. LiteLLM classify is **401** (invalid proxy token). Transcript stays empty until a session is live |
+| Voice Phase 3 (chat/announce parity) | **WIP banner stays** — see #312 |
+| Conversation actually speaking | HF realtime session.update has been aborting; hook now retries/restarts. LiteLLM classify is **401** (invalid proxy token). Transcript stays empty until a session is live — see #299 |
 | Vision LLM deep-pass | **OFF** — look-at does not require it |
 | `wake_word_armed` while LISTENING | **By design** — wake-word is Sleep-only. Not a leftover deaf-toggle bug |
 | `/guard/latest_capture` | Gallery; can be hours stale. Not “now” |
-| USER_GUIDE full prose rewrite | Banner + glance-first sweep done 2026-08-13 |
+| USER_GUIDE full prose rewrite | Banner + glance-first sweep done 2026-08-13; full rewrite tracked in #313 |
+| Wake-word assets on a fresh install | 0.0.3 wheel ships zero `wakewords/models/` — see #296 |
 
 ## Operator references
 
