@@ -4,13 +4,12 @@
   <h3>Signals</h3>
   <p class="muted text-meta" style="margin:0 0 8px;font-size:11px" data-testid="signals-blurb">
     Ambient noise, auto-quiet history, and motor primitive.
-    Live 3D pose lives under Operating Mode → Puppet.
-    Ambient class thresholds are API-only
-    (<code>GET/POST /ambient_noise/thresholds</code>) — no WebUI editor on this slim page.
-    2D HUD toggle lives under
-    <a :href="_url('/settings')" href="/settings">Settings → Display</a>
-    (not rendered here — monitoring only).
-  </p>
+     Live 3D pose lives under Operating Mode → Puppet.
+     Ambient class thresholds are API-only
+     (<code>GET/POST /ambient_noise/thresholds</code>) — no WebUI editor on this slim page.
+     The 2D HUD schematic is not rendered here (monitoring only); the dead
+     Settings → Display toggle was removed (#303).
+   </p>
 
   <div x-data="signals()" x-init="load(); poll=setInterval(load,3000)"
        @alpine:destroy="clearInterval(poll)">

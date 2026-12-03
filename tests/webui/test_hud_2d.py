@@ -98,10 +98,10 @@ def test_signals_hud_follows_config_api_roundtrip(client):
     assert 'hud-box-' not in html
 
 
-def test_put_config_hud_2d_rejects_bad_body(client):
+def test_put_config_hud_2d_removed(client):
+    # #303: the dead hud_2d toggle was removed, so its config route is gone.
     r = client.put("/config/hud_2d", json={"nope": 1})
-    assert r.status_code == 400
-    assert r.json()["ok"] is False
+    assert r.status_code == 404
 
 
 # --- 3. the data-mapping module ----------------------------------------------

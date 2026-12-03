@@ -419,31 +419,12 @@ def test_notify_intro_pool_put_validates_and_clears(_notify_isolation):
 # --- M92 — 2D HUD toggle ---------------------------------------------------
 
 
-def test_hud_2d_in_snapshot_default_on():
+def test_hud_2d_removed_from_registry():
+    # #303: the dead 2D HUD toggle was removed (unwired schematic kept out
+    # of the live UI). It must no longer appear in the snapshot or by_key.
     snap = reg.snapshot()
-    s = next(x for x in snap if x["key"] == "hud_2d")
-    assert s["value"] == {"enabled": True}      # default ON
-    assert s["auto_save"] is True               # single bool -> instant save
-    assert s["tier"] == "family"
-    assert [f["name"] for f in s["fields"]] == ["enabled"]
-    assert s["fields"][0]["type"] == "bool"
-
-
-def test_hud_2d_put_roundtrip_and_persists():
-    setting = reg.by_key("hud_2d")
-    ok, err = setting.put({"enabled": False})
-    assert ok and err == ""
-    assert setting.get() == {"enabled": False}
-    # persisted to the file-backed toggle (survives a reboot)
-    assert hud.HUD_2D_FILE.read_text().strip() == "off"
-    ok, _ = setting.put({"enabled": True})
-    assert ok and setting.get() == {"enabled": True}
-
-
-def test_hud_2d_put_rejects_missing_key():
-    setting = reg.by_key("hud_2d")
-    ok, err = setting.put({})
-    assert not ok and "enabled" in err
+    assert all(x["key"] != "hud_2d" for x in snap)
+    assert reg.by_key("hud_2d") is None
 
 
 # ---- mcp_in_conversation (M97 master toggle, default ON) -------------------
@@ -624,7 +605,7 @@ def test_section_assignment_is_the_documented_mapping():
         "active_mode", "wave_to_chat", "micro_expr_mood",
     }
     assert by_section["integrations"] == {"mcp_in_conversation", "slack_unprefixed"}
-    assert by_section["display"] == {"hud_2d", "topbar_thumb"}
+    assert by_section["display"] == {"topbar_thumb"}
 
 
 # ---- wave_to_chat (issue #48) -----------------------------------------------
