@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -80,19 +82,37 @@ def test_voice_deps_install_success(client, monkeypatch, fake_status):
 
     monkeypatch.setattr(pkgs, "install", _install)
     r = client.post("/voice/deps/install", json={"engine": "piper"})
-    assert r.status_code == 200
-    assert r.json()["ok"] is True
+    assert r.status_code == 202
+    job_id = r.json()["job_id"]
+    # poll until done
+    for _ in range(50):
+        jr = client.get(f"/voice/deps/jobs/{job_id}")
+        if jr.json()["state"] in ("done", "error"):
+            break
+        time.sleep(0.02)
+    body = jr.json()
+    assert body["state"] == "done"
+    assert body["result"]["ok"] is True
     assert called["eid"] == "piper"
 
 
 def test_voice_deps_install_unknown_400(client, monkeypatch):
+    # Unknown engine now fails inside the job; the POST still 202s and the
+    # job records the error.
     def _raise(eid):
         raise pkgs.PackageError(f"unknown optional engine {eid!r}")
 
     monkeypatch.setattr(pkgs, "install", _raise)
     r = client.post("/voice/deps/install", json={"engine": "espeak"})
-    assert r.status_code == 400
-    assert r.json()["ok"] is False
+    assert r.status_code == 202
+    job_id = r.json()["job_id"]
+    for _ in range(50):
+        jr = client.get(f"/voice/deps/jobs/{job_id}")
+        if jr.json()["state"] in ("done", "error"):
+            break
+        time.sleep(0.02)
+    assert jr.json()["state"] == "error"
+    assert "unknown optional engine" in jr.json()["error"]
 
 
 def test_voice_deps_uninstall_success(client, monkeypatch, fake_status):
@@ -116,10 +136,23 @@ def test_voice_deps_uninstall_success(client, monkeypatch, fake_status):
     monkeypatch.setattr(pkgs, "uninstall", _uninstall)
     r = client.post("/voice/deps/uninstall",
                     json={"engine": "supertonic", "clear_models": False})
-    assert r.status_code == 200
-    body = r.json()
-    assert body["ok"] is True
+    assert r.status_code == 202
+    job_id = r.json()["job_id"]
+    for _ in range(50):
+        jr = client.get(f"/voice/deps/jobs/{job_id}")
+        if jr.json()["state"] in ("done", "error"):
+            break
+        time.sleep(0.02)
+    body = jr.json()
+    assert body["state"] == "done"
+    assert body["result"]["ok"] is True
     assert called == {"eid": "supertonic", "clear": False}
+
+
+def test_voice_deps_unknown_job_404(client):
+    r = client.get("/voice/deps/jobs/nope")
+    assert r.status_code == 404
+    assert r.json()["ok"] is False
 
 
 def test_voice_deps_install_requires_admin_when_enforced(monkeypatch):
@@ -137,5 +170,5 @@ def test_voice_deps_install_requires_admin_when_enforced(monkeypatch):
     assert r.status_code == 401
     r = lan.post("/voice/deps/install", json={"engine": "piper"},
                  headers={"Authorization": "Bearer adm-token-test"})
-    assert r.status_code == 200
+    assert r.status_code == 202
     assert r.json()["ok"] is True

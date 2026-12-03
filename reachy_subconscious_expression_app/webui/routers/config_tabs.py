@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -594,44 +595,59 @@ def register(app) -> None:
         })
 
     @app.post("/voice/deps/install", tags=["admin"], dependencies=_ADMIN,
-              responses={400: _ERR_400, 500: {"model": ErrorResponse}})
+              responses={202: {"description": "Job accepted"}, 400: _ERR_400,
+                         500: {"model": ErrorResponse}})
     async def voice_deps_install(body: VoiceDepAction) -> JSONResponse:
-        """pip-install an optional on-device TTS engine into the live venv.
+        """Queue an optional on-device TTS engine install; return 202 + job id.
 
-        ADMIN: mutates site-packages. Can take minutes on first download.
+        The pip work runs in a background thread; poll
+        ``GET /voice/deps/jobs/{job_id}`` for progress (#315).
         """
         from reachy_subconscious_expression_app.tts import packages as tts_pkgs
-        try:
-            result = await asyncio.to_thread(
-                tts_pkgs.install, body.engine.strip().lower())
-            return JSONResponse(result)
-        except tts_pkgs.PackageError as e:
-            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
-        except Exception as e:
-            log.exception("voice/deps/install failed")
-            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+        from reachy_subconscious_expression_app.webui import voice_deps_jobs as jobs
+
+        engine = body.engine.strip().lower()
+        job = jobs.new_job("install", engine)
+
+        def _run() -> dict:
+            return tts_pkgs.install(engine)
+
+        threading.Thread(target=jobs.run_job, args=(job.id, _run), daemon=True).start()
+        return JSONResponse({"ok": True, "job_id": job.id, "state": job.state},
+                            status_code=202)
 
     @app.post("/voice/deps/uninstall", tags=["admin"], dependencies=_ADMIN,
-              responses={400: _ERR_400, 500: {"model": ErrorResponse}})
+              responses={202: {"description": "Job accepted"}, 400: _ERR_400,
+                         500: {"model": ErrorResponse}})
     async def voice_deps_uninstall(body: VoiceDepAction) -> JSONResponse:
-        """pip-uninstall an optional on-device TTS engine + wipe its model cache.
+        """Queue an optional on-device TTS engine uninstall; return 202 + job id.
 
-        ADMIN: mutates site-packages. Shared deps (onnxruntime, …) are kept.
-        Other apps in apps_venv that depended on the package lose it too.
+        The pip work runs in a background thread; poll
+        ``GET /voice/deps/jobs/{job_id}`` for progress (#315).
         """
         from reachy_subconscious_expression_app.tts import packages as tts_pkgs
-        try:
-            result = await asyncio.to_thread(
-                tts_pkgs.uninstall,
-                body.engine.strip().lower(),
-                clear_models=bool(body.clear_models),
-            )
-            return JSONResponse(result)
-        except tts_pkgs.PackageError as e:
-            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
-        except Exception as e:
-            log.exception("voice/deps/uninstall failed")
-            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+        from reachy_subconscious_expression_app.webui import voice_deps_jobs as jobs
+
+        engine = body.engine.strip().lower()
+        clear = bool(body.clear_models)
+        job = jobs.new_job("uninstall", engine)
+
+        def _run() -> dict:
+            return tts_pkgs.uninstall(engine, clear_models=clear)
+
+        threading.Thread(target=jobs.run_job, args=(job.id, _run), daemon=True).start()
+        return JSONResponse({"ok": True, "job_id": job.id, "state": job.state},
+                            status_code=202)
+
+    @app.get("/voice/deps/jobs/{job_id}", tags=["webui"], dependencies=_FAMILY)
+    async def voice_deps_job_status(job_id: str) -> JSONResponse:
+        """Progress for a voice-deps install/uninstall job (#315)."""
+        from reachy_subconscious_expression_app.webui import voice_deps_jobs as jobs
+
+        job = jobs.get_job(job_id)
+        if job is None:
+            return JSONResponse({"ok": False, "error": "unknown job"}, status_code=404)
+        return JSONResponse({"ok": True, **job.as_dict()})
 
     @app.post("/voice/select", tags=["expression"], dependencies=_FAMILY,
               responses={500: {"model": ErrorResponse, "description": "Engine selection failed."}})
