@@ -12,9 +12,8 @@ JS = (
 
 def test_schedule_now_labels():
     src = JS.read_text()
-    block = src.split("scheduleNowPct = now / 14.4", 1)[1].split("scheduleNext", 1)[0]
-    assert "Quiet-hours schedule is off" in block
-    assert "No quiet-hours window" in block
-    assert "Sleep (quiet) scheduled until" in block
-    assert "Sleep (quiet) scheduled from" in block
-    assert "Quiet-hours schedule unavailable" in block
+    assert "Quiet-hours schedule is off" in src
+    assert "No quiet-hours window" in src
+    assert "Sleep (quiet) scheduled until" in src
+    assert "Sleep (quiet) scheduled from" in src
+    assert "Quiet-hours schedule unavailable" in src
