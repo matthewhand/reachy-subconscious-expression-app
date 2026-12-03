@@ -414,3 +414,27 @@ def test_camera_detections_off_when_toggle_off(client, monkeypatch):
     assert r.status_code == 200
     assert r.json()["enabled"] is False
     assert r.json()["detections"] == []
+
+
+def test_camera_detections_haar_disabled_skips_cv(client, monkeypatch, tmp_path):
+    """#46: REACHY_CAMERA_DETECTIONS_HAAR=0 skips in-process Haar (gallery-only)."""
+    from reachy_subconscious_expression_app.webui.routers import control as ctl
+    from reachy_subconscious_expression_app.guard import settings as gs
+    from reachy_subconscious_expression_app.behaviours import camera_stream
+
+    monkeypatch.setenv("REACHY_CAMERA_DETECTIONS_HAAR", "0")
+    monkeypatch.setenv("REACHY_CAMERA_FRAME_FILE", str(tmp_path / "frame.jpg"))
+    (tmp_path / "frame.jpg").write_bytes(b"\xff\xd8\xff\xd9")  # minimal jpeg-ish
+    monkeypatch.setattr(gs, "express_on_detection", lambda: True)
+    monkeypatch.setattr(camera_stream, "enabled", lambda: True)
+    monkeypatch.setattr(ctl, "_fresh_gallery_detections", lambda now: None)
+    # Fail loudly if Haar is invoked.
+    monkeypatch.setattr(ctl, "_haar_live_detections",
+                        lambda jpeg: pytest.fail("Haar must not run when disabled"))
+    ctl._overlay_cache["at"] = 0.0
+    ctl._overlay_cache["payload"] = None
+    r = client.get("/camera/detections")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["detections"] == []
+    assert body["via"] == "haar_disabled"
