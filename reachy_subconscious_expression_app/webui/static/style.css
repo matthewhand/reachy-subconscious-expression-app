@@ -4770,6 +4770,7 @@ nav.subnav::-webkit-scrollbar, .mode-tabs::-webkit-scrollbar { display: none; } 
   .sleep-wake-arm .btn-group__btn { min-height: 44px; }
   /* #331 — ambient window pills reach the 44px touch-target floor. */
   .ambient-pill { min-height: 44px; }
+  .ambient-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 
 /* Issue #66 — the side panel is taller than the viewport on a laptop: keep a
