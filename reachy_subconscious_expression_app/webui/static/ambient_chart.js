@@ -290,12 +290,19 @@ export function mount(container, options = {}) {
   let inFlight = false;
 
   function renderPillsBar() {
+    const hadFocus = pillsSlot.contains(document.activeElement);
     pillsSlot.innerHTML = '';
     pillsSlot.appendChild(renderPills(sinceS, (s) => {
       sinceS = Math.min(s, MAX_SINCE_S);
       renderPillsBar();
       fetchAndRender();
     }));
+    // #351 — the bar full-rebuilds on each pick; restore focus to the
+    // active pill so keyboard users don't lose their place.
+    if (hadFocus) {
+      const active = pillsSlot.querySelector('.ambient-pill[aria-pressed="true"]');
+      if (active) active.focus();
+    }
   }
 
   async function fetchAndRender() {
