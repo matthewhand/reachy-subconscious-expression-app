@@ -32,7 +32,7 @@ import importlib
 import os
 import logging
 import threading
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
 from ..core.queue import DesiresQueue
 from ..audio.volume import VolumeController
@@ -46,6 +46,7 @@ from .conv_camera_tool import install_camera_tool, remove_camera_tool
 from .conv_guide_tool import install_guide_tool, remove_guide_tool
 from .conv_mcp_tools import install_mcp_tools, remove_mcp_tools
 from ..conversation import reply_audio_meter
+from ..conversation.backend_selector import auto_pipecat_requested
 from .conv_mic_pump import install_nonblocking_mic, remove_nonblocking_mic
 from .conv_inject import (
     HANDLER_MODULE_CLASSES,
@@ -136,6 +137,8 @@ def _authorize_wake_realtime():
     try:
         from ..wakewords import pipeline_map
         from ..conversation import realtime_guard as rg
+        if auto_pipecat_requested():
+            return None
         pipe = pipeline_map.current_pipeline()
         handoff = rg.handoff_pending()
         if pipe.conversation != pipeline_map.CONVERSATION_OPENAI and not handoff:
@@ -308,6 +311,13 @@ def prepare_hf_conv_environment() -> dict[str, str | None]:
     for k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND", "MODEL_NAME"):
         if k not in snapshot:
             snapshot[k] = os.environ.get(k)
+
+    if auto_pipecat_requested():
+        # The local handler owns Pipecat's handshake and failure policy. Use
+        # the vendor app's OpenAI dispatch slot to install that handler.
+        os.environ["CONVERSATION_BACKEND"] = "local"
+        os.environ["BACKEND_PROVIDER"] = "openai"
+        return snapshot
 
     # Per-wake-word pipeline (wakewords.pipeline_map): the summoned agent may
     # ask for OpenAI Realtime for this session. Takes precedence over the
@@ -685,7 +695,14 @@ class ConvManager:
 
     def _run_managed(self, rt_ticket=None) -> None:
         import os
-        with managed_hf_conv_session() as openai_env_snapshot:
+        with managed_hf_conv_session() as openai_env_snapshot, ExitStack() as auto_restore:
+            auto_pipecat = auto_pipecat_requested()
+            if auto_pipecat:
+                import reachy_mini_conversation_app.openai_realtime as stock_oa
+
+                auto_restore.callback(
+                    setattr, stock_oa, "OpenaiRealtimeHandler", stock_oa.OpenaiRealtimeHandler,
+                )
 
             # Early config shims (additional reachy_mini config wiring for HF direct/ws etc).
             # Handler bind is already done by prepare; this is for the extra helpers.
@@ -693,7 +710,19 @@ class ConvManager:
                 import reachy_mini_conversation_app.config as stock_config
                 import os
                 stock_config.HF_BACKEND = 'huggingface'
-                stock_config.BACKEND_PROVIDER = 'huggingface'
+                if auto_pipecat:
+                    auto_restore.callback(
+                        setattr, stock_config, "BACKEND_PROVIDER", stock_config.BACKEND_PROVIDER,
+                    )
+                    stock_config.BACKEND_PROVIDER = "openai"
+                    cfg = getattr(stock_config, "config", None)
+                    if hasattr(cfg, "BACKEND_PROVIDER"):
+                        auto_restore.callback(
+                            setattr, cfg, "BACKEND_PROVIDER", cfg.BACKEND_PROVIDER,
+                        )
+                        cfg.BACKEND_PROVIDER = "openai"
+                else:
+                    stock_config.BACKEND_PROVIDER = "huggingface"
                 # 0.6.2 stock HF: do not overwrite HF_LOCAL_CONNECTION_MODE (it is
                 # the constant "local"). Keep get_hf_connection_selection compatible
                 # with HFConnectionSelection.has_target + session_url.
@@ -1055,7 +1084,14 @@ class ConvManager:
                 # overwrite openai_env_snapshot; the one from the very first prepare is
                 # used in finally to restore the caller's original polluting values.
                 prepare_hf_conv_environment()
-                if rt_ticket is not None:
+                if auto_pipecat_requested():
+                    # Bind after prepare, before stock dispatch, so a stale
+                    # vendor class/setting cannot launch another provider.
+                    import reachy_mini_conversation_app.openai_realtime as stock_oa
+                    from ..conversation.local_pipeline import LocalPipelineHandler
+
+                    stock_oa.OpenaiRealtimeHandler = LocalPipelineHandler
+                elif rt_ticket is not None:
                     # Last bind wins: the guarded handler gets THIS session's
                     # stop_event for its abort check + end callback.
                     _bind_guarded_openai_handler(self.stop_event)

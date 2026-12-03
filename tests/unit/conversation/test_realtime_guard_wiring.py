@@ -417,3 +417,92 @@ def test_handoff_verb_restarts_conversation_without_sleep(
     g._handle_request_verb(live_contracts.VERB_HANDOFF_REALTIME, "voice")
     assert g.conscious.events == ["stop", "start"]
     assert slept == []
+
+
+@pytest.mark.parametrize("wake_id,handoff", [("hey_mycroft", False), ("okay_nabu", True)])
+def test_pipecat_auto_does_not_consume_realtime_arm(guard_env, live_wake, monkeypatch, wake_id, handoff):
+    from reachy_subconscious_expression_app.conscious import conv_manager as cm
+    from reachy_subconscious_expression_app.conversation import voice_mode
+
+    live_wake(wake_id)
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    monkeypatch.setenv("REACHY_WAKEWORD_VOICE_MODES", f"{wake_id}:haru")
+    rg.arm(source="test")
+    if handoff:
+        rg.request_handoff()
+
+    voice_mode.set_mode("auto")
+    voice_mode.clear_session_override()
+    assert cm._authorize_wake_realtime() is None
+    assert rg.arm_status() is not None
+    assert rg.active_ticket() is None
+    assert rg.handoff_pending() is handoff
+
+    voice_mode.set_mode("local")
+    voice_mode.clear_session_override()
+    assert cm._authorize_wake_realtime() is not None
+    assert rg.handoff_pending() is False
+    assert rg.arm_status() is None
+
+
+@pytest.mark.parametrize("provider", ["huggingface", "openai", "gemini"])
+def test_pipecat_auto_reaches_local_handler_despite_stale_provider(
+        guard_env, live_wake, fake_stock, monkeypatch, provider):
+    from unittest.mock import MagicMock
+    from types import ModuleType, SimpleNamespace
+    from reachy_subconscious_expression_app.conscious import conv_manager as cm
+    from reachy_subconscious_expression_app.conversation import backend_selector, voice_mode
+    from reachy_subconscious_expression_app.core import provider_mode, user_settings
+
+    class LocalPipelineHandler:
+        def __init__(self, *args, **kwargs):
+            pass
+
+    local_module = ModuleType("reachy_subconscious_expression_app.conversation.local_pipeline")
+    local_module.LocalPipelineHandler = LocalPipelineHandler
+    monkeypatch.setitem(sys.modules, local_module.__name__, local_module)
+    vendor_config = ModuleType("reachy_mini_conversation_app.config")
+    vendor_config.BACKEND_PROVIDER = provider
+    vendor_config.config = SimpleNamespace(BACKEND_PROVIDER=provider)
+    monkeypatch.setitem(sys.modules, vendor_config.__name__, vendor_config)
+    stock_handler = fake_stock.OpenaiRealtimeHandler
+
+    live_wake("hey_mycroft")
+    monkeypatch.setenv("CONVERSATION_BACKEND", provider)
+    monkeypatch.setenv("BACKEND_PROVIDER", provider)
+    monkeypatch.setenv("REACHY_WAKEWORD_VOICE_MODES", "hey_mycroft:haru")
+    persisted_backend = None if provider == "huggingface" else provider
+    monkeypatch.setattr(provider_mode, "desired_llm_backend", lambda: persisted_backend)
+    user_settings.set_value("processing_scope", "cloud")
+    user_settings.set_value("voice_mode", "auto")
+    voice_mode.clear_session_override()
+    captured = []
+
+    def run_vendor(*args, **kwargs):
+        captured.append((
+            os.environ["CONVERSATION_BACKEND"],
+            os.environ["BACKEND_PROVIDER"],
+            fake_stock.OpenaiRealtimeHandler,
+            vendor_config.BACKEND_PROVIDER,
+            vendor_config.config.BACKEND_PROVIDER,
+        ))
+
+    assert backend_selector.get_handler_module_class() == (
+        "reachy_subconscious_expression_app.conversation.local_pipeline",
+        "LocalPipelineHandler",
+    )
+    assert isinstance(backend_selector.get_realtime_handler(None), LocalPipelineHandler)
+    manager = cm.ConvManager(reachy=MagicMock())
+    manager._load_conv = lambda: (
+        run_vendor, SimpleNamespace(MovementManager=MagicMock()),
+        SimpleNamespace(HeadWobbler=MagicMock()),
+    )
+    manager._load_handler_modules = lambda: []
+    manager.run()
+
+    assert captured == [("local", "openai", LocalPipelineHandler, "openai", "openai")]
+    assert os.environ["CONVERSATION_BACKEND"] == provider
+    assert os.environ["BACKEND_PROVIDER"] == provider
+    assert vendor_config.BACKEND_PROVIDER == provider
+    assert vendor_config.config.BACKEND_PROVIDER == provider
+    assert fake_stock.OpenaiRealtimeHandler is stock_handler

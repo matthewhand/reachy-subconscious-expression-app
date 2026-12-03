@@ -1086,3 +1086,31 @@ async def test_saved_wake_startup_denied_scope_fails_closed(lp, monkeypatch):
         assert h._voice_session.fail_closed is True
     finally:
         await h.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_auto_never_tees_voice_to_another_backend(lp, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+    from reachy_subconscious_expression_app.conversation import live_diarize, pipecat_client
+
+    h = _handler(lp)
+    async def prime():
+        h._voice_session = vm.VoiceSession(mode=vm.MODE_AUTO, path="pipecat", speak=None,
+                                           fail_closed=False)
+    monkeypatch.setattr(h, "_prime_voice_mode", prime)
+    monkeypatch.setattr(h, "_ensure_http_client", lambda: None)
+    start_sidecar = AsyncMock()
+    feed_sidecar = Mock()
+    feed_pipecat = Mock()
+    monkeypatch.setattr(live_diarize, "start_for_conversation", start_sidecar)
+    monkeypatch.setattr(live_diarize, "feed", feed_sidecar)
+    monkeypatch.setattr(pipecat_client, "feed", feed_pipecat)
+    local_stt = Mock()
+    monkeypatch.setattr(h, "_start_audio_turn", local_stt)
+    await h.start_up()
+    await h.receive((16000, np.zeros(320, dtype=np.int16)))
+    h._trigger_turn_processing(b"\x00\x00" * 320)
+    feed_pipecat.assert_called_once()
+    feed_sidecar.assert_not_called()
+    start_sidecar.assert_not_awaited()
+    local_stt.assert_not_called()

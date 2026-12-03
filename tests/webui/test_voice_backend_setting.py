@@ -36,7 +36,7 @@ def test_card_lists_all_backends_in_audio_section():
     assert s.section == "audio"
     mode = next(f for f in s.fields if f.name == "mode")
     assert mode.type == "radio"
-    assert mode.options == ["local", "pipecat_fast", "diarize", "haru"]
+    assert mode.options == ["local", "auto", "pipecat_fast", "diarize", "haru"]
 
 
 def test_haru_fields_only_enabled_for_haru_and_tools_greyed_with_reason():
@@ -75,3 +75,33 @@ def test_disabled_tools_field_cannot_be_turned_on():
     ok, _ = s.apply({"mode": "haru", "haru_tools": True})
     assert ok
     assert s.view()["value"]["haru_tools"] is False
+
+
+def test_auto_setting_shows_server_selected_pipeline(monkeypatch):
+    from reachy_subconscious_expression_app.core import live_contracts
+
+    setting = _setting()
+    assert setting.apply({"mode": "auto"}) == (True, "")
+    catalog = {"active": "second", "pipelines": [
+        {"id": "first", "stt": "stt-1", "llm": "llm-1", "tts": "tts-1"},
+        {"id": "second", "stt": "stt-2", "llm": "llm-2", "tts": "tts-2"},
+    ]}
+    monkeypatch.setattr(live_contracts, "read_voice_path",
+                        lambda: {"voice_path": "pipecat", "pipeline_catalog": catalog})
+    response = setting.view()["value"]
+    assert response["mode"] == "auto"
+    assert response["pipeline_catalog"] == catalog
+
+
+def test_auto_reports_only_known_diagnostic_codes(monkeypatch):
+    from reachy_subconscious_expression_app.core import live_contracts
+
+    setting = _setting()
+    assert setting.apply({"mode": "auto"}) == (True, "")
+    snapshot = {"voice_path": "pipecat_unavailable", "pipeline_error": "media",
+                "reason": "private exception detail"}
+    monkeypatch.setattr(live_contracts, "read_voice_path", lambda: snapshot)
+    assert "WebRTC audio" in setting.view()["value"]["pipeline_error"]
+    snapshot["pipeline_error"] = "private exception detail"
+    assert setting.view()["value"]["pipeline_error"] is None
+    assert "private exception detail" not in str(setting.view())

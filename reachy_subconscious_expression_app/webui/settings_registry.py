@@ -736,8 +736,19 @@ def _processing_scope_clear() -> bool:
     return changed
 
 
-_VOICE_MODES = ["local", "pipecat_fast", "diarize", "haru"]
+_VOICE_MODES = ["local", "auto", "pipecat_fast", "diarize", "haru"]
 _HARU_ONLY = {"mode": "haru"}
+_PIPECAT_ERRORS = {
+    "adapter": "Reachy’s WebRTC adapter is missing. The app requires its webrtc extra.",
+    "configuration": "Pipecat is disabled, missing its server address, or blocked by processing scope.",
+    "discovery": "Pipecat did not return a usable pipeline catalog or WebRTC status.",
+    "signaling": "Pipecat could not start the voice session.",
+    "media": "The WebRTC audio connection could not be established.",
+    "timeout": "Pipecat did not become ready in time.",
+    "connection": "The Pipecat voice connection was lost.",
+    "pipeline_error": "Pipecat reported an error during the conversation.",
+    "pipeline_stopped": "Pipecat stopped the conversation after a pipeline error.",
+}
 # Settings-card field -> haru_config key.
 _HARU_FIELDS = {
     "haru_language": "language", "haru_name": "name", "haru_persona": "persona",
@@ -755,6 +766,7 @@ def _voice_backend_fields() -> list[Field]:
         Field("mode", "radio", "Voice backend", options=list(_VOICE_MODES),
               option_labels={
                   "local": "Local pipeline",
+                  "auto": "Auto (Pipecat server)",
                   "pipecat_fast": "Pipecat (LAN)",
                   "diarize": "Speaker-aware",
                   "haru": "Haru-4B speech-to-speech (LAN)",
@@ -762,6 +774,7 @@ def _voice_backend_fields() -> list[Field]:
               option_help={
                   "local": "Wake word, then speech-to-text, Reachy's LLM with tools, "
                            "and text-to-speech (audio.cpp hub / LiteLLM aliases).",
+                  "auto": "Use the server’s active pipeline. This takes priority over wake-word backend settings.",
                   "pipecat_fast": "Pipecat voice server; Reachy's persona and tools are sent.",
                   "diarize": "Speaker-aware transcription; stops if the diarizer is down.",
                   "haru": "Full-duplex speech.cpp /v1/dialogue. Listens and speaks at "
@@ -792,13 +805,20 @@ def _voice_backend_fields() -> list[Field]:
 
 def _voice_backend_get() -> dict:
     from ..conversation import haru_config as hc
-    from ..core import user_settings
+    from ..core import live_contracts, user_settings
     mode = user_settings.get("voice_mode")
     cfg = hc.load()
     out: dict = {"mode": mode if mode in _VOICE_MODES else "local"}
     for fname, key in _HARU_FIELDS.items():
         out[fname] = cfg.get(key)
     out["haru_tools"] = False
+    snapshot = live_contracts.read_voice_path() or {}
+    path = snapshot.get("voice_path")
+    if path == "pipecat":
+        out["pipeline_catalog"] = snapshot.get("pipeline_catalog")
+    error = snapshot.get("pipeline_error")
+    if path in ("pipecat", "pipecat_unavailable") and isinstance(error, str):
+        out["pipeline_error"] = _PIPECAT_ERRORS.get(error)
     return out
 
 
@@ -849,9 +869,8 @@ REGISTRY: list[Setting] = [
     Setting(
         key="voice_backend",
         label="Voice backend",
-        help=("Which voice path runs after a wake word. A per-wake-word map "
-              "(Voice profiles) still wins for that wake word. Haru options "
-              "apply from the next conversation."),
+        help=("Pick Auto to follow Pipecat’s active pipeline. For manual modes, "
+              "the per-wake-word map still takes priority. Changes apply on the next conversation."),
         fields=_voice_backend_fields(),
         get=_voice_backend_get, put=_voice_backend_put,
         tier="family", auto_save=False, section="audio",

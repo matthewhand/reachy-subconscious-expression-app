@@ -981,20 +981,18 @@ class LocalPipelineHandler(ConversationHandler):
             self._llm_url,
             self._tts_url,
         )
-        if stt_mode == "onboard":
-            # Live auto/remote chat does not use tiny.en (issue #147).
-            onboard_stt.warm_in_background()
         self._ensure_http_client()
-        try:
-            from . import live_diarize
-            await live_diarize.start_for_conversation()
-            logger.info(
-                "Local pipeline live diarize: enabled=%s",
-                live_diarize.diarize_enabled(),
-            )
-        except Exception:
-            logger.debug("live diarize start failed", exc_info=True)
         await self._prime_voice_mode()
+        if not self._uses_pipecat_auto():
+            if stt_mode == "onboard":
+                # Live remote chat does not use tiny.en (issue #147).
+                onboard_stt.warm_in_background()
+            try:
+                from . import live_diarize
+                await live_diarize.start_for_conversation()
+                logger.info("Local pipeline live diarize: enabled=%s", live_diarize.diarize_enabled())
+            except Exception:
+                logger.debug("live diarize start failed", exc_info=True)
         try:
             from ..core import obs_status
             obs_status.note_chat_start()
@@ -1100,6 +1098,11 @@ class LocalPipelineHandler(ConversationHandler):
             return np.clip(arr * 32767.0, -32768, 32767).astype(np.int16)
         return np.asarray(arr, dtype=np.int16)
 
+    def _uses_pipecat_auto(self) -> bool:
+        from .voice_mode import MODE_AUTO
+
+        return getattr(getattr(self, "_voice_session", None), "mode", None) == MODE_AUTO
+
     async def receive(self, frame: AudioFrame) -> None:
         """Receive an input audio frame and accumulate speech utterances via VAD."""
         sample_rate, audio_data = frame
@@ -1130,11 +1133,12 @@ class LocalPipelineHandler(ConversationHandler):
         while len(self._vad_byte_buffer) >= self._frame_bytes:
             chunk_bytes = bytes(self._vad_byte_buffer[: self._frame_bytes])
             del self._vad_byte_buffer[: self._frame_bytes]
-            try:
-                from . import live_diarize
-                live_diarize.feed(chunk_bytes)
-            except Exception:
-                pass
+            if not self._uses_pipecat_auto():
+                try:
+                    from . import live_diarize
+                    live_diarize.feed(chunk_bytes)
+                except Exception:
+                    pass
             try:
                 session = getattr(self, "_voice_session", None)
                 spath = getattr(session, "path", None) if session is not None else None
@@ -1464,6 +1468,12 @@ class LocalPipelineHandler(ConversationHandler):
         long and loud enough, at most once per debounce window.
         ``REACHY_BARGE_ENABLED=0`` restores the legacy always-interrupt path.
         """
+        if self._uses_pipecat_auto():
+            # The remote pipeline already received the full stream, including
+            # interruptions. Never open a second local/remote STT request here.
+            if self._voice_session.path == "pipecat":
+                mark_conversation_activity()
+            return
         if not self._barge_cfg.enabled:
             mark_conversation_activity()
             if self._turn_active():
@@ -1592,7 +1602,18 @@ class LocalPipelineHandler(ConversationHandler):
             return
         try:
             from . import voice_mode
-            voice_mode.record_voice_path(str(path), reason="live")
+            if getattr(session, "mode", None) == voice_mode.MODE_AUTO and path == "pipecat":
+                from dataclasses import asdict
+                from . import pipecat_client
+
+                client = pipecat_client.get_client()
+                if client.ready:
+                    catalog = asdict(client.catalog) if client.catalog is not None else {"legacy": True}
+                    voice_mode.record_voice_path(
+                        str(path), reason="live", pipeline_catalog=catalog, pipeline_error=client.failure,
+                    )
+            else:
+                voice_mode.record_voice_path(str(path), reason="live")
         except Exception:
             return
         self._voice_path_touched_at = now
@@ -1722,7 +1743,15 @@ class LocalPipelineHandler(ConversationHandler):
 
     def _mark_pipecat_unavailable(self, reason: str) -> None:
         from . import voice_mode
-        self._voice_session = voice_mode.unavailable_pipecat_session(reason)
+        mode = getattr(getattr(self, "_voice_session", None), "mode", voice_mode.MODE_PIPECAT)
+        error = "connection"
+        if mode == voice_mode.MODE_AUTO:
+            from . import pipecat_client
+
+            error = pipecat_client.get_client().failure or error
+        self._voice_session = voice_mode.unavailable_pipecat_session(
+            reason, mode=mode, pipeline_error=error,
+        )
 
     async def _abandon_dead_pipecat(self, reason: str) -> None:
         """Reconnect failed: leave chat. Never sit LISTENING with Pipecat dead."""
@@ -1795,7 +1824,9 @@ class LocalPipelineHandler(ConversationHandler):
             session = getattr(self, "_voice_session", None)
             if session is None or getattr(session, "path", None) != remote_path:
                 break
-            self._touch_voice_path()
+            failure = getattr(client, "failure", None)
+            self._touch_voice_path(force=failure != getattr(self, "_reported_pipe_failure", None))
+            self._reported_pipe_failure = failure
             if not client.ready:
                 if getattr(client, "_closed", False):
                     logger.info(
@@ -1903,11 +1934,19 @@ class LocalPipelineHandler(ConversationHandler):
                 # Issue #269: the server LLM gets Reachy's persona + tools and
                 # its calls run through this handler's registry dispatch.
                 pipecat_client.set_tool_host(LocalPipelineToolHost(self))
-                await pipecat_client.start_for_conversation()
+                if session.mode == voice_mode.MODE_AUTO:
+                    await pipecat_client.start_for_conversation(auto=True)
+                else:
+                    await pipecat_client.start_for_conversation()
                 ready = await pipecat_client.wait_until_ready()
                 if not ready:
+                    if session.mode == voice_mode.MODE_AUTO:
+                        error = pipecat_client.get_client().failure or "timeout"
+                        await pipecat_client.stop_for_conversation()
+                    else:
+                        error = "timeout"
                     self._voice_session = voice_mode.unavailable_pipecat_session(
-                        "pipecat start did not become ready",
+                        "pipecat start did not become ready", mode=session.mode, pipeline_error=error,
                     )
                     await self._speak_voice_fallback_once()
                 else:
@@ -1916,8 +1955,10 @@ class LocalPipelineHandler(ConversationHandler):
             except Exception:
                 from . import voice_mode
                 logger.exception("pipecat start failed")
+                if session.mode == voice_mode.MODE_AUTO:
+                    await pipecat_client.stop_for_conversation()
                 self._voice_session = voice_mode.unavailable_pipecat_session(
-                    "pipecat start failed",
+                    "pipecat start failed", mode=session.mode, pipeline_error="signaling",
                 )
                 await self._speak_voice_fallback_once()
             return

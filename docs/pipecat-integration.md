@@ -349,3 +349,13 @@ room mic, no camera.
    (required before setting `REACHY_PIPECAT_LAN_ONLY`).
 3. NeMo streaming ports once that container is back (env only).
 4. Real-robot SmallWebRTC check (headless pass is not a sign-off).
+
+### Auto voice backend
+
+In Reachy’s **Settings → Audio & voice → Voice backend**, select **Auto (Pipecat server)**. Auto takes precedence over stale per-wake backend settings. It checks the configured `REACHY_PIPECAT_URL` at the start of a conversation. Settings shows the pipeline list and selected entry from the last successful connection. Pipecat controls the speech recognition, LLM and speech synthesis models.
+
+The configured server must advertise WebRTC at `/status`. If it returns 404 for the catalog endpoint, Auto uses its existing default WebRTC pipeline. If discovery is refused, malformed, or advertises no active pipeline, Auto reports Pipecat unavailable. It keeps the configured processing scope and does not search the network or switch to another speech backend. The manual voice modes remain available.
+
+A fresh apps environment needs the package’s `webrtc` extra for Auto. Apps environments that already have aiortc can use the same wheel without changing the SDK.
+
+While the Settings page is open in Auto, it refreshes the Pipecat status every four seconds. It reports configuration, discovery, session startup, WebRTC audio and disconnect problems. Errors explicitly sent by Pipecat show a short pipeline error. Detailed provider exceptions remain in server logs.
