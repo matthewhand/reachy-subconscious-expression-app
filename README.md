@@ -11,6 +11,8 @@ tags: [reachy_mini, reachy_mini_python_app]
 
 # reachy-subconscious-expression-app
 
+## Purpose
+
 **Reachy, present.** A Reachy Mini that listens, reacts, and moves on its own —
 its subconscious reads conversation and expresses mood through body, so it feels
 always alive, not just a talking head.
