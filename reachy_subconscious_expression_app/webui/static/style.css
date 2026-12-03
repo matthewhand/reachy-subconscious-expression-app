@@ -4771,6 +4771,9 @@ nav.subnav::-webkit-scrollbar, .mode-tabs::-webkit-scrollbar { display: none; } 
   /* #331 — ambient window pills reach the 44px touch-target floor. */
   .ambient-pill { min-height: 44px; }
   .ambient-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* #334 — settings inputs use a comfortable width on phones. */
+  .setting-control { min-height: 44px; }
+  .setting-control--narrow { width: 100%; max-width: 8rem; }
 }
 
 /* Issue #66 — the side panel is taller than the viewport on a laptop: keep a
