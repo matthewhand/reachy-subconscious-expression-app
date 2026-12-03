@@ -692,6 +692,10 @@ footer {
 .badge.badge--idle {
   color: var(--wip); border-color: var(--accent-dim); background: rgba(249, 198, 107, 0.07);
 }
+/* pending — clock night but not yet applied (muted amber outline) #395 */
+.badge.badge--pending {
+  color: var(--muted); border-color: var(--accent-dim); background: rgba(249, 198, 107, 0.04);
+}
 
 /* Notification bell + number sticker (topbar) + modal panel.
    Sticker is a small warn-colored pill. Modal is lightweight fixed overlay. */
