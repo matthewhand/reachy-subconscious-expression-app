@@ -95,6 +95,7 @@ class WakeWordListener:
         sample_rate: int = SAMPLE_RATE_HZ,
         block_size: int = BLOCK_SIZE,
         sensitivity: Optional[WakeSensitivitySchedule] = None,
+        on_stop: Optional[Callable[[str, float], None]] = None,
     ) -> None:
         if isinstance(model_name, str):
             self.model_names: list[str] = [model_name]
@@ -105,6 +106,11 @@ class WakeWordListener:
         # Back-compat: callers (tests, log lines) still read .model_name.
         self.model_name = self.model_names[0]
         self.on_detected = on_detected
+        # #302 — non-LLM sleep/stop path. When the always-on stop-word ("stop")
+        # fires, route it to ``on_stop`` (if provided) instead of the wake
+        # callback, so a local-pipeline turn can be ended by voice without the
+        # LLM calling a tool and without keyword-matching the transcript.
+        self.on_stop = on_stop
         # Optional in-process taps, both called from the audio thread with the
         # block just read (never stored, never written to disk):
         #   noise_tap(rms: float)   - per-block RMS (noise-to-Statue, #63)
@@ -718,6 +724,15 @@ class WakeWordListener:
                                 # on the same utterance.
                                 break
                             self._last_detection_ts = now
+                            # #302 — the stop-word ends the turn via on_stop
+                            # (non-LLM sleep/stop), never via the wake path.
+                            if name == wakeword_registry.STOP_WORD_NAME and self.on_stop is not None:
+                                log.info("STOP: %s", name)
+                                try:
+                                    self.on_stop(name, 1.0)
+                                except Exception:
+                                    log.exception("on_stop callback raised")
+                                break
                             log.info("WAKE: %s", name)
                             try:
                                 self.on_detected(name, 1.0)

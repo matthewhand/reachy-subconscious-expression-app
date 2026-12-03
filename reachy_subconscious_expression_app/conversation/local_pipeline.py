@@ -1325,6 +1325,19 @@ class LocalPipelineHandler(ConversationHandler):
         if task is not None and not task.done():
             task.cancel()
 
+    def stop_turn(self, reason: str = "stop-word") -> None:
+        """End the active turn via the non-LLM stop path (#302).
+
+        Wired to the wake-word listener's ``on_stop`` hook so a local-pipeline
+        turn can be ended by voice without the LLM calling a tool and without
+        keyword-matching the chat transcript. Safe to call when no turn is
+        active (it simply bumps the generation and drains).
+        """
+        try:
+            self._interrupt_active_turn(reason)
+        except Exception:
+            logger.debug("stop_turn failed (non-fatal)", exc_info=True)
+
     def _interrupt_active_turn(self, why: str) -> None:
         """Barge-in: invalidate + cancel the active turn and drop its audio.
 
