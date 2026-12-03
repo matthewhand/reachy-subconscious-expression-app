@@ -61,6 +61,13 @@ The guardian manages lifecycle and motor ownership. The conversation thread hand
 
 See [release status](STATUS.md) for outstanding acceptance gates, the [developer guide](DEVELOPER.md) for offline checks, and the [UAT plan](docs/UAT_PLAN.md) for supervised hardware acceptance.
 
+## What's tested
+
+- **Unit** (`tests/unit`): core, conversation, guardian, wake-word, webui, scripts.
+- **WebUI** (`tests/webui`): route, slug, settings, and viewport/touch contracts.
+- **Browser** (`tests/webui`, Playwright/Chromium): viewport matrix + phone touch.
+- Offline only: no robot motion/audio/mic; hardware acceptance is owner-only.
+
 ## Roadmap TODO
 
 Hand off any item below to a less-experienced agent: each has a private-repo
