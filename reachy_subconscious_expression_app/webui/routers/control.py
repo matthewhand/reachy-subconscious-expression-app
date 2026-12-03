@@ -1009,11 +1009,18 @@ def register(app) -> None:
 
     @app.get("/camera/stream.mjpg", tags=["control"], dependencies=_FAMILY)
     async def camera_mjpeg():
-        """MJPEG while streaming is enabled in Statue or Guard."""
+        """MJPEG while streaming is enabled in Statue or Guard.
+
+        The frame generator is a sync iterator with ``time.sleep(0.15)``; it is
+        wrapped in ``iterate_in_threadpool`` so it never blocks the event loop
+        (#36 leftover). Stream ownership is unchanged (``camera_stream.live_viewer``).
+        """
+        from starlette.concurrency import iterate_in_threadpool
+
         if denial := _camera_denial():
             return _camera_forbidden(denial)
         return StreamingResponse(
-            _camera_mjpeg_generator(),
+            iterate_in_threadpool(_camera_mjpeg_generator()),
             media_type=f"multipart/x-mixed-replace; boundary={_CAM_STREAM_BOUNDARY}",
             headers={"Cache-Control": "no-store"},
         )
