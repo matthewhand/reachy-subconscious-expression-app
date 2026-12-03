@@ -454,3 +454,38 @@ def test_default_loader_passes_resolved_absolute_path_to_yolo(
     assert captured["path"] == str(weights.resolve())
     assert captured["path"] != "yolov8n.pt"
     assert vision.os.path.isabs(captured["path"])  # type: ignore[arg-type]
+
+
+# --- #307: per-label confidence floor --------------------------------------
+
+
+def test_gate_min_confidence_default_zero(monkeypatch):
+    monkeypatch.delenv("REACHY_GUARD_MIN_CONF", raising=False)
+    assert vision.gate_min_confidence() == 0.0
+
+
+def test_gate_min_confidence_env(monkeypatch):
+    monkeypatch.setenv("REACHY_GUARD_MIN_CONF", "0.5")
+    assert vision.gate_min_confidence() == 0.5
+    monkeypatch.setenv("REACHY_GUARD_MIN_CONF", "junk")
+    assert vision.gate_min_confidence() == 0.0
+
+
+def test_meets_confidence_floor():
+    d = Detection("person", 0.4, (0, 0, 1, 1), "yolo")
+    assert vision.meets_confidence(d, 0.3) is True
+    assert vision.meets_confidence(d, 0.5) is False
+
+
+def test_deep_pass_candidate_respects_floor(monkeypatch):
+    monkeypatch.setenv("REACHY_GUARD_MIN_CONF", "0.5")
+    low = Detection("person", 0.4, (0, 0, 1, 1), "yolo")
+    high = Detection("person", 0.9, (0, 0, 1, 1), "yolo")
+    assert vision.is_deep_pass_candidate([low]) is False
+    assert vision.is_deep_pass_candidate([high]) is True
+
+
+def test_deep_pass_candidate_default_no_floor(monkeypatch):
+    monkeypatch.delenv("REACHY_GUARD_MIN_CONF", raising=False)
+    low = Detection("person", 0.1, (0, 0, 1, 1), "yolo")
+    assert vision.is_deep_pass_candidate([low]) is True
