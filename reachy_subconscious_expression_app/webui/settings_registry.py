@@ -147,7 +147,7 @@ SECTIONS: list[Section] = [
     Section("audio", "Audio & voice", 0),
     Section("vision", "Vision & guard", 1),
     Section("behaviour", "Behaviour", 2),
-    Section("integrations", "Integrations", 3),
+    Section("integrations", "MCP in conversation", 3),
     Section("display", "Display", 4),
 ]
 
