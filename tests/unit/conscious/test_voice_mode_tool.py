@@ -34,6 +34,9 @@ def test_set_voice_mode_persists_and_is_live():
     assert vm.current() == vm.MODE_PIPECAT
     r = _call(cst.SetVoiceModeTool(), mode="diarize")
     assert r["ok"] and vm.current() == vm.MODE_DIARIZE
+    r = _call(cst.SetVoiceModeTool(), mode="auto")
+    assert r["ok"] and vm.current() == vm.MODE_AUTO
+    assert "active pipeline" in r["say"].lower()
     r = _call(cst.SetVoiceModeTool(), mode="local")
     assert r["ok"] and vm.current() == vm.MODE_LOCAL
 
@@ -58,7 +61,7 @@ def test_tool_spec_has_no_urls_or_secrets_or_keyword_list():
     assert spec["name"] == "set_voice_mode"
     assert "aloud" in spec["description"]
     assert set(spec["parameters"]["properties"]["mode"]["enum"]) == {
-        "local", "pipecat_fast", "diarize", "haru",
+        "local", "auto", "pipecat_fast", "diarize", "haru",
     }
     for bad in ("password", "api_key", "token", "wifi", "url", "secret",
                 "network"):
