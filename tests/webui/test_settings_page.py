@@ -651,3 +651,11 @@ def test_settings_number_time_select_touch_friendly(client):
             assert nums[0] >= 8.0, pad
         else:
             assert nums[0] >= 8.0 and nums[1] >= 12.0, pad
+
+
+# #413 — every SECTIONS id renders a data-section node.
+def test_every_section_id_renders(client):
+    from reachy_subconscious_expression_app.webui import settings_registry as reg
+    html = client.get("/settings").text
+    for sec in reg.SECTIONS:
+        assert f'data-section="{sec.id}"' in html, sec.id
