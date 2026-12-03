@@ -422,3 +422,40 @@ def test_look_at_result_for_prefers_newest_same_query():
 def test_camera_frame_age_none_when_missing():
     assert lc.read_camera_frame() is None
     assert lc.camera_frame_age_s() is None
+
+
+# --- #305: cross-process merge-under-flock ---------------------------------
+
+
+def _child_publish(path, state, guard):
+    import reachy_subconscious_expression_app.core.live_contracts as lc
+
+    lc.write_guardian_state(state, guard_mode_engaged=guard, path=path,
+                            preserve_guard=True)
+
+
+def test_cross_process_publish_preserves_engaged_guard(tmp_path):
+    """A concurrent cross-process publish must not drop guard_mode_engaged (#41)."""
+    import multiprocessing as mp
+
+    path = tmp_path / "guardian.json"
+    # Seed an engaged guard.
+    assert lc.write_guardian_state("IDLE", guard_mode_engaged=True, path=path)
+    procs = [
+        mp.Process(target=_child_publish, args=(path, "LISTENING", False))
+        for _ in range(4)
+    ]
+    for p in procs:
+        p.start()
+    for p in procs:
+        p.join(timeout=10)
+    data = json.loads(path.read_text())
+    assert data["guard_mode_engaged"] is True, "guard was dropped by a concurrent publish"
+
+
+def test_explicit_clear_guard_preserve_false(tmp_path):
+    path = tmp_path / "guardian.json"
+    assert lc.write_guardian_state("IDLE", guard_mode_engaged=True, path=path)
+    assert lc.write_guardian_state("SLEEPING", guard_mode_engaged=False,
+                                   path=path, preserve_guard=False)
+    assert json.loads(path.read_text())["guard_mode_engaged"] is False

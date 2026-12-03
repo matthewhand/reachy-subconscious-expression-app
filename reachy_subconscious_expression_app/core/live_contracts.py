@@ -367,6 +367,15 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> bool:
 # --- guardian state -----------------------------------------------------
 
 
+def _read_guard_engaged(path: Path) -> bool:
+    """Best-effort read of the on-disk ``guard_mode_engaged`` (issue #41)."""
+    try:
+        data = json.loads(path.read_text())
+        return bool(data.get("guard_mode_engaged"))
+    except Exception:
+        return False
+
+
 def write_guardian_state(
     state: str,
     *,
@@ -385,6 +394,7 @@ def write_guardian_state(
     noise_wake_listening: bool = False,
     antenna_indicator: dict | None = None,
     path: Path | None = None,
+    preserve_guard: bool = True,
 ) -> bool:
     """Publish the guardian's current lifecycle state.
 
@@ -413,35 +423,46 @@ def write_guardian_state(
     fire. ``antenna_indicator`` is the listening indicator the guardian last
     commanded (``{"left": "up"|"down", "right": ...}``), None outside
     Sleep / Statue.
+
+    ``preserve_guard`` (issue #41 leftover) — when True (default), the publish
+    runs under a cross-process ``flock`` and ORs the on-disk
+    ``guard_mode_engaged`` into the payload, so a concurrent cross-process
+    publish cannot drop an engaged guard (last-write-wins). Set False for an
+    explicit clear.
     """
     now = time.time()
-    payload = {
-        "online": True,
-        "pid": os.getpid(),
-        "state": str(state),
-        "wake_word_armed": bool(wake_word_armed),
-        "since_ts": float(since_ts) if since_ts is not None else now,
-        "guard_mode_engaged": bool(guard_mode_engaged),
-        "guard_locked_on": bool(guard_locked_on),
-        "guard_tracked_label": (
-            str(guard_tracked_label) if guard_tracked_label else None),
-        "guard_body_yaw": (
-            float(guard_body_yaw) if guard_body_yaw is not None else None),
-        "guard_yaw_extent": (
-            float(guard_yaw_extent) if guard_yaw_extent is not None else None),
-        "sleep_locked": bool(sleep_locked),
-        "motor_estop": bool(motor_estop),
-        "wake_origin": str(wake_origin) if wake_origin else None,
-        "person_absent_s": (
-            float(person_absent_s) if person_absent_s is not None else None),
-        "statue": bool(statue),
-        "noise_wake_listening": bool(noise_wake_listening),
-        "antenna_indicator": (
-            dict(antenna_indicator) if antenna_indicator else None),
-        "updated_at": now,
-    }
-    with _GUARDIAN_STATE_LOCK:
-        return _atomic_write_json(path or guardian_state_file(), payload)
+    target = path or guardian_state_file()
+    guard_engaged = bool(guard_mode_engaged)
+    with _flock_ctx(target):
+        if preserve_guard and not guard_engaged:
+            guard_engaged = _read_guard_engaged(target)
+        payload = {
+            "online": True,
+            "pid": os.getpid(),
+            "state": str(state),
+            "wake_word_armed": bool(wake_word_armed),
+            "since_ts": float(since_ts) if since_ts is not None else now,
+            "guard_mode_engaged": guard_engaged,
+            "guard_locked_on": bool(guard_locked_on),
+            "guard_tracked_label": (
+                str(guard_tracked_label) if guard_tracked_label else None),
+            "guard_body_yaw": (
+                float(guard_body_yaw) if guard_body_yaw is not None else None),
+            "guard_yaw_extent": (
+                float(guard_yaw_extent) if guard_yaw_extent is not None else None),
+            "sleep_locked": bool(sleep_locked),
+            "motor_estop": bool(motor_estop),
+            "wake_origin": str(wake_origin) if wake_origin else None,
+            "person_absent_s": (
+                float(person_absent_s) if person_absent_s is not None else None),
+            "statue": bool(statue),
+            "noise_wake_listening": bool(noise_wake_listening),
+            "antenna_indicator": (
+                dict(antenna_indicator) if antenna_indicator else None),
+            "updated_at": now,
+        }
+        with _GUARDIAN_STATE_LOCK:
+            return _atomic_write_json(target, payload)
 
 
 # Issue #56 (C6) — guardian liveness. The state file used to be written only
