@@ -206,7 +206,7 @@ def test_tablet_portrait_everything_disabled_and_custom_label(mk):
     assert p.state()["preset"] == "custom"
 
 
-@pytest.mark.parametrize("path", ["/workspace", "/glance", "/lab"])
+@pytest.mark.parametrize("path", ["/workspace", "/glance", "/lab", "/settings"])
 def test_page_load_never_sends_a_non_get_request(mk, path):
     """Privacy: opening a page must not capture camera frames or change anything."""
     p = mk(390, 844)
