@@ -13,7 +13,8 @@ APP = "reachy_subconscious_expression_app"
 def test_daemon_registration_in_source():
     with (ROOT / "pyproject.toml").open("rb") as stream:
         project = tomllib.load(stream)["project"]
-    assert project["version"] == "0.0.2"
+    # 0.0.2 was the first wheel version with daemon registration.
+    assert tuple(map(int, project["version"].split("."))) >= (0, 0, 2)
     assert project["entry-points"]["reachy_mini_apps"] == {
         APP: f"{APP}.main:ReachySubconsciousExpressionApp",
     }
