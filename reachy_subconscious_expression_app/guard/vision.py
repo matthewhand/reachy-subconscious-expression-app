@@ -150,6 +150,38 @@ _GATE_IGNORE_ENV = "REACHY_GUARD_GATE_IGNORE_LABELS"
 _YOLO_CONF_ENV = "REACHY_GUARD_YOLO_CONF"
 _YOLO_CONF_DEFAULT = 0.45
 
+# Per-label confidence floor (issue #43 leftover). Replaces the hard-coded
+# name-list gate with a numeric floor: a detection whose ``confidence`` is
+# below this is ignored by the patrol decision. Default 0.0 keeps behaviour
+# unchanged; set REACHY_GUARD_MIN_CONF=0.5 to require 50% confidence.
+_MIN_CONF_ENV = "REACHY_GUARD_MIN_CONF"
+_MIN_CONF_DEFAULT = 0.0
+
+
+def gate_min_confidence() -> float:
+    """Per-label confidence floor for the patrol decision (#43).
+
+    Read fresh from ``REACHY_GUARD_MIN_CONF`` on every call. Default 0.0
+    (no floor) so behaviour is unchanged until an operator sets it.
+    """
+    raw = os.environ.get(_MIN_CONF_ENV)
+    if raw is None:
+        return _MIN_CONF_DEFAULT
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return _MIN_CONF_DEFAULT
+    return val if val >= 0 else _MIN_CONF_DEFAULT
+
+
+def meets_confidence(detection: "Detection", floor: "float | None" = None) -> bool:
+    """True when ``detection.confidence`` meets the per-label floor (#43)."""
+    f = gate_min_confidence() if floor is None else float(floor)
+    try:
+        return float(getattr(detection, "confidence", 0.0)) >= f
+    except (TypeError, ValueError):
+        return False
+
 
 def gate_ignore_labels() -> set[str]:
     """The operator-configured set of 'quiet' labels (lowercased).
@@ -192,7 +224,11 @@ def is_deep_pass_candidate(
     neither spends a deep pass nor raises an urgent alert on it. An empty
     detection list is not a candidate."""
     quiet = gate_ignore_labels() if ignore is None else ignore
-    return any(d.label.lower() not in quiet for d in detections)
+    floor = gate_min_confidence()
+    return any(
+        d.label.lower() not in quiet and meets_confidence(d, floor)
+        for d in detections
+    )
 
 # Default Haar cascade basenames (resolved against cv2.data.haarcascades).
 # Each maps to the coarse label the fast pass emits for a hit.
