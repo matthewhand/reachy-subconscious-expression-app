@@ -1106,6 +1106,7 @@ class Guardian:
             try:
                 new = self._listener_factory(
                     new_models, on_detected=self._on_wake_event,
+                    on_stop=self._on_stop_event,
                     sensitivity=old.sensitivity_schedule,
                 )
                 if not old.is_armed():
@@ -2224,6 +2225,7 @@ class Guardian:
         # parallel when Sleep holds the budget.
         self._listener = self._listener_factory(
             self.wake_models, on_detected=self._on_wake_event,
+            on_stop=self._on_stop_event,
         )
         self._attach_listener_taps()
         if self._wake_word_allowed() or sleep_locked_boot:
@@ -5060,6 +5062,20 @@ class Guardian:
         self._publish_state()
         self._record_mode("motor_wake")
         return True
+
+    def _on_stop_event(self, model_name: str, score: float) -> None:
+        """Non-LLM stop path (#302/#421): the stop-word ends the active turn.
+
+        The local pipeline runs in the conversation process, so the orchestrator
+        ends the turn via the existing ``terminate_conv`` path (gentle, keeps the
+        robot awake). No transcript keyword matching.
+        """
+        log.info("STOP event: model=%s score=%.2f state=%s",
+                 model_name, score, self.state.current.value)
+        try:
+            self.terminate_conv(reason="stop-word")
+        except Exception:
+            log.exception("stop-word terminate_conv failed")
 
     def _on_wake_event(self, model_name: str, score: float, *, simulated: bool = False) -> None:
         """Called by the wake-word listener thread on detection."""
