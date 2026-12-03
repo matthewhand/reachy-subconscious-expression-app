@@ -55,6 +55,8 @@ Open [Glance](http://127.0.0.1:8082/glance). Try Sleep, Statue, Animated, Chat o
 
 Choose one motor owner. In standalone mode, systemd runs the folded app and a WebUI sidecar. In daemon-managed mode, the daemon discovers the installed app through the `reachy_mini_apps` entry point and supplies the robot connection. See [daemon registration and rollback](docs/DAEMON_APP_STATUS.md) before changing launch modes.
 
+For Pipecat setup, the error/status guide and the verified 0.0.3 wheel, see [Reachy Auto voice](docs/AUTO_VOICE.md).
+
 The guardian manages lifecycle and motor ownership. The conversation thread handles speech and tools, and the expression thread consumes queued motion requests. See the [architecture diagram](docs/ARCHITECTURE.html).
 
 See [release status](STATUS.md) for outstanding acceptance gates, the [developer guide](DEVELOPER.md) for offline checks, and the [UAT plan](docs/UAT_PLAN.md) for supervised hardware acceptance.

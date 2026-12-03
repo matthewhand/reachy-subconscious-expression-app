@@ -1,13 +1,8 @@
-# Pipecat voice modes (phase 1)
+# Pipecat voice integration
 
-Two **distinct** voice paths sit behind a user setting and an LLM tool.
-Default robot behaviour is unchanged: `voice_mode` defaults to `local`,
-the Pipecat adapter is **off** unless env enables it, and the existing
-wake-word → local pipeline path is not moved.
+For setup, the pipeline list and package verification, see [Reachy Auto voice](AUTO_VOICE.md). This page describes the implementation and offline fixtures.
 
-No private IPs, LAN hostnames, device home paths, or secrets. Endpoints
-come only from env (placeholders in `.env.example`). The shared Pipecat
-server is not modified.
+The default mode is `local`. Pipecat stays off until its adapter is configured. Auto follows the configured runner’s active pipeline. Manual voice modes remain available.
 
 ## Existing flow map
 
@@ -69,10 +64,7 @@ The wake-word listener releases the mic when a conversation starts
 | Greeting uses that voice | `_enqueue_greet_desire` |
 | Pipeline map is persona-keyed | `wakewords/pipeline_map.py` |
 
-Personas are characters + voices. They are **not** the two voice modes
-below. `body` / `request_data` on the Pipecat session still carry
-`voice_mode` + persona id (harmless). The live runner ignores them
-today; we do not invent modes from wording.
+Personas are characters and voice preferences. A Pipecat request can carry a persona ID, bounded instructions and tool schemas on runners that support those options. The Pipecat server selects its model pipeline.
 
 ### 5. Diarization dependencies (two backends)
 
@@ -113,16 +105,17 @@ Documented in `docs/LIVE_DIARIZE.md`. Code: `conversation/live_diarize.py`.
 The sidecar, when `voice_mode=local` and the env is set, still must not
 block moss. That is **not** the `diarize` voice mode.
 
-## Two distinct voice modes
+## Voice modes
 
-Selection is **only** the `voice_mode` user setting plus the
-`set_voice_mode` LLM tool (enum in the schema). No phrase lists.
+Choose a mode in **Settings → Audio & voice** or through the `set_voice_mode` tool’s enum.
 
 | Value | Meaning | When the dependency is down |
 |---|---|---|
-| `local` (default) | Today's wake-word → `LocalPipelineHandler`. Optional NeMo sidecar unchanged if its env is set. | n/a |
-| `pipecat_fast` | After a wake that opens chat, SmallWebRTC to the Pipecat runner (fast AI path). Opus 48 kHz. Session `body` / `request_data` still carry mode + persona (harmless; the live runner ignores them). The client **awaits ready** (`REACHY_PIPECAT_READY_TIMEOUT_S`, default 5 s) before deciding. | **No fallback by default.** `REACHY_PIPECAT_FALLBACK=none` (unset = none): ERROR log, `voice_path=pipecat_unavailable` on `/routing` and `/state`, do **not** run local STT/LLM/TTS, no spoken line. `REACHY_PIPECAT_FALLBACK=local` (opt-in): speak `PIPECAT_FALLBACK_LINE` once and use local — only on a user-initiated conversation, never while asleep / sleep-locked / e-stopped / quiet hours. **Cloud egress under lan/device** unless `REACHY_PIPECAT_LAN_ONLY=1`. Never use a diarizer as a stand-in. |
+| `local` (default) | Wake-word → `LocalPipelineHandler`. The optional NeMo sidecar follows its configuration. | Uses the local pipeline’s processing-scope rules. |
+| `auto` | Discover the configured Pipecat server’s selected pipeline and use SmallWebRTC. Legacy server status can select its implicit default. | Stop the voice path and show a safe diagnostic. |
+| `pipecat_fast` | After a wake that opens chat, SmallWebRTC to the Pipecat runner (fast AI path). Opus 48 kHz. The client **awaits ready** (`REACHY_PIPECAT_READY_TIMEOUT_S`, default 5 s) before deciding. | **No fallback by default.** `REACHY_PIPECAT_FALLBACK=none` (unset = none): ERROR log, `voice_path=pipecat_unavailable` on `/routing` and `/state`, do **not** run local STT/LLM/TTS, no spoken line. `REACHY_PIPECAT_FALLBACK=local` (opt-in): speak `PIPECAT_FALLBACK_LINE` once and use local — only on a user-initiated conversation, never while asleep / sleep-locked / e-stopped / quiet hours. **Cloud egress under lan/device** unless `REACHY_PIPECAT_LAN_ONLY=1`. Never use a diarizer as a stand-in. |
 | `diarize` | Speaker-aware session. Uses the **configured** diarizer (`REACHY_DIARIZER`: `moss` now, `nemo` when that sidecar is up). | **Fail visible.** Spoken + logged. Do **not** run ordinary STT (no whisper / tiny.en swap). Do **not** open Pipecat as a substitute. |
+| `haru` | Haru-4B speech-to-speech through the configured LAN dialogue server. | Report Haru unavailable and stop the voice path. |
 
 Master switches (all default off / unset):
 
@@ -149,8 +142,7 @@ verifying the server uses LAN-only models). Stages: `pipecat`, `diarize`.
 
 ### How to select
 
-- Voice: `set_voice_mode` with `mode` ∈ `local` | `pipecat_fast` | `diarize`.
-  The model must pick the enum, not parse keywords.
+- Voice tool: choose one of `local`, `auto`, `pipecat_fast`, `diarize` or `haru`.
 - Persist: `user_settings.voice_mode` (allow-listed; no URLs or keys).
 - Read-back: `report_settings` includes the live value. `/state` and
   `/routing` (conversation row) expose `voice_path` from the live
@@ -166,13 +158,13 @@ verifying the server uses LAN-only models). Stages: `pipecat`, `diarize`.
   `diarize (configured)`, or `local (configured)`). Live
   `pipecat_unavailable` still surfaces as itself (warn on `/routing`).
 - Which diarizer: env `REACHY_DIARIZER` (`moss` \| `nemo`). Not a keyword.
-- Web UI editor is **not** in this phase.
+- WebUI: [Audio & voice setup and diagnostics](AUTO_VOICE.md).
 
 A wake-word still picks the **persona**. `voice_mode` picks the **path**.
 
 `REACHY_WAKEWORD_VOICE_MODES` (e.g. `okay_nabu:pipecat_fast`) maps a wake
 id onto a mode. **At each new conversation** the pipeline clears the
-`set_voice_mode` session override, so the wake-word map wins for that
+`set_voice_mode` session override, so the wake-word map takes precedence in manual mode for that
 turn. `set_voice_mode` still overrides for the rest of the current
 session until the next conversation starts.
 
@@ -341,21 +333,6 @@ The mock implements `GET /status`, `POST /start`, `POST /api/offer`,
 `PATCH /api/offer` with `aiortc` (host ICE only). No robot motors, no
 room mic, no camera.
 
-## Phase 2 leftovers
+## Live acceptance
 
-1. When (if) the remote `bot.py` will honour `body` / `request_data`
-   for mode / persona. Until then those fields are best-effort only.
-2. Whether the LiteLLM `tiny` group will be remapped to a LAN model
-   (required before setting `REACHY_PIPECAT_LAN_ONLY`).
-3. NeMo streaming ports once that container is back (env only).
-4. Real-robot SmallWebRTC check (headless pass is not a sign-off).
-
-### Auto voice backend
-
-In Reachy’s **Settings → Audio & voice → Voice backend**, select **Auto (Pipecat server)**. Auto takes precedence over stale per-wake backend settings. It checks the configured `REACHY_PIPECAT_URL` at the start of a conversation. Settings shows the pipeline list and selected entry from the last successful connection. Pipecat controls the speech recognition, LLM and speech synthesis models.
-
-The configured server must advertise WebRTC at `/status`. If it returns 404 for the catalog endpoint, Auto uses its existing default WebRTC pipeline. If discovery is refused, malformed, or advertises no active pipeline, Auto reports Pipecat unavailable. It keeps the configured processing scope and does not search the network or switch to another speech backend. The manual voice modes remain available.
-
-A fresh apps environment needs the package’s `webrtc` extra for Auto. Apps environments that already have aiortc can use the same wheel without changing the SDK.
-
-While the Settings page is open in Auto, it refreshes the Pipecat status every four seconds. It reports configuration, discovery, session startup, WebRTC audio and disconnect problems. Errors explicitly sent by Pipecat show a short pipeline error. Detailed provider exceptions remain in server logs.
+See [Reachy Auto voice](AUTO_VOICE.md) for the latest package evidence and remaining hardware acceptance. The stock runner’s status and catalog are configuration and transport checks. An audible round trip on the intended device is a separate acceptance step.
