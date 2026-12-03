@@ -4768,6 +4768,8 @@ nav.subnav::-webkit-scrollbar, .mode-tabs::-webkit-scrollbar { display: none; } 
   /* #325 — the sleep-wake pad's 32px rule (specificity 0,2,0) beats the
      generic mobile .btn-group__btn 44px rule; raise it explicitly. */
   .sleep-wake-arm .btn-group__btn { min-height: 44px; }
+  /* #331 — ambient window pills reach the 44px touch-target floor. */
+  .ambient-pill { min-height: 44px; }
 }
 
 /* Issue #66 — the side panel is taller than the viewport on a laptop: keep a

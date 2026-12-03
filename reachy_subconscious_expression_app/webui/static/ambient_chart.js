@@ -229,6 +229,7 @@ function renderPills(currentSinceS, onPick) {
   for (const p of WINDOW_PILLS) {
     const b = document.createElement('button');
     b.type = 'button';
+    b.className = 'ambient-pill';
     b.textContent = p.label;
     const active = p.s === currentSinceS;
     b.setAttribute('aria-pressed', active ? 'true' : 'false');
