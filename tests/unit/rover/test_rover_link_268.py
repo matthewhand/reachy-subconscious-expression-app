@@ -153,7 +153,7 @@ def test_feedback_ignores_reply_after_continuous_serial_chatter(
     reads = []
 
     def flood_then_reply(*, size):
-        assert size == L.MAX_QUERY_LINE_BYTES
+        assert size == L.MAX_SERIAL_LINE_BYTES
         reads.append(True)
         clock.sleep(0.03)
         return noise if len(reads) < 4 else FB_1001
@@ -301,6 +301,97 @@ def test_drive_aborts_on_esp32_reset(fake_serial, clock):
     assert res["ok"] is False and "reset" in res["error"].lower()
     assert fake_serial.sent[-1] == {"T": 1, "L": 0.0, "R": 0.0}
     assert sum(clock.sleeps) < 0.5
+
+
+@pytest.mark.parametrize("during_move", [False, True])
+def test_drive_drain_cuts_off_unterminated_serial_chatter(
+    fake_serial, clock, monkeypatch, during_move
+):
+    reads = []
+
+    def read_chatter(*, size):
+        if during_move and not any(
+            frame["T"] == 1 and frame["L"] for frame in fake_serial.sent
+        ):
+            return b""
+        reads.append(size)
+        clock.sleep(0.05)
+        return b"x" * size
+
+    def reject_unbounded_read():
+        pytest.fail("drive drain must use a bounded serial read")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fake_serial, "read_until", read_chatter)
+        patch.setattr(fake_serial, "readline", reject_unbounded_read)
+        link = make(fake_serial, clock)
+        result = link.drive(0.05, 0.05, 1.0)
+
+    assert not result["ok"]
+    assert "drain" in result["error"].lower()
+    assert 1 <= len(reads) < 10
+    assert all(size == L.MAX_SERIAL_LINE_BYTES for size in reads)
+    motion = [frame for frame in fake_serial.sent if frame["T"] == 1 and frame["L"]]
+    assert len(motion) == int(during_move)
+    assert result["stopped"]
+    assert fake_serial.sent[-1] == {"T": 1, "L": 0.0, "R": 0.0}
+    assert link.feedback()["T"] == 1001
+
+
+def test_drive_drain_cuts_off_continuous_framed_telemetry(fake_serial, clock, monkeypatch):
+    reads = []
+
+    def read_telemetry(*, size):
+        reads.append(size)
+        return FB_1002
+
+    monkeypatch.setattr(fake_serial, "read_until", read_telemetry)
+    result = make(fake_serial, clock).drive(0.05, 0.05, 1.0)
+
+    assert not result["ok"]
+    assert "drain frame budget exhausted" == result["error"]
+    assert reads == [L.MAX_SERIAL_LINE_BYTES] * 64
+    assert fake_serial.sent_codes == [11, 1, 1]
+    assert result["stopped"]
+
+
+def test_drive_drain_stops_after_read_cancels(fake_serial, clock, monkeypatch):
+    link = make(fake_serial, clock)
+    reads = []
+
+    def cancel_after_read(*, size):
+        reads.append(size)
+        link.cancel()
+        return b"unexpected traffic"
+
+    monkeypatch.setattr(fake_serial, "read_until", cancel_after_read)
+    result = link.drive(0.05, 0.05, 1.0)
+
+    assert not result["ok"]
+    assert "cancel" in result["error"].lower()
+    assert reads == [L.MAX_SERIAL_LINE_BYTES]
+    assert fake_serial.sent_codes == [11, 1, 1]
+    assert result["stopped"]
+
+
+def test_drive_aborts_on_esp32_reset_during_move(fake_serial, clock, monkeypatch):
+    write = fake_serial.write
+
+    def write_then_reset(data):
+        result = write(data)
+        if fake_serial.sent[-1]["T"] == 1 and fake_serial.sent[-1]["L"]:
+            fake_serial.rx.append(b"rst:0x1 (POWERON_RESET),boot:0x13\n")
+        return result
+
+    monkeypatch.setattr(fake_serial, "write", write_then_reset)
+    link = make(fake_serial, clock)
+    result = link.drive(0.05, 0.05, 1.0)
+
+    assert not result["ok"]
+    assert "reset" in result["error"].lower()
+    assert result["stopped"]
+    assert link.resets_seen == 1
+    assert [c["L"] for c in fake_serial.sent if c["T"] == 1] == [0.05, 0.0, 0.0]
 
 
 def test_cancel_interrupts_a_drive_and_stops(fake_serial, clock):

@@ -31,7 +31,7 @@ PORT_ENV = "UGV_ESP32_SERIAL_PORT"  # same variable the startup Wi-Fi helper use
 CH343_PREFIX = "usb-1a86_"
 TICK_S = 0.2
 WATCHDOG_MARGIN_S = 0.75
-MAX_QUERY_LINE_BYTES = 4096
+MAX_SERIAL_LINE_BYTES = 4096
 
 
 def validate_port(port: str) -> str:
@@ -175,18 +175,23 @@ class RoverLink:
             return None
         return obj
 
-    def _drain(self) -> int:
-        """Read whatever is pending. Returns how many boot banners were seen."""
-        banners = 0
-        s = self._ser
+    def _drain(self) -> bool:
+        """Read pending bytes. True if a boot banner (reset) was seen."""
+        deadline = self._clock() + TICK_S
         for _ in range(64):
-            line = s.readline()
+            if self._cancel.is_set():
+                raise _Abort("cancelled")
+            line = self._ser.read_until(size=MAX_SERIAL_LINE_BYTES)
+            if self._cancel.is_set():
+                raise _Abort("cancelled")
             if not line:
-                break
+                return False
             got = self._ingest(line)
             if got and got.get("banner"):
-                banners += 1
-        return banners
+                return True
+            if self._clock() >= deadline:
+                raise _Abort("drain time budget exhausted")
+        raise _Abort("drain frame budget exhausted")
 
     def _query(self, request: int, reply: int) -> dict | None:
         with self._io:
@@ -201,7 +206,7 @@ class RoverLink:
                 deadline = self._clock() + self.reply_timeout_s
                 while self._clock() < deadline:
                     # pyserial readline's timeout can restart with each byte.
-                    line = self._ser.read_until(size=MAX_QUERY_LINE_BYTES)
+                    line = self._ser.read_until(size=MAX_SERIAL_LINE_BYTES)
                     remaining = deadline - self._clock()
                     if remaining <= 0:
                         break
