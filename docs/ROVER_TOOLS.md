@@ -3,8 +3,9 @@
 The 6WD chassis under Reachy is a hoverboard-style base: two wheel sides, no tilt balance.
 The conv/voice model gets five normal tools in `core.ALL_TOOLS`. They are installed per
 session next to the camera and sleep tools (`conscious/conv_rover_tool.py`) and removed when
-the session ends. They talk to the chassis ESP32 over USB serial using the **stock firmware's
-JSON API**. The optional custom presence firmware is never required and never requested.
+the session ends. They talk to the chassis ESP32 over USB serial. Stock firmware supports
+read-only queries and stop. Motion requires the paired charging-interlock
+firmware, an explicitly configured chassis by-id path, and the human gate.
 
 | Tool | Kind | What it does |
 |---|---|---|
@@ -36,16 +37,17 @@ python -m reachy_subconscious_expression_app.rover.gate disarm
 
 ## Hard limits (in code, below the tools)
 
-* `protocol.encode` is the only write path. Only `T:1` (speed, clamped to 0.10 m/s), `T:11`
-  (zero only), `T:126` and `T:130` can be sent. `T:401` (persists Wi-Fi off) and every other
-  persisting, radio, file, NVS, reboot or heartbeat-disabling code is refused.
-  `T:408` stays with the opt-in startup helper (#263); the rover tools never send it.
+* The stock allowlist permits `T:126`, `T:130`, and stop. The charging
+  adapter additionally checks `T:432` and sends guarded `T:1` requests. See
+  [Rover charging interlock](ROVER_CHARGE.md). Hotspot changes stay with the
+  optional startup helper (#263).
 * Each move is capped at 1 s. The link re-sends the speed every 0.2 s, starts an independent
   watchdog timer before the first motion write, and always ends with the stop sequence.
 * A boot banner from the ESP32, a cancel, a write error or any exception stops the move.
 * Before every move: gate open, no concurrent move, fresh `T:130` feedback, wheels at rest.
-* Only a `/dev/serial/by-id/` path is accepted (`UGV_ESP32_SERIAL_PORT`, or the single
-  `usb-1a86_*` device). Reachy's own motor bus can never be opened.
+* Only a `/dev/serial/by-id/` path is accepted. Auto-detection can be used
+  for read-only checks. Drive requires the explicit `UGV_ESP32_SERIAL_PORT`
+  binding. Reachy's own motor bus is outside this path.
 * The port opens with DTR and RTS asserted together and RTS released first, so no reset pulse.
   It is opened on first use, not at startup. Needs `pyserial` (the `rover` extra).
 

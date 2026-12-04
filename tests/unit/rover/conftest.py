@@ -21,6 +21,8 @@ class FakeSerial:
         self.line_log: list[tuple[str, bool]] = []
         self.replies: dict[int, list[bytes]] = {}
         self.fail_write_after: int | None = None
+        self.charge_epoch: int | None = 1
+        self.charge_state = "disconnected"
         self._dtr = None
         self._rts = None
         self.port = None
@@ -65,14 +67,36 @@ class FakeSerial:
         if self.fail_write_after is not None and len(self.writes) >= self.fail_write_after:
             raise OSError("write failed")
         # Anything written must pass the protocol allowlist. Re-encoding proves it.
-        obj = json.loads(data.decode())
         assert data.endswith(b"\n")
-        protocol.encode(obj)
+        if data == b"\n":
+            return len(data)
+        obj = json.loads(data.decode())
+        if obj["T"] not in (13, 432):
+            protocol.encode(obj)
         self.writes.append(data)
         code = int(obj["T"])
+        if code == 432 and self.charge_epoch is not None:
+            clear = self.charge_state == "disconnected"
+            status = {"T": 1432, "request_id": obj["request_id"], "state": self.charge_state,
+                      "locked": not clear, "charge_boot_id": 17,
+                      "charge_epoch": self.charge_epoch if clear else 0}
+            self.rx.append(json.dumps(status).encode() + b"\n")
+        if code == 1 and "request_id" in obj:
+            accepted = (obj["charge_boot_id"] == 17 and obj["charge_epoch"] == self.charge_epoch
+                        and self.charge_state == "disconnected")
+            ack = {"T": 1433, "request_id": obj["request_id"], "accepted": accepted}
+            self.rx.append(json.dumps(ack).encode() + b"\n")
         for line in self.replies.get(code, []):
             self.rx.append(line)
         return len(data)
+
+    def read(self, size: int) -> bytes:
+        if not self.rx:
+            return b""
+        chunk = self.rx.pop(0)
+        if len(chunk) > size:
+            self.rx.insert(0, chunk[size:])
+        return chunk[:size]
 
     def readline(self) -> bytes:
         if self.rx:

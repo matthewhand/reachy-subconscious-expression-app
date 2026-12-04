@@ -1,4 +1,4 @@
-"""USB-serial link to the 6WD chassis ESP32 (stock General Driver firmware).
+"""USB-serial link to the 6WD chassis ESP32.
 
 Safety properties (each has a test):
 
@@ -6,13 +6,13 @@ Safety properties (each has a test):
   (``/dev/ttyAMA3``) can never be opened by this module.
 * Opening never pulses the ESP32 reset line: DTR and RTS are asserted together
   (no effect), then RTS drops before DTR, ending with both low.
-* Every write goes through :func:`protocol.encode` (allowlist plus speed clamp).
+* Stock queries and stops use the allowlist. Moving writes need a matching
+  charge-interlock receipt under the original move's unplug epoch.
 * ``drive`` is capped at ``MAX_DURATION_S``, re-sends the speed command every
   tick, arms an independent watchdog timer *before* the first motion write, and
   always finishes with the stop sequence, whatever happens.
 * A boot banner from the ESP32 (it reset) or ``cancel()`` aborts a drive.
-* The module never requests custom-firmware codes. If the optional presence
-  firmware is present its frames (``T:1420``..``T:1499``) are only recorded.
+* Stock telemetry remains readable. Stock firmware cannot authorize movement.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ import threading
 import time
 from typing import Any, Callable
 
+from ..integrations.rover_charge import ChargeSession, InterlockStatus
 from . import protocol as P
 
 BY_ID_DIR = "/dev/serial/by-id"
@@ -157,7 +158,8 @@ class RoverLink:
         if s is None:
             raise OSError("serial port not open")
         with self._wlock:
-            s.write(data)
+            if s.write(data) != len(data):
+                raise OSError("incomplete serial write")
 
     def _ingest(self, line) -> dict | None:
         obj = P.decode_line(line)
@@ -226,7 +228,26 @@ class RoverLink:
         return {c: dict(f) for c, f in self._frames.items() if 1420 <= c <= 1499}
 
     # ---- motion -------------------------------------------------------------
-    def drive(self, left: float, right: float, duration: float) -> dict:
+    def motion_status(self) -> InterlockStatus | None:
+        """Read initial wheel authority for a new operator request."""
+        if self._port is None and not os.environ.get(PORT_ENV, "").strip():
+            return None
+        with self._io:
+            self._cancel.clear()
+            if not self._ensure_open():
+                return None
+            charge = ChargeSession(self._ser, threading.Event(), write_lock=self._wlock)
+            try:
+                status = charge.read_status()
+            except (OSError, ValueError) as error:
+                self.last_error = str(error)
+                return None
+            return status if status.state == "disconnected" else None
+
+    def drive(
+        self, left: float, right: float, duration: float,
+        *, authorized: InterlockStatus | None = None,
+    ) -> dict:
         """Run both wheels for at most ``MAX_DURATION_S``, then stop. Never raises."""
         dur = P.clamp_duration(duration)
         if dur <= 0:
@@ -235,11 +256,17 @@ class RoverLink:
             sl, sr = P.clamp_speed(left), P.clamp_speed(right)
         except P.ForbiddenCommand as e:
             return {"ok": False, "error": str(e)}
-        self._cancel.clear()
+        if self._port is None and not os.environ.get(PORT_ENV, "").strip():
+            return {"ok": False, "error": "chassis by-id port must be configured for motion"}
         with self._io:
+            if authorized is None:
+                self._cancel.clear()
+            if self._cancel.is_set():
+                return {"ok": False, "error": "cancelled before wheel command"}
             if not self._ensure_open():
                 return {"ok": False, "error": self.last_error or "serial port unavailable"}
-            watchdog = self._timer_factory(dur + WATCHDOG_MARGIN_S, self._stop_quietly)
+            charge = ChargeSession(self._ser, self._cancel, write_lock=self._wlock)
+            watchdog = self._timer_factory(dur + WATCHDOG_MARGIN_S, self._watchdog_stop)
             try:
                 watchdog.daemon = True
             except Exception:
@@ -249,7 +276,12 @@ class RoverLink:
             try:
                 if self._drain():
                     raise _Abort("ESP32 reset detected; not moving")
+                if authorized is None:
+                    authorized = charge.read_status()
+                if authorized.state != "disconnected":
+                    raise _Abort("chassis interlock is locked")
                 start = self._clock()
+                deadline = start + dur
                 for _tick in range(int(dur / TICK_S) + 4):  # hard bound on loop count
                     if self._cancel.is_set():
                         raise _Abort("cancelled")
@@ -257,7 +289,7 @@ class RoverLink:
                     if dur - elapsed < 0.001:
                         break
                     try:
-                        self._write({"T": P.SPEED_CTRL, "L": sl, "R": sr})
+                        charge.write_speed_step(authorized, sl, sr, deadline=deadline, clock=self._clock)
                     except P.ForbiddenCommand:
                         raise
                     except Exception as e:
@@ -303,6 +335,10 @@ class RoverLink:
                 ok = False
                 self.last_error = f"stop write failed: {e}"
         return ok
+
+    def _watchdog_stop(self) -> None:
+        self.cancel()
+        self._stop_quietly()
 
     def _stop_quietly(self) -> bool:
         try:

@@ -840,6 +840,12 @@ class _StateAutoQuietEntry(BaseModel):
     classification: str
 
 
+class _StateRoverCharge(BaseModel):
+    state: str
+    locked: bool
+    message: str
+
+
 class StateResponse(BaseModel):
     """M49.4 — aggregated live system state.
 
@@ -881,6 +887,7 @@ class StateResponse(BaseModel):
     processing_plan: dict | None
     think_cue: dict | None
     voice_path: str | None
+    rover_charge: _StateRoverCharge | None = None
 
 
 # M59.2 — how many recent transcript rows /state inlines. The full feed
