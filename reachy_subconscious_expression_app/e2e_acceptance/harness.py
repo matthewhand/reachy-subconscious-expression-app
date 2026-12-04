@@ -179,6 +179,7 @@ def _valid_stage(index: int, facts: Mapping[str, Any], now: datetime,
                 and _bounded(facts.get("pcm_pct"), 0, 100)
                 and facts.get("volume_pct") == before_mute.get("previous_volume_pct")
                 and _bounded(facts.get("target_pcm_pct"), 0, 100)
+                and facts.get("target_pcm_pct") == before_mute.get("previous_pcm_pct")
                 and facts.get("pcm_pct") == facts.get("target_pcm_pct"))
     return False
 
