@@ -61,6 +61,21 @@ Remove Voice WIP banner only when **all** are true:
 2. Live chip can show a single “voice: &lt;persona&gt;” without lying about two stacks.
 3. E2E: toggle gate ON, play announce, operator confirms match in a checklist.
 
+### Conversation startup evidence (#299)
+
+The offline hook tests cover a failed startup that returns or raises,
+followed by a retry. Cancellation during the posture wait or retry backoff
+ends the attempt. Live acceptance still needs a real `session.update` and
+a non-empty `GET /transcript` from that session. Simulated text does not
+establish either.
+
+For a LiteLLM classifier HTTP 401, the operator needs to verify the
+credential for the configured analysis endpoint. `LOCAL_LLM_API_KEY`
+takes precedence over `OPENAI_API_KEY` for a configured local endpoint.
+Supply the key through the existing secret configuration and keep it out
+of source, logs and test fixtures. No provider credential or voice parity
+was verified offline.
+
 ## Non-goals (for now)
 - Replacing conversation realtime with piper for the full dialogue
 - Deleting espeak fallback

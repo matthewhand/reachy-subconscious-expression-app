@@ -39,7 +39,7 @@ claim about current hardware, live robot state or deployed revision.
 | 08 | No unexpected drop or duplicate connection | Legacy `5_hold_no_drop` |
 | 09 | Legacy clean close AND independently observed SLEEPING, motors & antennas off, wake armed, sender stopped, event-loop thread exited, transport closed, no speaking/chat/aplay | Legacy `6_close_clean` plus future probes |
 | 10 | Injection flag and test-mic process absent, guardian/WebUI cleanly restarted, exact head | Future cleanup probe |
-| 11 | Watchdog stopped, previous volume and expected PCM restored, no speaking/aplay | Future cleanup probe |
+| 11 | Watchdog stopped, previous volume and the pre-mute PCM reading restored, no speaking/aplay | Future cleanup probe |
 
 **Critical ordering:** The report displays stages 10 then 11, but the actual
 cleanup sequence is **restore volume (11) first, then injection off (10)**,
@@ -61,9 +61,16 @@ stage receipt may follow a cleanup proof.
 Append and replay reject an injection-off proof before a volume-restoration
 proof. Both proof obligations remain pending until an admissible
 `volume_restore` proof is recorded; a completed injection-off callback
-cannot bypass that gate. Proof admission checks the supplied evidence and
-its chronology, not the authenticity of any physical action. Rejected
-proof must not prevent either cleanup callback from being attempted.
+cannot bypass that gate. Proof admission checks the supplied evidence and its chronology. Physical
+authenticity requires an independent attestor. Rejected proof must leave
+the cleanup callbacks available. Stage 11 compares both the target and
+observed PCM against the verified pre-mute reading. Matching a different
+target leaves the stage failed.
+
+A fixture-only integration test runs the harness, stores its stage digests
+in the source recorder, then reopens the private receipt journal against its
+tip hash. It covers matched and mismatched restoration and preserves both
+pending cleanup receipts after a mismatched PCM result.
 
 ## Proof and privacy limitations
 

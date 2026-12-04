@@ -455,6 +455,76 @@ def test_e2e_harness_source_has_no_automatic_live_io_or_network_imports():
     assert "systemctl" not in source
 
 
+@pytest.mark.parametrize("restored_pcm", [20, 37])
+def test_synthetic_run_retains_recovery_when_pcm_differs_from_baseline(
+    tmp_path, restored_pcm
+):
+    import hashlib
+    import json
+
+    from reachy_subconscious_expression_app.e2e_acceptance.receipt_ledger import (
+        RecoveryReceiptJournal,
+    )
+    from reachy_subconscious_expression_app.e2e_acceptance.safety_contracts import (
+        RECOVERY_ACTIONS, RecoveryBaseline, WatchdogWitness,
+    )
+    from reachy_subconscious_expression_app.e2e_acceptance.source_recorder import (
+        SourceOnlyEvidenceRecorder,
+    )
+
+    fake = Fake()
+    fake.changes["volume_restore"] = {
+        "target_pcm_pct": restored_pcm, "pcm_pct": restored_pcm,
+    }
+    private = tmp_path / "evidence"
+    private.mkdir(mode=0o700)
+    journal_path = private / "synthetic-receipt.jsonl"
+    recorder = SourceOnlyEvidenceRecorder(RecoveryReceiptJournal(journal_path))
+    prepared = recorder.prepare(
+        run_id="synthetic-001", revision=SHA, baseline=RecoveryBaseline(60, 20, True),
+        watchdog=WatchdogWitness(101, 102, 100.0, 99.0, 104.0, True, True, True),
+        now_monotonic=100.0, now_wall=fake.now, operator_approved=True,
+    )
+    assert recorder.journal.audit(expected_anchor=prepared.durable_intent_tip).entries == 1
+
+    report = run(fake)
+    restored = restored_pcm == 20
+    assert report.mode == "synthetic"
+    assert report.all_pass is restored
+    assert report.stages[10].status == ("passed" if restored else "failed")
+    assert report.cleanup_order == ("volume_restore", "injection_off")
+    assert report.cleanup_failures == (() if restored else ("volume_restore",))
+    assert not h.check_three_consecutive([report] * 3)
+
+    # Rehearse the hand-off with synthetic timings and digest-only observations.
+    detached = report.as_json_data()["stages"]
+    digests = {}
+    anchor = prepared.durable_intent_tip
+    for index in (*range(9), 10, 9):
+        stage = detached[index]
+        digest = hashlib.sha256(json.dumps(stage, sort_keys=True).encode()).hexdigest()
+        digests[stage["name"]] = digest
+        snapshot = recorder.record_stage(
+            run_id=report.run_id, revision=report.head_sha, stage=stage["name"],
+            started_monotonic=100.0, finished_monotonic=101.0,
+            reported_pass=(stage["status"] == "passed"),
+            observation_sha256=digest, at=fake.now, expected_prior_tip=anchor,
+        )
+        anchor = snapshot.tip_sha256
+    if restored:
+        for index, action in ((10, "volume_restore"), (9, "injection_off")):
+            snapshot = recorder.report_cleanup(
+                run_id=report.run_id, revision=report.head_sha, action=action,
+                verified_observed=True, observation_sha256=digests[h.STAGES[index]],
+                at=fake.now, expected_prior_tip=anchor,
+            )
+            anchor = snapshot.tip_sha256
+
+    reopened = RecoveryReceiptJournal(journal_path).audit(expected_anchor=anchor)
+    assert reopened.stage_results_by_run == ((report.run_id, h.STAGES),)
+    assert reopened.pending(report.run_id) == (frozenset() if restored else RECOVERY_ACTIONS)
+
+
 def test_run_exceeding_synthetic_time_budget_does_not_pass(monkeypatch):
     f = Fake()
     import itertools

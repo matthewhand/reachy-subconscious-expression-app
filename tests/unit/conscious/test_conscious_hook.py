@@ -151,6 +151,57 @@ def test_conv_proceeds_after_posture_timeout(monkeypatch):
     h.stop()
 
 
+def test_stop_during_posture_wait_never_engages(monkeypatch):
+    mgr = MagicMock(stop_event=threading.Event())
+    hook = _hook(monkeypatch)
+
+    def cancel_during_posture_wait(manager):
+        manager.stop_event.set()
+
+    monkeypatch.setattr(hook, "_wait_for_awake_posture", cancel_during_posture_wait)
+    hook._run_guarded(mgr)
+    mgr.run.assert_not_called()
+
+
+@pytest.mark.parametrize("startup_raises", [False, True])
+@pytest.mark.parametrize("stop_during_backoff", [False, True])
+def test_startup_failure_retries_or_honors_stop(
+    monkeypatch, startup_raises, stop_during_backoff
+):
+    waits = []
+    attempts = []
+
+    class FakeBackoffEvent(threading.Event):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            if stop_during_backoff:
+                self.set()
+            return self.is_set()
+
+    stop_event = FakeBackoffEvent()
+
+    def run():
+        attempts.append(True)
+        if len(attempts) == 1:
+            if startup_raises:
+                raise RuntimeError("synthetic session.update rejected")
+            return
+        stop_event.set()
+
+    def reject_uninterruptible_backoff(_):
+        pytest.fail("retry must wait on the stop event")
+
+    mgr = MagicMock(stop_event=stop_event)
+    mgr.run.side_effect = run
+    hook = _hook(monkeypatch)
+    monkeypatch.setattr(hook, "_wait_for_awake_posture", lambda _: None)
+    monkeypatch.setattr(hook_mod.time, "sleep", reject_uninterruptible_backoff)
+    hook._run_guarded(mgr)
+
+    assert waits == [5]
+    assert len(attempts) == (1 if stop_during_backoff else 2)
+
+
 # Safety regression (2026-11-01): a timed-out conv loop must not be orphaned.
 def test_stop_timeout_forces_pipecat_cleanup_and_waits_for_exit(monkeypatch):
     from reachy_subconscious_expression_app.conversation import pipecat_client

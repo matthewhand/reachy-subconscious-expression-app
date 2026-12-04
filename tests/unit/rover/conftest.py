@@ -98,6 +98,9 @@ class FakeSerial:
             self.rx.insert(0, chunk[size:])
         return chunk[:size]
 
+    def read_until(self, *, size: int) -> bytes:
+        return self.readline()[:size]
+
     def readline(self) -> bytes:
         if self.rx:
             return self.rx.pop(0)
