@@ -303,7 +303,27 @@ function stateHTML(){
  h+='<div class="tile wide t-link"><div class="k"><span>Link</span></div><div class="v"><span class="'+(g.online===false||!D.net?'bad':'ok')+'">●</span>'+(g.online===false?'Guardian offline':'Guardian online')+(up?' <small>· heartbeat '+esc(up)+'</small>':'')+'</div></div>';
  return h;
 }
-function bodyState(){return '<div class="insp-grid" data-live="state">'+stateHTML()+'</div>';}
+var ROVER_COSTUME_KEY='reachy.ws.rover-costume';
+var ROVER_COSTUMES=[['none','None'],['night-interceptor','Night Interceptor'],['enterprise','Enterprise'],['batmobile','Batmobile']];
+function roverAttachmentHTML(){
+ var saved=lsGet(ROVER_COSTUME_KEY)||'none';
+ var options=ROVER_COSTUMES.map(function(entry){
+  return '<option value="'+entry[0]+'"'+(saved===entry[0]?' selected':'')+'>'+entry[1]+'</option>';
+ }).join('');
+ return '<section class="tile wide rover-attachment" data-rover-attachment'+(D.state&&D.state.rover_charge?'':' hidden')+'>'+
+  '<div class="k"><span>Rover 6WD</span><span data-rover-link></span></div>'+
+  '<label>Costume (this browser)<select aria-label="Rover 6WD costume" data-rover-costume>'+options+'</select></label></section>';
+}
+function paintRoverAttachment(){
+ var rover=D.state&&D.state.rover_charge;
+ document.querySelectorAll('[data-rover-attachment]').forEach(function(card){
+  card.hidden=!rover;
+  card.querySelector('[data-rover-link]').textContent=rover&&rover.state!=='unavailable'?'Telemetry available':'Link unverified';
+ });
+}
+function bodyState(){
+ return '<div class="insp-grid">'+roverAttachmentHTML()+'<div class="insp-live" data-live="state">'+stateHTML()+'</div></div>';
+}
 function btnOn(c,l,iconN,cmd,on,extra){
  return '<button class="btn'+(on?' on':'')+'" data-do="'+cmd+'"'+(on!=null?' aria-pressed="'+(on?'true':'false')+'"':'')+(D.busy[cmd]?' disabled':'')+(extra||'')+'>'+ic(iconN,'s')+l+'</button>';}
 function rtCardHTML(){
@@ -766,6 +786,7 @@ function paintAll(){
  document.querySelectorAll('[data-live="estop"]').forEach(function(e){paintHTML(e,estopHTML());});
  document.querySelectorAll('[data-live="talk"]').forEach(function(sc){var col=sc.querySelector('.chat-col');if(!col)return;var near=sc.scrollHeight-sc.scrollTop-sc.clientHeight<60;if(paintHTML(col,chatHTML())&&near)sc.scrollTop=sc.scrollHeight;});
  document.querySelectorAll('[data-live="state"]').forEach(function(e){paintHTML(e,stateHTML());});
+ paintRoverAttachment();
  document.querySelectorAll('[data-live="ctl"]').forEach(function(e){paintHTML(e,ctlHTML());});
  document.querySelectorAll('[data-live="face"]').forEach(function(e){paintHTML(e,faceHTML());});
  document.querySelectorAll('[data-live="mini"]').forEach(function(e){paintHTML(e,miniHTML());});
@@ -880,6 +901,12 @@ function setPreset(k){
  else if(CLS==='phone'){S.tab=ONE_PANE[k]==='state'?'state':ONE_PANE[k];S.more=null;}
  commit();
 }
+document.addEventListener('change',function(ev){
+ var select=ev.target.closest('[data-rover-costume]');
+ if(select&&ROVER_COSTUMES.some(function(entry){return entry[0]===select.value;})){
+  lsSet(ROVER_COSTUME_KEY,select.value);
+ }
+});
 document.addEventListener('click',function(ev){
  var t=ev.target;
  if(t.closest('[data-theme-toggle]')){var r=document.documentElement;var nt=r.getAttribute('data-theme')==='light'?'dark':'light';r.setAttribute('data-theme',nt);lsSet('reachy.ws.theme',nt);render();return;}

@@ -18,7 +18,7 @@ SIZES = [(320, 537), (360, 800), (390, 844), (768, 1024),
 
 @pytest.mark.parametrize(("width", "height", "theme"),
                          [(w, h, "dark") for w, h in SIZES] + [(1280, 720, "light")])
-def test_charge_status_layout_and_no_write(mk, monkeypatch, width, height, theme):
+def test_charge_status_layout_and_no_write(mk, monkeypatch, width, height, theme):  # noqa: F811
     from reachy_subconscious_expression_app.core import live_contracts
 
     monkeypatch.setenv("UGV_ESP32_CHARGE_MONITOR", "1")
@@ -45,7 +45,7 @@ def test_charge_status_layout_and_no_write(mk, monkeypatch, width, height, theme
     assert not p.posts
     assert not p.errors
 
-def test_disconnected_state_expires_on_loss_of_status(mk, monkeypatch):
+def test_disconnected_state_expires_on_loss_of_status(mk, monkeypatch):  # noqa: F811
     from reachy_subconscious_expression_app.core import live_contracts
 
     monkeypatch.setenv("UGV_ESP32_CHARGE_MONITOR", "1")
@@ -55,3 +55,29 @@ def test_disconnected_state_expires_on_loss_of_status(mk, monkeypatch):
     p.ctx.route("**/state", lambda route: route.abort())
     p.pg.get_by_text("Cable status unavailable · Motion locked").wait_for(timeout=6000)
     assert not p.posts
+
+
+def test_rover_costume_selection_stays_local_during_state_refresh(mk, monkeypatch):  # noqa: F811
+    from reachy_subconscious_expression_app.core import live_contracts
+
+    monkeypatch.setenv("UGV_ESP32_CHARGE_MONITOR", "1")
+    fixture = {"state": "unavailable"}
+    monkeypatch.setattr(live_contracts, "read_rover_charge_status", lambda: fixture["state"])
+    p = mk(320, 537, "dark").open()
+    p.pg.locator("[data-tab=state]").click()
+    picker = p.pg.get_by_role("combobox", name="Rover 6WD costume")
+    picker.wait_for()
+    assert picker.bounding_box()["height"] >= 44
+    p.pg.get_by_text("Link unverified").wait_for()
+    picker.select_option("night-interceptor")
+    fixture["state"] = "connected"
+    p.pg.get_by_text("Telemetry available").wait_for()
+    assert picker.input_value() == "night-interceptor"
+    p.pg.reload()
+    if not picker.is_visible():
+        p.pg.locator("[data-tab=state]").click()
+    picker.wait_for()
+    assert picker.input_value() == "night-interceptor"
+    assert _no_overflow(p)
+    assert not p.posts
+    assert not p.errors
