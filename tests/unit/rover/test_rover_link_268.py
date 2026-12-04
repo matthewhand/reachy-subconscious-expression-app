@@ -187,6 +187,30 @@ def test_drive_clamps_speed_and_duration_and_always_stops(fake_serial, clock):
     assert {"T": 11, "L": 0, "R": 0} in fake_serial.sent[-4:]
 
 
+def test_missing_detector_status_never_sends_nonzero_speed(fake_serial, clock):
+    fake_serial.charge_epoch = None
+    result = make(fake_serial, clock).drive(0.1, 0.1, 0.2)
+    assert result["ok"] is False
+    assert not any(frame["T"] == 1 and frame["L"] for frame in fake_serial.sent)
+    assert fake_serial.sent[-1] == {"T": 1, "L": 0.0, "R": 0.0}
+
+
+def test_replug_during_move_cannot_refresh_original_command(fake_serial, clock):
+    link = make(fake_serial, clock)
+
+    def sleep_after_replug(seconds):
+        clock.sleep(seconds)
+        fake_serial.charge_epoch = 2
+
+    link._sleep = sleep_after_replug
+    result = link.drive(0.1, 0.1, 0.7)
+    assert result["ok"] is False
+    assert "interlock changed" in result["error"]
+    commands = [frame for frame in fake_serial.sent if frame["T"] == 1 and frame["L"]]
+    assert [cmd["charge_epoch"] for cmd in commands] == [1]
+    assert fake_serial.sent[-1] == {"T": 1, "L": 0.0, "R": 0.0}
+
+
 def test_drive_refreshes_command_so_firmware_heartbeat_is_not_the_only_stop(fake_serial, clock):
     link = make(fake_serial, clock)
     link.drive(0.1, 0.1, 1.0)
@@ -300,7 +324,7 @@ def test_only_allowlisted_codes_ever_hit_the_wire(fake_serial, clock):
     link.drive(0.5, -0.5, 5)
     link.stop()
     link.close()
-    assert set(fake_serial.sent_codes) <= {1, 11, 126, 130}
+    assert set(fake_serial.sent_codes) <= {1, 11, 126, 130, 432}
     assert 401 not in fake_serial.sent_codes
 
 

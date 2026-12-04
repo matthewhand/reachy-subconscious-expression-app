@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import threading
 import time
+from contextlib import contextmanager
 
 log = logging.getLogger("rover-wifi")
 
@@ -17,8 +19,11 @@ REPLY_BYTE_LIMIT = 65536
 REPLY_LINE_LIMIT = 8192
 
 
-def _reply(link, stop: threading.Event, reply_type: int) -> dict | None:
-    deadline = time.monotonic() + REPLY_SECONDS
+def _reply(
+    link, stop: threading.Event, reply_type: int, *, request_id: int | None = None,
+    timeout: float | None = None,
+) -> dict | None:
+    deadline = time.monotonic() + (REPLY_SECONDS if timeout is None else timeout)
     pending = b""
     received = 0
     while not stop.is_set() and time.monotonic() < deadline:
@@ -36,7 +41,11 @@ def _reply(link, stop: threading.Event, reply_type: int) -> dict | None:
                 value = json.loads(line)
             except (ValueError, UnicodeDecodeError):
                 continue
-            if isinstance(value, dict) and value.get("T") == reply_type:
+            if not isinstance(value, dict) or value.get("T") != reply_type:
+                continue
+            if request_id is None or (
+                type(value.get("request_id")) is int and value["request_id"] == request_id
+            ):
                 return value
         # Finish examining the last bounded read before rejecting excess noise.
         if received > REPLY_BYTE_LIMIT:
@@ -46,20 +55,18 @@ def _reply(link, stop: threading.Event, reply_type: int) -> dict | None:
     return None
 
 
-def _send(link, stop: threading.Event, command: int) -> None:
+def _send(link, stop: threading.Event, command: int | dict) -> None:
     if stop.is_set():
         raise InterruptedError("app stopping")
-    payload = json.dumps({"T": command}, separators=(",", ":")).encode() + b"\n"
+    frame = {"T": command} if isinstance(command, int) else command
+    payload = json.dumps(frame, separators=(",", ":"), allow_nan=False).encode() + b"\n"
     if link.write(payload) != len(payload):
         raise OSError("ESP32 query write was incomplete")
 
 
-def stop_hotspot(serial, port: str, stop: threading.Event) -> bool:
-    """Probe the chassis, send T:408, and verify AP-off when T:431 is supported.
-
-    Return True for a reported AP-off state and False for an unverified send.
-    No firmware, saved boot configuration, motor or host-claim command is sent.
-    """
+@contextmanager
+def open_chassis(serial, port: str, stop: threading.Event):
+    """Own the selected chassis port exclusively and verify live telemetry."""
     if stop.is_set():
         raise InterruptedError("app stopping")
     link = serial.Serial(
@@ -78,11 +85,19 @@ def stop_hotspot(serial, port: str, stop: threading.Event) -> bool:
         if telemetry is None:
             raise TimeoutError("no chassis telemetry response")
         if not all(
-            isinstance(telemetry.get(key), (int, float))
-            and not isinstance(telemetry[key], bool)
+            type(telemetry.get(key)) in (int, float)
+            and -sys.float_info.max <= telemetry[key] <= sys.float_info.max
             for key in ("L", "R", "v")
         ):
             raise ValueError("invalid chassis telemetry response")
+        yield link
+    finally:
+        link.close()
+
+
+def stop_hotspot(serial, port: str, stop: threading.Event) -> bool:
+    """Probe the chassis, send T:408, and check the reported AP state."""
+    with open_chassis(serial, port, stop) as link:
         _send(link, stop, 408)
         _send(link, stop, 431)
         wifi = _reply(link, stop, 1431)
@@ -91,8 +106,6 @@ def stop_hotspot(serial, port: str, stop: threading.Event) -> bool:
         if wifi.get("ap") != 0:
             raise OSError("ESP32 still reports its hotspot enabled")
         return True
-    finally:
-        link.close()
 
 
 def _run(serial, port: str, stop: threading.Event) -> None:
@@ -118,31 +131,46 @@ def _run(serial, port: str, stop: threading.Event) -> None:
             return
 
 
-def start(stop: threading.Event) -> threading.Thread | None:
-    """Start a bounded startup worker when the operator has opted in."""
-    if os.environ.get("UGV_ESP32_WIFI_STOP_ON_START", "").strip().lower() not in {
-        "1", "true", "yes", "on",
-    }:
-        return None
-    port = os.environ.get("UGV_ESP32_SERIAL_PORT", "").strip()
+def valid_chassis_port(port: str) -> bool:
     prefix = "/dev/serial/by-id/"
     name = port.removeprefix(prefix)
-    if not port.startswith(prefix) or name in {"", ".", ".."} or "/" in name:
-        log.error("ESP32 Wi-Fi shutdown needs UGV_ESP32_SERIAL_PORT set to the chassis by-id path")
+    return port.startswith(prefix) and name not in {"", ".", ".."} and "/" not in name
+
+
+def _serial_worker(serial, port, stop, *, wifi: bool, charge: bool) -> None:
+    if wifi:
+        _run(serial, port, stop)
+    if charge and not stop.is_set():
+        from . import rover_charge
+        rover_charge.monitor(serial, port, stop)
+
+
+def start(stop: threading.Event) -> threading.Thread | None:
+    """Run the opt-in rover USB features in a single startup worker."""
+    from . import rover_charge
+
+    wifi = os.environ.get("UGV_ESP32_WIFI_STOP_ON_START", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+    charge = rover_charge.monitor_enabled()
+    if not (wifi or charge) or stop.is_set():
         return None
-    if stop.is_set():
+    port = os.environ.get("UGV_ESP32_SERIAL_PORT", "").strip()
+    if not valid_chassis_port(port):
+        log.error("Rover USB features need UGV_ESP32_SERIAL_PORT set to the chassis by-id path")
         return None
     try:
         import serial
     except ImportError:
-        log.error("ESP32 Wi-Fi shutdown needs the optional rover dependency")
+        log.error("Rover USB features need the optional rover dependency")
         return None
     thread = threading.Thread(
-        target=_run, args=(serial, port, stop), name="rover-wifi-startup", daemon=True,
+        target=_serial_worker, args=(serial, port, stop),
+        kwargs={"wifi": wifi, "charge": charge}, name="rover-usb", daemon=True,
     )
     try:
         thread.start()
     except RuntimeError:
-        log.exception("ESP32 Wi-Fi shutdown worker could not start")
+        log.exception("Rover USB worker could not start")
         return None
     return thread

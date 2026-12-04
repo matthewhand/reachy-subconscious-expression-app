@@ -41,6 +41,14 @@ from typing import Any, Mapping
 
 EPHEMERAL_PATHS: dict[str, dict[str, Any]] = {
     # --- live_contracts (M59+) ---
+    "rover_charge_status": {
+        "default": "/tmp/reachy-rover-charge-status.json",
+        "env": "REACHY_ROVER_CHARGE_STATUS_FILE",
+        "writer": "integrations/rover_charge",
+        "reader": "webui GET /state",
+        "purpose": "Expiring read-only rover cable state",
+        "ephemeral": True,
+    },
     "guardian_state": {
         "default": "/tmp/reachy-guardian-state.json",
         "env": "REACHY_GUARDIAN_STATE_FILE",

@@ -364,6 +364,36 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> bool:
     return _atomic_write_text(path, text)
 
 
+_ROVER_CHARGE_STATES = {"unavailable", "connected", "settling", "disconnected"}
+_ROVER_CHARGE_FRESH_S = 1.5
+
+
+def write_rover_charge_status(state: str) -> bool:
+    if state not in _ROVER_CHARGE_STATES:
+        return False
+    return _atomic_write_json(path_for("rover_charge_status"), {
+        "state": state, "observed": time.monotonic(),
+    })
+
+
+def read_rover_charge_status() -> str:
+    try:
+        payload = json.loads(path_for("rover_charge_status").read_text())
+    except (OSError, ValueError):
+        return "unavailable"
+    if not isinstance(payload, dict):
+        return "unavailable"
+    state, stamp = payload.get("state"), payload.get("observed")
+    now = time.monotonic()
+    if (
+        isinstance(state, str) and state in _ROVER_CHARGE_STATES
+        and type(stamp) in (int, float)
+        and now - _ROVER_CHARGE_FRESH_S < stamp <= now
+    ):
+        return state
+    return "unavailable"
+
+
 # --- guardian state -----------------------------------------------------
 
 

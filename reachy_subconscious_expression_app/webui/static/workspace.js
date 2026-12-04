@@ -273,6 +273,12 @@ function tile(key,label,valueHtml,valueText,o){
  var ch=D.changed[key]&&Date.now()-D.changed[key]<20000;if(ch)cls+=' changed';
  return '<div class="'+cls+'"><div class="k"><span>'+esc(label)+'</span>'+(ch?'<span class="badge">just changed</span>':(o.badge?'<span class="badge pend">'+esc(o.badge)+'</span>':''))+'</div><div class="v">'+valueHtml+'</div>'+(o.sub?'<div class="sub">'+esc(o.sub)+'</div>':'')+'</div>';
 }
+var roverExpiry=null;
+function roverStatusLost(){
+ if(D.state&&D.state.rover_charge){
+  D.state.rover_charge={state:'unavailable',locked:true,message:'Cable status unavailable · Motion locked'};
+ }
+}
 function stateHTML(){
  if(!D.state)return '<div class="emptyhint">'+ic('radio','s')+'<b>'+(D.auth?'Waiting for the robot':'Sign-in needed')+'</b><span>'+(D.auth?'No state yet.':'Open this page with your access token.')+'</span></div>';
  var g=G(),mi=modeInfo(),a=D.state.audio||{};
@@ -281,6 +287,8 @@ function stateHTML(){
  h+='<div class="tile wide'+(D.changed.mode&&Date.now()-D.changed.mode<20000?' changed':'')+'"><div class="k"><span>Mode</span>'+(D.changed.mode&&Date.now()-D.changed.mode<20000?'<span class="badge">just changed</span>':'')+'</div><div class="v">'+ic(mi.k==='sleep'?'moon':(mi.k==='guard'?'shield':'message-square'),'s')+esc(mi.l)+(trail.length?' <small>'+esc(trail[trail.length-1].label)+' · '+esc(ago(trail[trail.length-1].ts))+'</small>':'')+'</div>'+
   (trail.length>1?'<div class="trail t-trail">'+trail.map(function(e,i){return (i?ic('chevron-right'):'')+'<span'+(i===trail.length-1?' class="cur"':'')+'>'+esc(String(e.label).split(' → ').pop())+'</span>';}).join('')+'</div>':'')+'</div>';
  if(D.seen.mode!==undefined&&D.seen.mode!==mi.l)D.changed.mode=Date.now();D.seen.mode=mi.l;
+ var rover=D.state.rover_charge;
+ if(rover)h+=tile('rover-charge','Rover charging interlock',esc(rover.message),rover.state,{wide:true});
  h+=tile('motors','Motors','<span class="'+(g.motor_estop?'bad':'ok')+'">●</span>'+esc(motorsText()),motorsText());
  h+=tile('lock','Sleep lock',ic(g.sleep_locked?'lock':'lock-open','s')+(g.sleep_locked?'On':'Off'),String(!!g.sleep_locked));
  h+=tile('wake','Wake word','<span class="'+(g.wake_word_armed===false||g.sleep_locked?'bad':'ok')+'">●</span>'+esc(wakeText()),wakeText()+g.sleep_locked,{sub:g.sleep_locked?'ignored while locked':null});
@@ -774,7 +782,13 @@ function pollOnce(){
  if(document.hidden)return Promise.resolve();
  TICK++;var slow=(TICK%4===1);
  var jobs=[
-  jget('/state').then(function(j){D.state=j;D.net=true;D.firstOk=true;}),
+  jget('/state').then(function(j){
+   D.state=j;D.net=true;D.firstOk=true;
+   clearTimeout(roverExpiry);
+   if(j.rover_charge&&!j.rover_charge.locked)roverExpiry=setTimeout(function(){
+    roverStatusLost();paintAll();
+   },3200);
+  }).catch(function(e){roverStatusLost();throw e;}),
   jget('/transcript?limit=40').then(function(j){D.transcript=(j&&j.events)||[];}),
   jget('/events?since_s=70&limit=200').then(function(j){D.events=j.events||[];D.lanes=j.lanes_live||D.lanes;if(typeof j.ts_now==='number')D.offset=j.ts_now-Date.now()/1000;}),
   jget('/debug/camera_dash').then(function(j){D.dash=j;})

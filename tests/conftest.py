@@ -185,6 +185,8 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
     the relevant env var inside their own body.
     """
     monkeypatch.setenv("REACHY_GUARDIAN_STATE_FILE", str(tmp_path / "guardian-state.json"))
+    monkeypatch.setenv("REACHY_ROVER_CHARGE_STATUS_FILE", str(tmp_path / "rover-charge.json"))
+    monkeypatch.delenv("UGV_ESP32_CHARGE_MONITOR", raising=False)
     monkeypatch.setenv("REACHY_TRANSCRIPT_FILE", str(tmp_path / "transcript.jsonl"))
     monkeypatch.setenv("REACHY_CONV_BACKEND_FILE", str(tmp_path / "conv-backend.json"))
     monkeypatch.setenv("REACHY_VOICE_PATH_FILE", str(tmp_path / "voice-path.json"))

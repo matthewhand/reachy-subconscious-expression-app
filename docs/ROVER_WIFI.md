@@ -30,3 +30,22 @@ Deployment and physical acceptance are pending.
 
 The command is documented in the
 [Waveshare sub-controller command set](https://www.waveshare.com/wiki/08_Sub-controller_JSON_Command_Set).
+
+
+## Chassis identification and ESP-NOW bench plan
+
+| Chassis | Retained link evidence | Firmware and AP evidence |
+| --- | --- | --- |
+| Rover 6WD | The enumerated audio/serial hub has returned no chassis telemetry. Identify the ESP32 service port independently. | Installed version and AP state unknown. The staged ESP32 status-profile build supports a wired AP-state readback. |
+| Beast | The Pi's existing chassis UART returned battery and stationary wheel feedback. | Installed chassis and separate arm firmware are unidentified. A host log records forwarding the session AP-off request. It does not confirm an MCU acknowledgment or beacon disappearance. |
+| RaspRover | The Pi's existing chassis UART returned battery and stationary wheel feedback. | Installed revision and AP state unknown. A local source checkout does not establish the installed image. |
+
+The ESP-NOW candidate is a **status-only** 6WD receiver and a dedicated USB
+gateway with three peer slots. It uses encrypted unicast, per-peer link and
+HMAC keys, addressed requests, fresh nonces and a short challenge lifetime.
+Pairing, RF behavior and both 4WD receiver variants still require qualification.
+Keep the wired connection available. Record board and firmware identity, AP
+BSSID and channel, and a matched recovery image before any separately approved
+flash. Confirm AP suppression with a known reference beacon and successful
+addressed status polls; verify the wired fallback with the gateway unavailable.
+The hoverboard remains a DIY concept.

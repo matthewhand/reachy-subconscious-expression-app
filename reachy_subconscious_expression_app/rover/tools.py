@@ -196,6 +196,9 @@ class RoverToolbox:
             self._busy.release()
 
         try:
+            authorized = await asyncio.to_thread(self._link.motion_status)
+            if authorized is None:
+                return self._refuse("The charging interlock is locked or unavailable.")
             fb = await self._fetch("feedback")
             wl = _num(fb.get("L")) if fb else None
             wr = _num(fb.get("R")) if fb else None
@@ -210,7 +213,7 @@ class RoverToolbox:
 
             def _run() -> dict:
                 try:
-                    return self._link.drive(sign_l * spd, sign_r * spd, dur)
+                    return self._link.drive(sign_l * spd, sign_r * spd, dur, authorized=authorized)
                 finally:
                     _release()
 

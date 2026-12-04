@@ -39,7 +39,10 @@ class FakeLink:
     def extensions(self):
         return {}
 
-    def drive(self, left, right, duration):
+    def motion_status(self):
+        return object()
+
+    def drive(self, left, right, duration, *, authorized=None):
         self.calls.append(("drive", left, right, duration))
         if self.drive_started:
             self.drive_started.set()
@@ -313,7 +316,7 @@ def test_cancelled_drive_stops_cancels_and_disarms(box, link, gate):
         loop = asyncio.get_running_loop()
         started = asyncio.Event()
 
-        def slow_drive(l, r, d):
+        def slow_drive(l, r, d, *, authorized=None):
             link.calls.append(("drive", l, r, d))
             import time
             time.sleep(0.2)
@@ -338,7 +341,7 @@ def test_second_drive_while_one_is_running_is_refused(box, link, gate):
         import threading
         release = threading.Event()
 
-        def slow(l, r, d):
+        def slow(l, r, d, *, authorized=None):
             link.calls.append(("drive", l, r, d))
             release.wait(2)
             return {"ok": True, "speed_l": l, "speed_r": r, "duration_s": d}
