@@ -146,6 +146,30 @@ def test_query_times_out_to_none(fake_serial, clock):
     assert clock.t >= 1000.0 + link.reply_timeout_s - 0.2
 
 
+@pytest.mark.parametrize("noise", [FB_1002, b"unterminated chatter"])
+def test_feedback_ignores_reply_after_continuous_serial_chatter(
+    fake_serial, clock, monkeypatch, noise
+):
+    reads = []
+
+    def flood_then_reply(*, size):
+        assert size == L.MAX_QUERY_LINE_BYTES
+        reads.append(True)
+        clock.sleep(0.03)
+        return noise if len(reads) < 4 else FB_1001
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fake_serial, "read_until", flood_then_reply)
+        link = make(fake_serial, clock, reply_timeout_s=0.1)
+        assert link.feedback() is None
+        assert link.last_error == "no T:1001 reply from the chassis"
+        assert fake_serial.sent == [{"T": 130}]
+        assert len(reads) == 4
+
+    assert link.feedback()["T"] == 1001
+    assert link.last_error is None
+
+
 def test_query_survives_boot_banner_lines(fake_serial, clock):
     fake_serial.replies[130] = [b"ets Jul 29 2019 12:21:46\n", FB_1001]
     link = make(fake_serial, clock)

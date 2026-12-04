@@ -31,6 +31,7 @@ PORT_ENV = "UGV_ESP32_SERIAL_PORT"  # same variable the startup Wi-Fi helper use
 CH343_PREFIX = "usb-1a86_"
 TICK_S = 0.2
 WATCHDOG_MARGIN_S = 0.75
+MAX_QUERY_LINE_BYTES = 4096
 
 
 def validate_port(port: str) -> str:
@@ -198,18 +199,21 @@ class RoverLink:
                     pass
                 self._write({"T": request})
                 deadline = self._clock() + self.reply_timeout_s
-                while True:
-                    line = self._ser.readline()
-                    if line:
-                        got = self._ingest(line)
-                        if got and not got.get("banner") and int(got["T"]) == reply:
-                            self.last_error = None
-                            return got
+                while self._clock() < deadline:
+                    # pyserial readline's timeout can restart with each byte.
+                    line = self._ser.read_until(size=MAX_QUERY_LINE_BYTES)
+                    remaining = deadline - self._clock()
+                    if remaining <= 0:
+                        break
+                    if not line:
+                        self._sleep(min(0.02, remaining))
                         continue
-                    if self._clock() >= deadline:
-                        self.last_error = f"no T:{reply} reply from the chassis"
-                        return None
-                    self._sleep(0.02)
+                    got = self._ingest(line)
+                    if got and not got.get("banner") and int(got["T"]) == reply:
+                        self.last_error = None
+                        return got
+                self.last_error = f"no T:{reply} reply from the chassis"
+                return None
             except Exception as e:
                 self.last_error = f"serial error: {e}"
                 self._drop_port()
