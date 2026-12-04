@@ -160,16 +160,18 @@ class InProcessConsciousHook(ConsciousHook):
         while not mgr.stop_event.is_set():
             try:
                 self._wait_for_awake_posture(mgr)
+                if mgr.stop_event.is_set():
+                    break
                 mgr.run()
                 if mgr.stop_event.is_set():
                     break
                 # Vendor abort (session.update failed) often returns, not raises.
                 # Retry so start() is not left owning a dead thread.
                 log.warning("conv run() returned without stop — retry in 5s")
-                time.sleep(5)
+                mgr.stop_event.wait(5)
             except Exception:
                 log.exception("conv loop crashed; will retry in 5s if not stopped")
-                time.sleep(5)  # backoff before retry, to avoid tight loop on persistent error like 403
+                mgr.stop_event.wait(5)  # backoff before retry, to avoid tight loop on persistent error like 403
                 # recreate a fresh manager for retry? but for simplicity, just loop; the stop will exit
                 # Note: the outer thread will keep 'alive' so conscious reports as running
 
