@@ -15,11 +15,12 @@ from ..wakewords.sensitivity import WakeSensitivitySchedule
 
 
 class WorkerListener:
-    def __init__(self, owner, models, on_detected, sensitivity=None):
+    def __init__(self, owner, models, on_detected, sensitivity=None, *, on_stop=None):
         self.owner = owner
         self.model_names = [models] if isinstance(models, str) else list(models)
         self.model_name = self.model_names[0]
         self.on_detected = on_detected
+        self.on_stop = on_stop
         self.sensitivity_schedule = sensitivity or WakeSensitivitySchedule()
         self.sleep_at = self.sensitivity_schedule.sleep_start
         self.noise_tap = None
@@ -130,8 +131,8 @@ class VoiceProcess:
             handle.kill()
             return False
 
-    def listener_factory(self, models, on_detected, sensitivity=None):
-        return WorkerListener(self, models, on_detected, sensitivity)
+    def listener_factory(self, models, on_detected, sensitivity=None, *, on_stop=None):
+        return WorkerListener(self, models, on_detected, sensitivity, on_stop=on_stop)
 
     def attach(self, listener):
         with self._lock:
@@ -181,6 +182,35 @@ class VoiceProcess:
                     self.call = self.pid = self.wake_id = self.call_wake_id = None
             self._quit.wait(.25)
 
+    def _dispatch_detection(self, listener, event, *, stop_word=False):
+        if not event or not listener.is_armed():
+            return
+        name, score = event
+        if stop_word:
+            from ..wakewords.registry import STOP_WORD_NAME
+            if name != STOP_WORD_NAME or listener.on_stop is None:
+                return
+        elif name not in listener.model_names:
+            return
+        score = float(score)
+        if not math.isfinite(score) or not 0 <= score <= 1:
+            return
+        if not self._wake_busy.acquire(blocking=False):
+            return
+
+        def deliver():
+            try:
+                if listener is self.listener and listener.is_armed() and self.wake_allowed():
+                    if stop_word:
+                        listener.on_stop(name, score)
+                    else:
+                        self.wake_id = name
+                        listener.on_detected(name, score)
+            finally:
+                self._wake_busy.release()
+
+        threading.Thread(target=deliver, daemon=True, name="guardian-wake-event").start()
+
     def _run_child(self):
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with parent, child:
@@ -214,20 +244,8 @@ class VoiceProcess:
                         self.resident = reply.get("resident") is True
                         if call and reply.get("ended") == call and self.call == call:
                             self.call = None
-                    wake = reply.get("wake")
-                    if wake and listener.is_armed() and wake[0] in listener.model_names:
-                        score = float(wake[1])
-                        if math.isfinite(score) and 0 <= score <= 1:
-                            if self._wake_busy.acquire(blocking=False):
-                                def deliver(target, name, confidence):
-                                    try:
-                                        if target is self.listener and target.is_armed() and self.wake_allowed():
-                                            self.wake_id = name
-                                            target.on_detected(name, confidence)
-                                    finally:
-                                        self._wake_busy.release()
-                                threading.Thread(target=deliver, args=(listener, wake[0], score),
-                                                 daemon=True, name="guardian-wake-event").start()
+                    self._dispatch_detection(listener, reply.get("stop_word"), stop_word=True)
+                    self._dispatch_detection(listener, reply.get("wake"))
                     if listener.noise_tap and reply.get("rms") is not None:
                         listener.noise_tap(float(reply["rms"]))
                     tap = listener.frame_tap

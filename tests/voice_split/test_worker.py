@@ -36,6 +36,9 @@ class Input:
             if self.armed and wake.exists():
                 wake.unlink()
                 self.callback(self.models[0], .96)
+            if self.armed and (self.ports.root / "stop-word").exists():
+                (self.ports.root / "stop-word").unlink()
+                self.on_stop("stop", .94)
             await asyncio.sleep(.02)
 
     def stop(self):
@@ -59,8 +62,10 @@ class Ports:
         with (self.root / "events").open("a") as f:
             print(os.getpid(), event, file=f)
 
-    def listener(self, models, callback):
-        return Input(self, models, callback)
+    def listener(self, models, callback, *, on_stop):
+        listener = Input(self, models, callback)
+        listener.on_stop = on_stop
+        return listener
 
     async def announce(self, path):
         self.note("clip_started")
@@ -128,7 +133,11 @@ class ProcessTests(unittest.IsolatedAsyncioTestCase):
         self.configure("healthy")
         self.owner = VoiceProcess([sys.executable, __file__, "--fixture", str(self.root)])
         self.addCleanup(self.owner.close)
-        self.listener = self.owner.listener_factory(["okay_nabu"], lambda *_: self.owner.start())
+        self.stop_events = []
+        self.listener = self.owner.listener_factory(
+            ["okay_nabu"], on_detected=lambda *_: self.owner.start(),
+            on_stop=lambda name, score: self.stop_events.append((name, score)),
+        )
         self.listener.start()
         await self.until(lambda: self.owner.connected)
 
@@ -148,6 +157,15 @@ class ProcessTests(unittest.IsolatedAsyncioTestCase):
         count = self.events().count(expect)
         self.owner.start()
         await self.until(lambda: self.events().count(expect) > count and not self.owner.is_active())
+
+    async def test_stop_word_uses_guardian_stop_callback_without_opening_a_call(self):
+        (self.root / "stop-word").touch()
+        await self.until(lambda: self.stop_events)
+        self.assertEqual(self.stop_events, [("stop", .94)])
+        self.assertIsNone(self.owner.wake_id)
+        self.assertFalse(self.owner.is_active())
+        self.assertEqual(self.accepted, 0)
+        self.assertNotIn("local_reply", self.events())
 
     async def test_wake_local_then_failure_only_fallback(self):
         (self.root / "wake").touch()

@@ -16,7 +16,7 @@ class Worker:
         self.restart_file = restart_file
         self.ports = ports
         self.listener = self.task = self.call_id = self.ended = None
-        self.models = self.wake = self.rms = self.sleep_at = None
+        self.models = self.wake = self.stop_word = self.rms = self.sleep_at = None
         self.clip_id = self.clip_task = self.clip_done = None
         self.tap = False
         self.tap_pcm = bytearray()
@@ -48,11 +48,14 @@ class Worker:
             if thread and thread.is_alive():
                 raise RuntimeError("audio input did not release")
             self.listener = None
-        self.wake = self.rms = None
+        self.wake = self.stop_word = self.rms = None
         self.tap_pcm.clear()
 
     def set_wake(self, name, score):
         self.wake = [name, score]
+
+    def set_stop_word(self, name, score):
+        self.stop_word = [name, score]
 
     async def run_call(self, call, wake_id):
         try:
@@ -91,7 +94,7 @@ class Worker:
             self.release_input()
         elif self.listener is None:
             self.models = models
-            self.listener = self.ports.listener(list(models), self.set_wake)
+            self.listener = self.ports.listener(list(models), self.set_wake, on_stop=self.set_stop_word)
             self.listener.frame_tap = lambda pcm: self.loop.call_soon_threadsafe(self._mic_block, pcm)
             self.listener.noise_tap = lambda rms: self.loop.call_soon_threadsafe(setattr, self, "rms", rms)
             self.sleep_at = None
@@ -102,11 +105,13 @@ class Worker:
         if call and call != self.ended and self.task is None:
             self.call_id = call
             self.task = asyncio.create_task(self.run_call(call, state.get('wake_id')))
-        result = dict(wake=self.wake if state["armed"] and not call and self.clip_task is None else None,
+        accept_detection = bool(state["armed"] and not call and self.clip_task is None)
+        result = dict(wake=self.wake if accept_detection else None,
+                      stop_word=self.stop_word if accept_detection else None,
                       rms=self.rms, ended=self.ended, clip_done=self.clip_done,
                       resident=bool(self.listener and self.listener.models_resident()),
                       pcm=base64.b64encode(self.tap_pcm).decode() if self.tap else "")
-        self.wake = self.rms = None
+        self.wake = self.stop_word = self.rms = None
         self.tap_pcm.clear()
         return result
 

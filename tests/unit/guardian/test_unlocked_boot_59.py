@@ -66,7 +66,7 @@ class _RestingSvc:
         pass
 
 
-def _boot(env, monkeypatch, mode, daemon_mode):
+def _boot(env, monkeypatch, mode, daemon_mode, *, voice_process=None):
     boot.set_mode(mode)
     monkeypatch.setattr(orch, "WakeWordListener", _StubListener)
     hook = _Hook()
@@ -75,6 +75,8 @@ def _boot(env, monkeypatch, mode, daemon_mode):
                  queue=DesiresQueue(path=env / "desires.jsonl"),
                  conscious=hook, volume=_FakeVolume(), reachy=r,
                  amp=sleep_amp.SleepAmp(runner=_FakeMixer()))
+    if voice_process is not None:
+        g._listener_factory = voice_process.listener_factory
     monkeypatch.setattr(g, "_daemon_motor_mode", lambda: r.mode)
     spawns: list[bool] = []
     monkeypatch.setattr(g, "_spawn_subconscious",
@@ -235,3 +237,16 @@ def test_voice_owned_listening_off_stays_off_at_boot_64(env, monkeypatch):
     g, _hook, _r, _spawns = _boot(env, monkeypatch, "statue", "disabled")
     assert listening.enabled() is False
     assert g._wake_word_armed() is False
+
+
+def test_statue_boot_accepts_split_listener_with_stop_callback(env, monkeypatch):
+    from reachy_subconscious_expression_app.guardian.voice_process import VoiceProcess
+
+    process = VoiceProcess()
+    created = []
+    monkeypatch.setattr(process, "attach", created.append)
+    g, _, _, _ = _boot(env, monkeypatch, "statue", "disabled", voice_process=process)
+
+    assert len(created) == 1
+    assert created[0].on_stop == g._on_stop_event
+    assert created[0].on_detected == g._on_wake_event
