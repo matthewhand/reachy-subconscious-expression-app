@@ -35,8 +35,9 @@ log = logging.getLogger("guard.antennas")
 def _gated_set_antennas(set_t, pose):
     """Apply antenna pose only when the persistent /antenna gate is on."""
     if not antenna_mod.allow_writes():
-        return
+        return False
     set_t(antennas=pose)
+    return True
 
 
 # Antenna indices matching behaviours.antenna / set_target(antennas=...).
@@ -260,13 +261,18 @@ class GuardAntennaController:
         Best-effort: never raises. Returns True if a command was issued.
         """
         pose = self.pose()
-        if self._last_sent is not None and pose == self._last_sent:
-            return False
+        if self._last_sent is not None and antenna_mod.within_deadband(pose, self._last_sent):
+            # Land exactly on rest, stow or full travel once per transition.
+            endpoints = (0.0, REST_ANGLE, MAX_ANGLE)
+            if not any(abs(new) in endpoints and new != old
+                       for new, old in zip(pose, self._last_sent)):
+                return False
         set_t = getattr(reachy, "set_target", None)
         if not callable(set_t):
             return False
         try:
-            _gated_set_antennas(set_t, pose)
+            if not _gated_set_antennas(set_t, pose):
+                return False
             self._last_sent = list(pose)
             return True
         except Exception:

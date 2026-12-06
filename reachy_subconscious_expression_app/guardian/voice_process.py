@@ -1,0 +1,247 @@
+"""Guardian-side supervisor for the opt-in voice process. IPC carries voice state only."""
+import base64
+import contextlib
+import json
+import math
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import uuid
+
+from ..wakewords.sensitivity import WakeSensitivitySchedule
+
+
+class WorkerListener:
+    def __init__(self, owner, models, on_detected, sensitivity=None):
+        self.owner = owner
+        self.model_names = [models] if isinstance(models, str) else list(models)
+        self.model_name = self.model_names[0]
+        self.on_detected = on_detected
+        self.sensitivity_schedule = sensitivity or WakeSensitivitySchedule()
+        self.sleep_at = self.sensitivity_schedule.sleep_start
+        self.noise_tap = None
+        self.frame_tap = None
+        self.armed = bool(owner.wake_allowed())
+        self.wanted = True
+
+    def start(self):
+        self.owner.attach(self)
+
+    def stop(self, timeout=2):
+        self.owner.detach(self)
+
+    def pause(self):
+        self.armed = False
+
+    def resume(self):
+        self.armed = bool(self.owner.wake_allowed())
+
+    def is_armed(self):
+        return self.armed and self.owner.connected and not self.owner.is_active()
+
+    def models_wanted(self):
+        return self.wanted
+
+    def models_resident(self):
+        return self.owner.resident
+
+    def unload_models(self):
+        self.wanted = False
+
+    def load_models(self):
+        self.wanted = True
+
+    def on_sleep(self, now=None):
+        self.sleep_at = time.monotonic() if now is None else now
+        self.owner.wake_id = None
+        self.sensitivity_schedule.engage(self.sleep_at)
+
+    def on_wake(self):
+        self.sleep_at = self.owner.sleep_at = None
+        self.sensitivity_schedule.clear()
+
+    def is_wake_locked(self, now=None):
+        return self.sensitivity_schedule.is_locked(time.monotonic() if now is None else now)
+
+
+class Announcement:
+    def __init__(self, owner, path):
+        self.owner = owner
+        self.request = [uuid.uuid4().hex, os.path.abspath(path)]
+        self.done = threading.Event()
+        self.result = 1
+
+    def poll(self):
+        return self.result if self.done.is_set() else None
+
+    def wait(self, timeout=None):
+        if not self.done.wait(timeout):
+            raise subprocess.TimeoutExpired("voice announcement", timeout)
+        return self.result
+
+    def kill(self):
+        with self.owner._lock:
+            if self.owner.clip is self:
+                self.owner.finish_clip(False)
+
+
+class VoiceProcess:
+    owns_audio = True
+
+    def __init__(self, command=None):
+        self.command = command or [sys.executable, "-m", "reachy_subconscious_expression_app.conversation.voice_worker"]
+        self.listener = None
+        self.clip = None
+        self.call = None
+        self.connected = self.resident = False
+        self.sleep_at = None
+        self.wake_allowed = lambda: True
+        self.wake_id = None
+        self.call_wake_id = None
+        self.pid = None
+        self._lock = threading.RLock()
+        self._thread = None
+        self._quit = threading.Event()
+        self._wake_busy = threading.Lock()
+
+    def finish_clip(self, ok):
+        if self.clip is not None:
+            self.clip.result = 0 if ok else 1
+            self.clip.done.set()
+            self.clip = None
+
+    def play_async(self, path):
+        with self._lock:
+            if not self.connected or self.call or self.clip:
+                return None
+            self.clip = Announcement(self, path)
+            return self.clip
+
+    def play_blocking(self, path):
+        handle = self.play_async(path)
+        if handle is None:
+            return False
+        try:
+            return handle.wait(65) == 0
+        except subprocess.TimeoutExpired:
+            handle.kill()
+            return False
+
+    def listener_factory(self, models, on_detected, sensitivity=None):
+        return WorkerListener(self, models, on_detected, sensitivity)
+
+    def attach(self, listener):
+        with self._lock:
+            self.listener = listener
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._supervise, daemon=True, name="voice-supervisor")
+                self._thread.start()
+
+    def detach(self, listener):
+        with self._lock:
+            if self.listener is listener:
+                self.listener = None
+                self.call = None
+
+    def start(self):
+        with self._lock:
+            if self.listener and not self.call:
+                self.call = uuid.uuid4().hex
+                self.call_wake_id, self.wake_id = self.wake_id, None
+
+    def stop(self):
+        with self._lock:
+            self.call = None
+
+    def is_active(self):
+        with self._lock:
+            return self.call is not None and self.connected
+
+    def close(self):
+        self._quit.set()
+        if self._thread:
+            self._thread.join(4)
+
+    def _supervise(self):
+        while not self._quit.is_set():
+            if self.listener is None:
+                self._quit.wait(.1)
+                continue
+            try:
+                self._run_child()
+            except (OSError, ValueError, RuntimeError):
+                pass
+            finally:
+                with self._lock:
+                    self.finish_clip(False)
+                    self.connected = self.resident = False
+                    self.call = self.pid = self.wake_id = self.call_wake_id = None
+            self._quit.wait(.25)
+
+    def _run_child(self):
+        parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        with parent, child:
+            env = {k: v for k, v in os.environ.items() if k not in
+                   {"OPENAI_API_KEY", "CHATGPT_PRO_API_KEY", "REACHY_GPT_LIVE_API_KEY"}}
+            proc = subprocess.Popen([*self.command, str(child.fileno())], env=env,
+                                    pass_fds=(child.fileno(),), stdin=subprocess.DEVNULL)
+            child.close()
+            self.pid = proc.pid
+            try:
+                parent.settimeout(20)
+                while not self._quit.is_set():
+                    with self._lock:
+                        listener, call = self.listener, self.call
+                        if listener is None:
+                            break
+                        request = dict(models=listener.model_names, armed=listener.armed,
+                                       wanted=listener.wanted, sleep_at=listener.sleep_at, call=call,
+                                       tap=listener.frame_tap is not None, wake_id=self.call_wake_id,
+                                       clip=self.clip.request if self.clip else None)
+                    parent.send(json.dumps(request).encode())
+                    reply = json.loads(parent.recv(65536))
+                    parent.settimeout(2)
+                    with self._lock:
+                        if self.listener is not listener:
+                            continue
+                        ack = reply.get("clip_done")
+                        if self.clip and ack and ack[0] == self.clip.request[0]:
+                            self.finish_clip(ack[1] is True)
+                        self.connected = True
+                        self.resident = reply.get("resident") is True
+                        if call and reply.get("ended") == call and self.call == call:
+                            self.call = None
+                    wake = reply.get("wake")
+                    if wake and listener.is_armed() and wake[0] in listener.model_names:
+                        score = float(wake[1])
+                        if math.isfinite(score) and 0 <= score <= 1:
+                            if self._wake_busy.acquire(blocking=False):
+                                def deliver(target, name, confidence):
+                                    try:
+                                        if target is self.listener and target.is_armed() and self.wake_allowed():
+                                            self.wake_id = name
+                                            target.on_detected(name, confidence)
+                                    finally:
+                                        self._wake_busy.release()
+                                threading.Thread(target=deliver, args=(listener, wake[0], score),
+                                                 daemon=True, name="guardian-wake-event").start()
+                    if listener.noise_tap and reply.get("rms") is not None:
+                        listener.noise_tap(float(reply["rms"]))
+                    tap = listener.frame_tap
+                    if tap and request["tap"] and reply.get("pcm"):
+                        tap(base64.b64decode(reply["pcm"], validate=True))
+                    self._quit.wait(.025)
+            finally:
+                parent.close()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.wait(.6)
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(1)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()

@@ -609,6 +609,22 @@ class SubconsciousService:
             return self.POLL_RESTING_S
         return self.POLL_INTERVAL_S
 
+    @contextlib.contextmanager
+    def _routine_motor_slot(self):
+        """Claim the service's single writer before checking for a Guardian takeover."""
+        self._motor_busy_event.set()
+        try:
+            yield not (self._motor_paused_fn() or self._estop_latched
+                       or self._kill_motors.is_set() or self._stop.is_set())
+        finally:
+            self._motor_busy_event.clear()
+
+    def _tick_chat_antennas(self, hold, reachy, **state):
+        with self._routine_motor_slot() as claimed:
+            if not claimed:
+                return antenna_mod.NONE
+            return antenna_mod.tick_chat_antenna(hold, reachy, **state)
+
     def _wait_tick(self) -> None:
         """Sleep until the next tick, but wake early on stop / e-stop / energise."""
         interval = self._tick_interval()
@@ -1165,7 +1181,9 @@ class SubconsciousService:
                         if self._energize_req.is_set():
                             self._energize_req.clear()
                             if motors_at_rest:
-                                _wake_motors()
+                                with self._routine_motor_slot() as claimed:
+                                    if claimed:
+                                        _wake_motors()
                                 last_activity_ts = time.monotonic()
                         self.motors_resting = motors_at_rest
 
@@ -1340,7 +1358,7 @@ class SubconsciousService:
                             if chat_on and antennas_moved:
                                 # Clip moved antennas: one restore to the
                                 # fixed hold pose. Not a periodic poke.
-                                action = antenna_mod.tick_chat_antenna(
+                                action = self._tick_chat_antennas(
                                     antenna_chat, reachy,
                                     conversation_active=True,
                                     motors_at_rest=(
@@ -1405,10 +1423,12 @@ class SubconsciousService:
                                 )
                                 if not near:
                                     try:
-                                        reachy.set_target(antennas=antenna_pose)
-                                        mark = getattr(antenna_listener, "mark_sent", None)
-                                        if callable(mark):
-                                            mark(antenna_pose)
+                                        with self._routine_motor_slot() as claimed:
+                                            if claimed:
+                                                reachy.set_target(antennas=antenna_pose)
+                                                mark = getattr(antenna_listener, "mark_sent", None)
+                                                if callable(mark):
+                                                    mark(antenna_pose)
                                     except Exception:
                                         log.debug(
                                             "antenna-listening set_target failed",
@@ -1422,7 +1442,7 @@ class SubconsciousService:
                                 # Chat: one set_target of the fixed pose.
                                 # The servo holds it. No per-tick re-writes.
                                 # Release once when the chat ends or on sleep.
-                                action = antenna_mod.tick_chat_antenna(
+                                action = self._tick_chat_antennas(
                                     antenna_chat, reachy,
                                     conversation_active=(
                                         conversation_activity_age_s()
@@ -1504,23 +1524,25 @@ class SubconsciousService:
                                         speak("Going to rest.", voice=nap_voice)
                                     except Exception:
                                         log.exception("nap-announce failed (non-fatal)")
-                                try:
-                                    reachy.goto_sleep()
-                                except Exception:
-                                    log.exception("goto_sleep (idle) failed")
-                                try:
-                                    reachy.disable_motors()
-                                except Exception:
-                                    log.exception("disable_motors (idle) failed")
-                                motors_at_rest = True
-                                # Surface auto-sleep to the UI (M36).
-                                try:
-                                    motor_state.write_motors_resting()
-                                except Exception:
-                                    log.debug(
-                                        "motor_state write_motors_resting failed",
-                                        exc_info=True,
-                                    )
+                                with self._routine_motor_slot() as claimed:
+                                    if claimed:
+                                        try:
+                                            reachy.goto_sleep()
+                                        except Exception:
+                                            log.exception("goto_sleep (idle) failed")
+                                        try:
+                                            reachy.disable_motors()
+                                        except Exception:
+                                            log.exception("disable_motors (idle) failed")
+                                        motors_at_rest = True
+                                        # Surface auto-sleep to the UI (M36).
+                                        try:
+                                            motor_state.write_motors_resting()
+                                        except Exception:
+                                            log.debug(
+                                                "motor_state write_motors_resting failed",
+                                                exc_info=True,
+                                            )
                             # Issue #54 — Statue hold timeout: rest the motors
                             # after statue_rest_s() idle seconds waiting in
                             # Statue (no motion = no reason to hold torque).
@@ -1533,9 +1555,10 @@ class SubconsciousService:
                                 and conversation_activity_age_s() >= CONV_NAP_GRACE_S
                                 and self._statue_idle_fn()
                             ):
-                                if self._statue_rest(reachy, idle):
-                                    motors_at_rest = True
-                                    self.motors_resting = True
+                                with self._routine_motor_slot() as claimed:
+                                    if claimed and self._statue_rest(reachy, idle):
+                                        motors_at_rest = True
+                                        self.motors_resting = True
                         self._wait_tick()
                 finally:
                     if watchdog is not None:

@@ -1471,6 +1471,10 @@ class LocalPipelineHandler(ConversationHandler):
         self._arm_think_cue()
         self._current_turn_task = asyncio.create_task(self._process_turn(audio_bytes))
 
+    def _haru_owns_turn(self) -> bool:
+        session = getattr(self, "_voice_session", None)
+        return getattr(session, "path", None) in ("haru", "haru_unavailable")
+
     def _trigger_turn_processing(self, audio_bytes: bytes, stats: Optional[UtteranceStats] = None) -> None:
         """Route one closed utterance (issue #61).
 
@@ -1538,6 +1542,10 @@ class LocalPipelineHandler(ConversationHandler):
             return
         mark_conversation_activity()
         if decision.action == CANDIDATE:
+            # Haru already received these frames. Only the local voice path
+            # transcribes interruptions and generates a second response.
+            if self._haru_owns_turn():
+                return
             logger.info("Local pipeline: possible barge-in (%.2fs) — transcribing "
                         "without interrupting: %s", stats.duration_s, decision.describe())
             self._cand_id += 1
@@ -1550,10 +1558,12 @@ class LocalPipelineHandler(ConversationHandler):
     async def _process_candidate(self, audio_bytes: bytes, stats: UtteranceStats, cid: int) -> None:
         """STT a possible barge-in; interrupt only if it carries real words."""
         try:
+            if self._haru_owns_turn():
+                return
             wav_bytes = self._pcm_to_wav(audio_bytes, sample_rate=16000)
             transcript = await self._transcribe_audio(
                 wav_bytes, gen=self._turn_gen, is_current=lambda: cid == self._cand_id)
-            if cid != self._cand_id:
+            if cid != self._cand_id or self._haru_owns_turn():
                 return
             transcript = (transcript or "").strip()
             now = self._now()

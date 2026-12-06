@@ -149,6 +149,10 @@ class HaruClient:
     def ready(self) -> bool:
         return self._ready
 
+    @property
+    def ended(self) -> bool:
+        return self._end is not None
+
     def pending_send_frames(self) -> int:
         return len(self._send)
 
