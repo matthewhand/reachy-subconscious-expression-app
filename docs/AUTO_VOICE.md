@@ -2,6 +2,8 @@
 
 Auto uses the active voice pipeline on the configured Pipecat server. Reachy handles the wake word, microphone and playback. Pipecat chooses transcription, the language model and speech synthesis. The pipeline list displays the server’s choice.
 
+With the separate voice worker enabled by `REACHY_SEPARATE_VOICE=1`, this candidate pins Haru. That routing takes precedence over the saved Auto choice.
+
 ## Set up Auto
 
 1. Use a Reachy package with Auto support, starting with **0.0.3**. The apps environment needs the package’s `webrtc` extra or an existing compatible `aiortc` installation.
@@ -29,7 +31,51 @@ Settings refreshes the status about every four seconds while the page is visible
 | WebRTC audio could not be established, or the connection was lost | Check WebRTC signaling and media reachability from Reachy. |
 | Pipecat reported an error, or stopped after a pipeline error | Check the corresponding timestamp in Pipecat’s logs for the upstream cause. Reachy shows a fixed summary and keeps raw provider messages out of the UI. |
 
+## Build and verify a voice wheel
+
+Use approved local copies of the wake models and a disposable build directory.
+The default `okay_nabu` and `stop` detectors each need a manifest and matching
+TensorFlow Lite weights. The staging script checks the pairs before writing
+and leaves existing model directories in place.
+
+~~~sh
+REV=$(git rev-parse HEAD)
+BUILD=$(mktemp -d)
+mkdir "$BUILD/source"
+git archive "$REV" | tar -x -C "$BUILD/source"
+python3 "$BUILD/source/scripts/fetch_wakeword_models.py" --release \
+  --src "${REACHY_WAKEWORD_MODELS_SRC:?Set the approved model directory}"
+SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$REV") \
+  python3 -m pip wheel --no-deps --no-build-isolation --no-index \
+  --wheel-dir "$BUILD/wheels" "$BUILD/source"
+~~~
+
+In a fresh apps test environment, use the approved local wheelhouse for the
+target SDK, the `pymicro-wakeword` runtime, and the app dependencies. Include
+the `webrtc` extra for Pipecat Auto. Set `APP_WHEEL` to the absolute path
+of the generated wheel. Run the following outside the source tree with the
+test environment's Python.
+
+~~~sh
+python -m pip install --no-index --find-links "${WHEELHOUSE:?Set the offline wheelhouse}" \
+  "reachy-mini==${REACHY_SDK_VERSION:?Set the target SDK version}" \
+  "pymicro-wakeword==${REACHY_DETECTOR_VERSION:?Set the target detector version}" \
+  "${APP_WHEEL}[webrtc]"
+python -m pip check
+python -I "$BUILD/source/scripts/verify_voice_wheel.py" "$APP_WHEEL"
+~~~
+
+The verifier compares installed package files with the wheel, imports its
+daemon entry point, and loads both detectors without opening a microphone.
+Optional detector pairs must also come from the approved source. Test any
+optional detector you intend to offer separately.
+Record its JSON receipt with the Git revision and target architecture. Keep
+existing robot models available for rollback. Live ownership and recovery
+use the [daemon procedure](DAEMON_APP_STATUS.md).
+
 ## Verified package
+
+The following receipt applies to the December 3 artifact.
 
 `reachy_subconscious_expression_app-0.0.3-py3-none-any.whl`
 
@@ -37,52 +83,11 @@ SHA-256 `183aeca51e057c48375604a023c5c8d46fe65bb42ecf6288a1e39c4363a722fa`
 
 The wheel’s source is Reachy [`4ffb257b`](https://github.com/matthewhand/reachy-subconscious-expression-app/commit/4ffb257b4bb84242d9e68bb48a9636bbf03ff058), paired here with Pipecat [`63032d4b`](https://github.com/matthewhand/pipecat-lan-private/commit/63032d4b21629bf88d2fae37796fb3e2bbd781fc). The official SDK 1.8.4 checker installed, discovered and removed the wheel in an isolated off-robot environment. The x86 lifecycle harness used system PyGObject above the SDK’s declared range, so it does not establish ARM64 compatibility.
 
-Before testing a local copy, compare its digest with the value above.
-
-```sh
-sha256sum reachy_subconscious_expression_app-0.0.3-py3-none-any.whl
-```
-
-For an offline install, use a local wheelhouse with the SDK and dependencies for the test platform. Set `WHEELHOUSE` to that directory and run this from the directory holding the app wheel.
-
-```sh
-python3 -m venv .venv-reachy-check
-APP_WHEEL=./reachy_subconscious_expression_app-0.0.3-py3-none-any.whl
-.venv-reachy-check/bin/python -m pip install --no-index --find-links "${WHEELHOUSE:?Set the local wheelhouse path}" \
-  'reachy-mini==1.8.4' "${APP_WHEEL}[webrtc]"
-.venv-reachy-check/bin/python -m pip check
-```
-
-Run this registration check with the same disposable interpreter.
-
-```python
-from importlib.metadata import distribution
-from reachy_mini.apps.app import ReachyMiniApp
-
-name = "reachy_subconscious_expression_app"
-app = distribution(name)
-(entry,) = app.entry_points.select(group="reachy_mini_apps", name=name)
-assert issubclass(entry.load(), ReachyMiniApp)
-print(app.version, entry.value)
-```
-
-The live robot’s existing 0.0.1 installation has no daemon app entry point. Switching from its standalone guardian to the official launcher requires the owner-approved [daemon ownership and recovery procedure](DAEMON_APP_STATUS.md).
-
-## Check wake-word assets before testing on hardware
-
-The 0.0.3 wheel contains no wake-word model files. Its fresh-install detector list is empty, and the listener exits when it has no loadable detectors. Run this inventory check with the intended apps interpreter. It reads package files without opening the microphone.
-
-```python
-from reachy_subconscious_expression_app.wakewords.registry import list_models
-
-print(sorted(list_models()))
-```
-
-A wheel install that replaces an editable checkout can change where the registry looks for models. Track the approved packaging or provisioning path in [issue #296](https://github.com/matthewhand/reachy-subconscious-expression-app/issues/296).
+The earlier wheel lacks wake models. [Local model provisioning #344](https://github.com/matthewhand/reachy-subconscious-expression-app/pull/344) was added afterward.
 
 ## End-to-end evidence
 
-The installed wheel completed three separate WebRTC sessions against the merged Pipecat runner in a network namespace with no external route.
+On December 3, the installed wheel completed three separate WebRTC sessions against the paired Pipecat runner in a network namespace with no external route.
 
 | Synthetic run | Audio at Reachy | Diagnostic |
 | --- | --- | --- |

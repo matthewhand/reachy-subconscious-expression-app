@@ -131,7 +131,9 @@ class ProcessTests(unittest.IsolatedAsyncioTestCase):
         await web.UnixSite(self.runner, str(self.root / "bridge.sock")).start()
         self.addAsyncCleanup(self.runner.cleanup)
         self.configure("healthy")
-        self.owner = VoiceProcess([sys.executable, __file__, "--fixture", str(self.root)])
+        self.owner = VoiceProcess([
+            sys.executable, "-m", "tests.voice_split.test_worker", "--fixture", str(self.root),
+        ])
         self.addCleanup(self.owner.close)
         self.stop_events = []
         self.listener = self.owner.listener_factory(

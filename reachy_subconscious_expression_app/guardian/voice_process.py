@@ -105,6 +105,7 @@ class VoiceProcess:
         self.pid = None
         self._lock = threading.RLock()
         self._thread = None
+        self._channel = None
         self._quit = threading.Event()
         self._wake_busy = threading.Lock()
 
@@ -162,7 +163,13 @@ class VoiceProcess:
             return self.call is not None and self.connected
 
     def close(self):
-        self._quit.set()
+        with self._lock:
+            self._quit.set()
+            if self._channel is not None:
+                # Closing a socket in a different thread does not interrupt a
+                # blocked recv. Wake the supervisor so it can reap the worker.
+                with contextlib.suppress(OSError):
+                    self._channel.shutdown(socket.SHUT_RDWR)
         if self._thread:
             self._thread.join(4)
 
@@ -183,7 +190,7 @@ class VoiceProcess:
             self._quit.wait(.25)
 
     def _dispatch_detection(self, listener, event, *, stop_word=False):
-        if not event or not listener.is_armed():
+        if self._quit.is_set() or not event or not listener.is_armed():
             return
         name, score = event
         if stop_word:
@@ -200,7 +207,8 @@ class VoiceProcess:
 
         def deliver():
             try:
-                if listener is self.listener and listener.is_armed() and self.wake_allowed():
+                if (not self._quit.is_set() and listener is self.listener
+                        and listener.is_armed() and self.wake_allowed()):
                     if stop_word:
                         listener.on_stop(name, score)
                     else:
@@ -219,7 +227,9 @@ class VoiceProcess:
             proc = subprocess.Popen([*self.command, str(child.fileno())], env=env,
                                     pass_fds=(child.fileno(),), stdin=subprocess.DEVNULL)
             child.close()
-            self.pid = proc.pid
+            with self._lock:
+                self._channel = parent
+                self.pid = proc.pid
             try:
                 parent.settimeout(20)
                 while not self._quit.is_set():
@@ -232,9 +242,14 @@ class VoiceProcess:
                                        tap=listener.frame_tap is not None, wake_id=self.call_wake_id,
                                        clip=self.clip.request if self.clip else None)
                     parent.send(json.dumps(request).encode())
-                    reply = json.loads(parent.recv(65536))
+                    packet = parent.recv(65536)
+                    if not packet:
+                        break
+                    reply = json.loads(packet)
                     parent.settimeout(2)
                     with self._lock:
+                        if self._quit.is_set():
+                            break
                         if self.listener is not listener:
                             continue
                         ack = reply.get("clip_done")
@@ -253,7 +268,9 @@ class VoiceProcess:
                         tap(base64.b64decode(reply["pcm"], validate=True))
                     self._quit.wait(.025)
             finally:
-                parent.close()
+                with self._lock:
+                    self._channel = None
+                    parent.close()
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     proc.wait(.6)
                 if proc.poll() is None:

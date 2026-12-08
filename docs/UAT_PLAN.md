@@ -87,7 +87,9 @@ python -m pytest tests/webui/ tests/unit/guard/ tests/unit/core/test_live_contra
 ## 4. Live-robot UAT checklist (operator, ~30–45 min)
 
 ### Preflight
-- [ ] `systemctl is-active reachy-mini-daemon reachy-subconscious-guardian reachy-subconscious-webui`
+- [ ] Record the running app revision or wheel digest, SDK version, and selected launch mode.
+- [ ] Standalone mode only. Confirm the daemon, standalone Guardian and WebUI units are active. Confirm the daemon has no managed app running.
+- [ ] Daemon-managed mode only. Compare daemon registration and current-app status with the shared motor lock. Confirm standalone Guardian is inactive. Use the [daemon procedure](DAEMON_APP_STATUS.md) for the ownership and shutdown checks.
 - [ ] Open `http://<ip>:8082/glance` (or `?token=` if enforce off-box)
 - [ ] Confirm **live** chip / no raw JS on page
 - [ ] E-stop button visible (STOP on mobile)
