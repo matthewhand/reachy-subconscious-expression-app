@@ -31,6 +31,14 @@ class HaruWorker(unittest.IsolatedAsyncioTestCase):
         output = []
         owners = 0
         peak = 0
+        statuses = []
+        write_voice_path = live_contracts.write_voice_path
+
+        def observe_path(*args, **kwargs):
+            if "worker_status" in kwargs:
+                statuses.append(kwargs["worker_status"])
+            return write_voice_path(*args, **kwargs)
+
         queued = asyncio.Event()
         mock_token = "fixture_only_" * 3
         speech = np.full(320, 1234, dtype="<i2").tobytes()
@@ -147,6 +155,7 @@ class HaruWorker(unittest.IsolatedAsyncioTestCase):
                 }))
             stack.enter_context(patch.object(conv_activity,"CONV_ACTIVITY_FILE",root/"activity"))
             stack.enter_context(patch.object(haru_client,"_client",None))
+            stack.enter_context(patch.object(live_contracts, "write_voice_path", observe_path))
             ports = production_ports()
             if unpinned:
                 from reachy_subconscious_expression_app.conversation import voice_audio
@@ -167,6 +176,7 @@ class HaruWorker(unittest.IsolatedAsyncioTestCase):
                 from reachy_subconscious_expression_app.core import processing_scope
                 self.assertEqual(processing_scope.current(), scope)
                 self.assertFalse(processing_scope.allows("other_stage", "cloud"))
+            worker_snapshot = live_contracts.read_voice_path()
             mark("worker_ended")
             if case == "healthy":
                 self.assertTrue((root/"activity").exists())
@@ -180,6 +190,20 @@ class HaruWorker(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(names.count("gpt_closed"),int(cloud))
         self.assertEqual(set(output), {4343} if cloud else {1234} if case=="healthy" else set())
         self.assertEqual((peak, owners), (int(bool(output)), 0))
+        if unpinned:
+            self.assertEqual(statuses, [])
+        else:
+            self.assertEqual(statuses[0], "haru_connecting")
+            self.assertEqual(worker_snapshot["worker_status"], statuses[-1])
+            if case == "healthy":
+                self.assertEqual(statuses, ["haru_connecting", "haru_connected", "haru_idle"])
+            elif cloud:
+                self.assertEqual(statuses[-4:], [
+                    "haru_failed", "fallback_connecting", "fallback_connected", "fallback_ended",
+                ])
+            else:
+                self.assertEqual(statuses[-1], "haru_failed")
+
         if case == "slow":
             self.assertTrue(queued.is_set())
             self.assertLess(names.index("late_haru_reply"),names.index("gpt_open"))

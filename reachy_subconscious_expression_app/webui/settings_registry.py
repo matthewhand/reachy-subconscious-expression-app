@@ -735,6 +735,18 @@ _PIPECAT_ERRORS = {
     "pipeline_error": "Pipecat reported an error during the conversation.",
     "pipeline_stopped": "Pipecat stopped the conversation after a pipeline error.",
 }
+_WORKER_VOICE_STATUS = {
+    "haru_connecting": "Connecting to Haru.",
+    "haru_connected": "Haru connected.",
+    "haru_idle": "The separate voice worker is idle. Haru is its primary backend.",
+    "haru_blocked": "Haru is unavailable or blocked by the processing scope.",
+    "haru_failed": "Haru failed. No fallback connection is active.",
+    "fallback_connecting": "Haru failed. Connecting to the private GPT-Live fallback.",
+    "fallback_connected": "Haru failed. Private GPT-Live fallback connected.",
+    "fallback_failed": "Haru failed. Private GPT-Live fallback could not connect.",
+    "fallback_ended": "Haru failed. Private GPT-Live fallback ended.",
+    "worker_error": "The separate voice worker could not complete the call.",
+}
 # Settings-card field -> haru_config key.
 _HARU_FIELDS = {
     "haru_language": "language", "haru_name": "name", "haru_persona": "persona",
@@ -805,6 +817,9 @@ def _voice_backend_get() -> dict:
     error = snapshot.get("pipeline_error")
     if path in ("pipecat", "pipecat_unavailable") and isinstance(error, str):
         out["pipeline_error"] = _PIPECAT_ERRORS.get(error)
+    status = snapshot.get("worker_status")
+    if isinstance(status, str) and status in _WORKER_VOICE_STATUS:
+        out["worker_voice_status"] = _WORKER_VOICE_STATUS[status]
     return out
 
 

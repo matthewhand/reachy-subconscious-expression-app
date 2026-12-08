@@ -31,6 +31,18 @@ Settings refreshes the status about every four seconds while the page is visible
 | WebRTC audio could not be established, or the connection was lost | Check WebRTC signaling and media reachability from Reachy. |
 | Pipecat reported an error, or stopped after a pipeline error | Check the corresponding timestamp in Pipecat’s logs for the upstream cause. Reachy shows a fixed summary and keeps raw provider messages out of the UI. |
 
+## Monitor the separate voice worker
+
+The voice settings card reports the separate worker's live Haru and private
+GPT-Live connection status alongside the saved backend choice. A Haru
+failure remains visible through fallback and clears when Haru connects
+again. The card shows fixed diagnostics without displaying provider messages.
+
+The worker receives an explicit set of audio, safety and routing settings.
+It receives the scoped bridge token when GPT-Live fallback is enabled.
+The speaker requires a fresh Guardian heartbeat and checks the E-stop,
+sleep lock and Guard state during playback.
+
 ## Build and verify a voice wheel
 
 Use approved local copies of the wake models and a disposable build directory.

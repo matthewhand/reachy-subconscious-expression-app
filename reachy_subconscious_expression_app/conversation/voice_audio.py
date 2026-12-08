@@ -23,10 +23,12 @@ class PrimaryFailure(Exception):
     """The selected primary failed during an authorized conversation."""
 
 
-async def route_call(primary, fallback, allow_fallback, discard):
+async def route_call(primary, fallback, allow_fallback, discard, *, primary_failed=None):
     try:
         await primary()
     except PrimaryFailure:
+        if primary_failed is not None:
+            primary_failed()
         if not allow_fallback():
             return
         discard()
@@ -204,18 +206,31 @@ class AudioPorts:
             import webrtcvad
             return numpy, sounddevice, webrtcvad
 
-        np, sd, webrtcvad = await asyncio.to_thread(load_backends)
+        worker_status = None
+
+        def report(status, path="haru"):
+            nonlocal worker_status
+            if self.haru_primary:
+                worker_status = status
+                voice_mode.record_voice_path(path, worker_status=status)
+
         if self.haru_primary:
             from ..core.processing_scope import classify_url
             if not voice_mode.haru_enabled() or classify_url(voice_mode.haru_url()) == "cloud":
+                report("haru_blocked", "haru_unavailable")
                 return
             session = voice_mode.VoiceSession("haru", "haru", None, False)
-            voice_mode.record_voice_path("haru")
+            report("haru_connecting")
         else:
             session = voice_mode.resolve_session(wake_id=wake_id)
             if session.fail_closed or session.path not in {"local", "haru", "diarize", "pipecat"}:
                 return
-        vad = webrtcvad.Vad(2)
+        try:
+            np, sd, webrtcvad = await asyncio.to_thread(load_backends)
+            vad = webrtcvad.Vad(2)
+        except Exception:
+            report("worker_error", "haru_unavailable")
+            raise
         now = asyncio.get_running_loop().time
         speaker = Speaker(sd)
         play = speaker.play
@@ -296,6 +311,7 @@ class AudioPorts:
                 await handler.start_up()
                 if handler._voice_session.fail_closed:
                     raise PrimaryFailure()
+                report("haru_connected")
                 tasks = [asyncio.create_task(render()), asyncio.create_task(feed())]
                 try:
                     done, _ = await asyncio.wait([*tasks, expired], return_when=asyncio.FIRST_COMPLETED)
@@ -323,21 +339,44 @@ class AudioPorts:
         async def run_fallback():
             route = fallback_route()
             if route:
+                report("fallback_connecting", "haru_unavailable")
                 client = GPTLiveClient(*route, detect_speech=vad.is_speech,
                                        tunnel_socket=os.getenv("REACHY_GPT_LIVE_TUNNEL_SOCKET"))
-                await stream_fallback(client, queue, play, lambda: now() <= speaker.last_played)
+                connected = await stream_fallback(
+                    client, queue, play, lambda: now() <= speaker.last_played,
+                    started=lambda: report("fallback_connected", "gpt_live"),
+                )
+                if not connected:
+                    report("fallback_failed", "haru_unavailable")
 
         try:
-            await route_call(run_primary, run_fallback, fallback_allowed, discard)
+            await route_call(
+                run_primary, run_fallback, fallback_allowed, discard,
+                primary_failed=lambda: report("haru_failed", "haru_unavailable"),
+            )
+        except Exception:
+            report("worker_error", "haru_unavailable")
+            raise
         finally:
-            speaker.close()
+            try:
+                speaker.close()
+            finally:
+                if worker_status in ("haru_connecting", "haru_connected"):
+                    report("haru_idle")
+                elif worker_status == "fallback_connecting":
+                    report("haru_failed", "haru_unavailable")
+                elif worker_status == "fallback_connected":
+                    report("fallback_ended", "haru_unavailable")
 
 
 
-async def stream_fallback(client, queue, play, muted):
+async def stream_fallback(client, queue, play, muted, *, started=None) -> bool:
     try:
         if not await client.start():
-            return
+            return False
+        if started is not None:
+            started()
+
         async def pump():
             pending = bytearray()
             while client.ready:
@@ -356,5 +395,6 @@ async def stream_fallback(client, queue, play, muted):
         finally:
             sender.cancel()
             await asyncio.gather(sender, return_exceptions=True)
+        return True
     finally:
         await client.stop()

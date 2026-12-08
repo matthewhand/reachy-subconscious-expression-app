@@ -108,12 +108,13 @@
     async refreshVoiceStatus() {
       if (document.visibilityState === 'hidden' || this._voiceStatusBusy) return;
       const card = this.settings.find(s => s.key === 'voice_backend');
-      if (card?.value?.mode !== 'auto') return;
+      if (!card?.value) return;
       this._voiceStatusBusy = true;
       try {
         const response = await reachyFetch('/config/voice_backend');
         if (!response.ok) return;
         const {value} = await response.json();
+        card.value.worker_voice_status = value?.worker_voice_status;
         if (value?.mode === 'auto' && card.value.mode === 'auto') {
           card.value.pipeline_catalog = value.pipeline_catalog;
           card.value.pipeline_error = value.pipeline_error;
@@ -196,7 +197,11 @@
             <p class="muted" style="font-size:11px" x-text="s.help"></p>
           </div>
           <div class="setting-row__controls">
-            <template x-if="s.key === 'voice_backend' && s.value.mode === 'auto'">
+            <template x-if="s.key === 'voice_backend' && s.value.worker_voice_status">
+              <p class="text-meta" role="status" data-testid="voice-worker-status"
+                 x-text="s.value.worker_voice_status"></p>
+            </template>
+            <template x-if="s.key === 'voice_backend' && s.value.mode === 'auto' && !s.value.worker_voice_status">
               <div class="text-meta" data-testid="voice-pipeline-catalog"
                    style="margin-bottom:8px;overflow-wrap:anywhere">
                 <template x-if="s.value.pipeline_catalog?.pipelines?.length">

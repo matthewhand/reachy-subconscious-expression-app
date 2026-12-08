@@ -109,6 +109,7 @@ def clear_voice_path() -> None:
 def record_voice_path(
     path: str | None, *, reason: str = "", pipeline_catalog: dict | None = None,
     pipeline_error: str | None = None,
+    worker_status: str | None = None,
 ) -> None:
     global _last_voice_path
     _last_voice_path = path
@@ -121,6 +122,8 @@ def record_voice_path(
             diagnostics["pipeline_catalog"] = pipeline_catalog
         if pipeline_error:
             diagnostics["pipeline_error"] = pipeline_error
+        if worker_status:
+            diagnostics["worker_status"] = worker_status
         live_contracts.write_voice_path(path, reason=reason, **diagnostics)
     except Exception:
         pass
