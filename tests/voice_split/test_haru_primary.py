@@ -1,4 +1,5 @@
 """Wire-level tests for the production worker with loopback-only speech.cpp and GPT-Live peers."""
+import time
 import asyncio
 from contextlib import AsyncExitStack
 import json
@@ -141,7 +142,9 @@ class HaruWorker(unittest.IsolatedAsyncioTestCase):
             }))
             stack.enter_context(patch.object(estop_latch,"is_latched",return_value=False))
             stack.enter_context(patch.object(sleep_lock,"is_locked",return_value=False))
-            stack.enter_context(patch.object(live_contracts,"read_guardian_state",return_value={"state":"IDLE"}))
+            stack.enter_context(patch.object(live_contracts,"read_guardian_state",side_effect=lambda _path=None: {
+                    "state": "IDLE", "online": True, "updated_at": time.time(),
+                }))
             stack.enter_context(patch.object(conv_activity,"CONV_ACTIVITY_FILE",root/"activity"))
             stack.enter_context(patch.object(haru_client,"_client",None))
             ports = production_ports()

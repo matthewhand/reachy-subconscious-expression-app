@@ -33,6 +33,21 @@ async def route_call(primary, fallback, allow_fallback, discard):
         await fallback()
 
 
+def _playback_allowed() -> bool:
+    from ..behaviours import estop_latch, sleep_lock
+    from ..core.live_contracts import read_live_guardian_state
+
+    if estop_latch.is_latched() or sleep_lock.is_locked():
+        return False
+    state = read_live_guardian_state()
+    return bool(
+        state and state.get("online") is True and state.get("updated_at") is not None
+        and not (state.get("motor_estop") or state.get("sleep_locked")
+                 or state.get("guard_mode_engaged"))
+        and str(state.get("state", "")).upper() in {"IDLE", "LISTENING", "THINKING", "SPEAKING"}
+    )
+
+
 class Speaker:
     def __init__(self, sd):
         self.sd = sd
@@ -40,24 +55,21 @@ class Speaker:
         self.last_played = 0.0
 
     def close(self):
-        if self.output is not None:
-            self.output.abort()
-            self.output.close()
-            self.output = None
+        output, self.output = self.output, None
+        if output is not None:
+            try:
+                output.abort()
+            finally:
+                output.close()
 
     async def play(self, rate, pcm, *, audible=True):
-        from ..behaviours import estop_latch, sleep_lock
-        from ..core.live_contracts import read_guardian_state
-        if not pcm or estop_latch.is_latched() or sleep_lock.is_locked():
-            return
-        snapshot = read_guardian_state()
-        if (not isinstance(snapshot, dict) or snapshot.get("guard_mode_engaged")
-                or str(snapshot.get("state", "")).upper() not in {"IDLE", "LISTENING", "THINKING", "SPEAKING"}):
-            return
+        if not pcm:
+            return False
+        if not _playback_allowed():
+            self.close()
+            return False
         if self.output is None or int(self.output.samplerate) != rate:
-            if self.output is not None:
-                self.output.abort()
-                self.output.close()
+            self.close()
             self.output = self.sd.RawOutputStream(samplerate=rate, channels=1, dtype="int16",
                                         device=os.getenv("REACHY_VOICE_OUTPUT_DEVICE") or None)
             self.output.start()
@@ -66,6 +78,9 @@ class Speaker:
         for offset in range(0, len(pcm), 4096):
             self.output.write(pcm[offset:offset + 4096])
             await asyncio.sleep(0)
+            if not _playback_allowed():
+                self.close()
+                return False
         return True
 
 

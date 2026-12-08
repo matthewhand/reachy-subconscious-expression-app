@@ -1,4 +1,5 @@
 """Exercise the actual 12-second boundary even if primary input is blocked."""
+import time
 import asyncio
 from contextlib import ExitStack
 import json
@@ -125,7 +126,9 @@ class LatePrimary(unittest.IsolatedAsyncioTestCase):
                     return_value=(str(server.make_url(path)).replace("http:", "ws:"), "t" * 32)))
                 stack.enter_context(patch.object(estop_latch, "is_latched", return_value=False))
                 stack.enter_context(patch.object(sleep_lock, "is_locked", return_value=False))
-                stack.enter_context(patch.object(live_contracts, "read_guardian_state", return_value={"state":"IDLE"}))
+                stack.enter_context(patch.object(live_contracts, "read_guardian_state", side_effect=lambda _path=None: {
+                    "state": "IDLE", "online": True, "updated_at": time.time(),
+                }))
                 task = asyncio.create_task(voice_audio.AudioPorts().converse(queue, "okay_nabu"))
                 try:
                     await asyncio.wait_for(silent_output.wait(), 2)
