@@ -11,7 +11,45 @@ import threading
 import time
 import uuid
 
+from ..core.ephemeral_paths import env_for
 from ..wakewords.sensitivity import WakeSensitivitySchedule
+
+
+# The separate worker owns wake capture, Haru and the private GPT-Live bridge.
+# Keep their safety state, processing scope and audio settings together.
+_WORKER_ENV = frozenset({
+    "HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR",
+    "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+    "ALSA_CONFIG_PATH", "ALSA_CARD", "PULSE_SERVER", "PULSE_SOURCE", "PULSE_SINK",
+    "PULSE_COOKIE", "PIPEWIRE_REMOTE", "PIPEWIRE_RUNTIME_DIR",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+    "REACHY_ESTOP_PERSIST", "REACHY_ESTOP_LATCH_FILE",
+    "REACHY_SLEEP_LOCK", "REACHY_SLEEP_LOCK_FILE", "REACHY_TIMED_SLEEP_FILE",
+    "REACHY_PROCESSING_SCOPE", "REACHY_USER_SETTINGS_FILE",
+    "REACHY_WAKE_AUDIO_DEVICE", "REACHY_VOICE_OUTPUT_DEVICE",
+    "REACHY_TTS_NORMALIZE_FILE",
+    "REACHY_WAKE_LOCKOUT_S", "REACHY_WAKE_LOWSENS_S",
+    "REACHY_WAKE_RAMP_S", "REACHY_WAKE_MAX_THRESH_DELTA",
+    "REACHY_AMBIENT_NOISE_SAMPLE_S", "REACHY_AMBIENT_NOISE_THRESHOLDS_FILE",
+    "REACHY_AMBIENT_NOISE_THRESHOLDS",
+    "REACHY_HARU_ENABLED", "REACHY_HARU_URL", "REACHY_HARU_CA_FILE",
+    "REACHY_HARU_READY_TIMEOUT_S", "REACHY_HARU_ECHO_GATE", "REACHY_HARU_SETTINGS_FILE",
+    "REACHY_GPT_LIVE_ENABLED", "REACHY_GPT_LIVE_FALLBACK_FROM",
+    "REACHY_GPT_LIVE_ALLOW_CLOUD_FROM_HARU", "REACHY_GPT_LIVE_BRIDGE_URL",
+    "REACHY_GPT_LIVE_TUNNEL_SOCKET",
+}) | frozenset(env_for(name) for name in (
+    "guardian_state", "voice_path", "conv_activity", "ambient_noise",
+    "ambient_noise_history", "conv_alive",
+))
+
+
+def _worker_environment() -> dict[str, str]:
+    source = os.environ.copy()
+    environment = {name: value for name, value in source.items() if name in _WORKER_ENV}
+    bridge_token = source.get("REACHY_GPT_LIVE_BRIDGE_TOKEN")
+    if environment.get("REACHY_GPT_LIVE_ENABLED") == "1" and bridge_token:
+        environment["REACHY_GPT_LIVE_BRIDGE_TOKEN"] = bridge_token
+    return environment
 
 
 class WorkerListener:
@@ -222,9 +260,8 @@ class VoiceProcess:
     def _run_child(self):
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with parent, child:
-            env = {k: v for k, v in os.environ.items() if k not in
-                   {"OPENAI_API_KEY", "CHATGPT_PRO_API_KEY", "REACHY_GPT_LIVE_API_KEY"}}
-            proc = subprocess.Popen([*self.command, str(child.fileno())], env=env,
+            proc = subprocess.Popen([*self.command, str(child.fileno())],
+                                    env=_worker_environment(),
                                     pass_fds=(child.fileno(),), stdin=subprocess.DEVNULL)
             child.close()
             with self._lock:
