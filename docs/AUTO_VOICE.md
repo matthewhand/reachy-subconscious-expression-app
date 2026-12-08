@@ -35,13 +35,19 @@ Settings refreshes the status about every four seconds while the page is visible
 
 The voice settings card reports the separate worker's live Haru and private
 GPT-Live connection status alongside the saved backend choice. A Haru
-failure remains visible through fallback and clears when Haru connects
-again. The card shows fixed diagnostics without displaying provider messages.
+failure remains visible through fallback. A new call reports the next Haru
+connection attempt and its outcome. The card shows fixed diagnostics without
+displaying provider messages.
 
 The worker receives an explicit set of audio, safety and routing settings.
 It receives the scoped bridge token when GPT-Live fallback is enabled.
 The speaker requires a fresh Guardian heartbeat and checks the E-stop,
 sleep lock and Guard state during playback.
+
+During a separate-worker call, the local Stop detector stays available while
+wake detection is paused. An accepted Stop cancels that worker call through
+the normal call-end path. Explicit Guardian hang-up cleanup and real detector
+acceptance remain release gates.
 
 ## Build and verify a voice wheel
 

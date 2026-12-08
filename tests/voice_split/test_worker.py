@@ -13,7 +13,7 @@ import unittest
 from aiohttp import web
 from reachy_subconscious_expression_app.conversation.gpt_live_client import GPTLiveClient
 from reachy_subconscious_expression_app.conversation.voice_audio import PrimaryFailure, route_call, stream_fallback
-from reachy_subconscious_expression_app.conversation.voice_worker import run
+from reachy_subconscious_expression_app.conversation.voice_worker import Worker, run
 from reachy_subconscious_expression_app.guardian.voice_process import VoiceProcess
 
 TOKEN = "x" * 32
@@ -24,6 +24,7 @@ class Input:
     def __init__(self, ports, models, callback):
         self.ports, self.models, self.callback = ports, models, callback
         self.armed = self.wanted = True
+        self.stop_only = False
 
     def start(self):
         self.ports.note("mic_open")
@@ -36,7 +37,7 @@ class Input:
             if self.armed and wake.exists():
                 wake.unlink()
                 self.callback(self.models[0], .96)
-            if self.armed and (self.ports.root / "stop-word").exists():
+            if (self.armed or self.stop_only) and (self.ports.root / "stop-word").exists():
                 (self.ports.root / "stop-word").unlink()
                 self.on_stop("stop", .94)
             await asyncio.sleep(.02)
@@ -47,6 +48,7 @@ class Input:
 
     def pause(self): self.armed = False
     def resume(self): self.armed = True
+    def set_stop_only(self, enabled): self.stop_only = enabled
     def is_armed(self): return self.armed
     def models_wanted(self): return self.wanted
     def models_resident(self): return self.wanted
@@ -84,7 +86,10 @@ class Ports:
                 self.note("local_reply")
                 return
             if config["mode"] == "hold":
-                await asyncio.Event().wait()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    self.note("primary_released")
             raise PrimaryFailure()
 
         async def fallback():
@@ -169,6 +174,21 @@ class ProcessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.accepted, 0)
         self.assertNotIn("local_reply", self.events())
 
+    async def test_active_stop_releases_current_call_with_idle_wake_disabled(self):
+        self.configure("hold")
+        self.listener.pause()
+        self.listener.unload_models()
+        self.owner.start()
+        await self.until(lambda: "primary:None" in self.events())
+        self.assertTrue(self.owner.is_active())
+        (self.root / "stop-word").touch()
+        await self.until(lambda: "primary_released" in self.events() and not self.owner.is_active())
+        self.assertFalse((self.root / "stop-word").exists())
+        self.assertEqual(self.stop_events, [])
+        self.assertEqual(self.accepted, 0)
+        await asyncio.sleep(.1)
+        self.assertEqual(self.events().count("primary:None"), 1)
+
     async def test_wake_local_then_failure_only_fallback(self):
         (self.root / "wake").touch()
         await self.until(lambda: "local_reply" in self.events() and not self.owner.is_active())
@@ -229,6 +249,50 @@ class ProcessTests(unittest.IsolatedAsyncioTestCase):
         self.owner.stop()
         await self.until(lambda: self.owner.connected and self.owner.pid not in (None, old))
         self.assertEqual(self.events().count("primary:None"), 1)
+
+
+def test_stale_stop_is_discarded_after_call_replacement(tmp_path):
+    async def exercise():
+        worker = Worker(object(), tmp_path / "restart")
+        worker.call_id = "old"
+        worker.set_stop_word("stop", .94)
+        worker.call_id = "new"
+        await asyncio.sleep(0)
+        assert worker.stop_word is None
+        worker.set_stop_word("stop", .95)
+        await asyncio.sleep(0)
+        assert worker.stop_word == ("new", ["stop", .95])
+
+    asyncio.run(exercise())
+
+
+def test_stop_before_call_coroutine_runs_marks_generation_ended(tmp_path):
+    async def exercise():
+        ports = Ports(tmp_path)
+        started = asyncio.Event()
+
+        async def converse(audio, wake_id):
+            started.set()
+
+        ports.converse = converse
+        worker = Worker(ports, tmp_path / "restart")
+        requested = {
+            "call": "held-generation", "models": ["okay_nabu"], "wanted": False,
+            "armed": False, "sleep_at": None, "tap": False, "wake_id": None,
+        }
+        try:
+            await worker.update(requested)
+            worker._record_stop_word(("held-generation", ["stop", .94]))
+            reply = await worker.update(requested)
+            assert reply["ended"] == "held-generation"
+            assert not started.is_set()
+            assert (await worker.update(requested))["ended"] == "held-generation"
+            assert worker.task is None
+        finally:
+            await worker.stop_call()
+            worker.release_input()
+
+    asyncio.run(exercise())
 
 
 if __name__ == "__main__" and "--fixture" in sys.argv:

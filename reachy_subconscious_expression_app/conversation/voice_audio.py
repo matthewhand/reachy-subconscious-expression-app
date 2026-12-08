@@ -196,7 +196,7 @@ class AudioPorts:
         loop = asyncio.get_running_loop()
         return WakeWordListener(
             models, lambda name, score: loop.call_soon_threadsafe(detected, name, score),
-            on_stop=lambda name, score: loop.call_soon_threadsafe(on_stop, name, score),
+            on_stop=on_stop,
         )
 
     async def converse(self, queue, wake_id=None):

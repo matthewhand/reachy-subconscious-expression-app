@@ -55,7 +55,16 @@ class Worker:
         self.wake = [name, score]
 
     def set_stop_word(self, name, score):
-        self.stop_word = [name, score]
+        from ..wakewords.registry import STOP_WORD_NAME
+
+        if name == STOP_WORD_NAME and 0 <= score <= 1:
+            # Capture the generation before hopping off the detector thread.
+            event = (self.call_id, [name, score])
+            self.loop.call_soon_threadsafe(self._record_stop_word, event)
+
+    def _record_stop_word(self, event):
+        if event[0] == self.call_id:
+            self.stop_word = event
 
     async def run_call(self, call, wake_id):
         try:
@@ -105,9 +114,15 @@ class Worker:
         if call and call != self.ended and self.task is None:
             self.call_id = call
             self.task = asyncio.create_task(self.run_call(call, state.get('wake_id')))
+        stop_for, stop_word = self.stop_word or (None, None)
+        if stop_word and call and call == stop_for == self.call_id and call != self.ended:
+            await self.stop_call()
+            self.ended = call
+            if self.listener is not None:
+                self.listener.set_stop_only(False)
         accept_detection = bool(state["armed"] and not call and self.clip_task is None)
         result = dict(wake=self.wake if accept_detection else None,
-                      stop_word=self.stop_word if accept_detection else None,
+                      stop_word=stop_word if accept_detection and stop_for is None else None,
                       rms=self.rms, ended=self.ended, clip_done=self.clip_done,
                       resident=bool(self.listener and self.listener.models_resident()),
                       pcm=base64.b64encode(self.tap_pcm).decode() if self.tap else "")
@@ -117,6 +132,7 @@ class Worker:
 
     def configure(self, state):
         listener = self.listener
+        listener.set_stop_only(bool(state["call"] and state["call"] != self.ended))
         armed = bool(state["armed"] and not state["call"] and self.clip_task is None)
         if armed != listener.is_armed():
             (listener.resume if armed else listener.pause)()
