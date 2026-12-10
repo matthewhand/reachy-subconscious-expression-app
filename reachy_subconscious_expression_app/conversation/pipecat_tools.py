@@ -102,6 +102,8 @@ class LocalPipelineToolHost:
         return text.strip()
 
     def tools(self) -> list[dict]:
+        if getattr(self._handler, "voice_only", False):
+            return []
         from . import local_pipeline
         return list(local_pipeline.installed_chat_tools(speaker_notes=False))
 

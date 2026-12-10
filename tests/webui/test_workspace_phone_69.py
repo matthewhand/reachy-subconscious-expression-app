@@ -168,14 +168,18 @@ def test_phone_tap_targets_are_44px(mk, name, w, h):
 
 def test_inspector_scrolls_on_laptop_and_no_tile_collapses(mk):
     p = mk(1280, 720).open()
-    info = p.pg.evaluate("""() => { const pc = document.querySelector('[data-p=state] .pc');
-      const tiles = [...document.querySelectorAll('[data-p=state] .tile')].map(t => t.getBoundingClientRect().height);
-      return {ov: getComputedStyle(pc).overflowY, min: Math.min(...tiles), n: tiles.length, tiles: [...document.querySelectorAll('[data-p=state] .tile')].filter(t=>t.getBoundingClientRect().height<30).map(t=>t.outerHTML.slice(0,200)+getComputedStyle(t).display), sh: pc.scrollHeight, ch: pc.clientHeight}; }""")
-    assert info["ov"] == "auto" and info["n"] >= 8 and info["min"] >= 30, info
-    p.pg.evaluate("document.querySelector('[data-p=state] .pc').scrollTop = 9999")
-    assert p.pg.evaluate("""() => { const pc = document.querySelector('[data-p=state] .pc');
-      const last = [...pc.querySelectorAll('.tile')].pop().getBoundingClientRect(); const b = pc.getBoundingClientRect();
-      return last.height > 0 && last.bottom <= b.bottom + 1; }"""), "last Inspector tile reachable by scrolling"
+    pc = p.pg.locator("[data-p=state] .pc")
+    # The fixture has no attached rover, so its optional tile stays hidden.
+    assert pc.locator("[data-rover-attachment]").get_attribute("hidden") is not None
+    required = pc.locator(".tile:not([data-rover-attachment])")
+    heights = required.evaluate_all("(tiles) => tiles.map(t => t.getBoundingClientRect().height)")
+    assert pc.evaluate("(el) => getComputedStyle(el).overflowY") == "auto"
+    assert len(heights) >= 10 and min(heights) >= 30, heights
+
+    pc.evaluate("(el) => { el.scrollTop = el.scrollHeight; }")
+    bottom = pc.evaluate("(el) => el.getBoundingClientRect().bottom")
+    last = required.last.bounding_box()
+    assert last and last["y"] + last["height"] <= bottom + 1, "last Inspector tile reachable by scrolling"
 
 
 def test_tablet_landscape_presets_match_what_is_shown(mk):

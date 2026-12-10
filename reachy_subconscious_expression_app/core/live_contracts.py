@@ -880,6 +880,7 @@ def write_voice_path(
     file: Path | None = None,
     pipeline_catalog: dict | None = None,
     pipeline_error: str | None = None,
+    worker_status: str | None = None,
 ) -> bool:
     """Publish the live voice path for the WebUI (separate process)."""
     payload = {
@@ -892,6 +893,8 @@ def write_voice_path(
         payload["pipeline_catalog"] = pipeline_catalog
     if pipeline_error:
         payload["pipeline_error"] = pipeline_error
+    if worker_status:
+        payload["worker_status"] = worker_status
     return _atomic_write_json(file or voice_path_file(), payload)
 
 

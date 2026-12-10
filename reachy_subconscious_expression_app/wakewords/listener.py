@@ -130,6 +130,8 @@ class WakeWordListener:
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._last_detection_ts: float = 0.0
+        self._last_stop_detection_ts = float("-inf")
+        self._stop_only = threading.Event()
         # M59.7 — "armed" gate. The audio loop ALWAYS keeps reading the stream
         # (so the OS capture buffer never overflows + ambient-noise RMS keeps
         # updating), but when this is cleared it stops routing frames to the
@@ -185,17 +187,24 @@ class WakeWordListener:
     # ---- arm / disarm (M59.7) -------------------------------------------
 
     def pause(self) -> None:
-        """Disarm the wake-word: stop routing mic frames to the detectors.
+        """Disarm the wake word, preserving an explicitly enabled Stop-only lane.
 
         The audio stream keeps draining (no overflow) and ambient-noise RMS
-        keeps publishing, but feature-extraction + detection are skipped so the
-        wake-word cannot fire. Used while a conversation is active. Idempotent;
+        keeps publishing. Without the Stop-only lane, the listener skips feature
+        extraction and detection. Used while a conversation is active. Idempotent;
         safe to call from any thread (it only sets an Event, never joins), so a
         wake-event callback can disarm itself mid-flight.
         """
         if self._armed.is_set():
             log.info("wake-word disarmed (frames no longer routed to detectors)")
         self._armed.clear()
+
+    def set_stop_only(self, enabled: bool) -> None:
+        """Allow only the local Stop detector while a separate-worker call is active."""
+        if enabled and self.on_stop is not None:
+            self._stop_only.set()
+        else:
+            self._stop_only.clear()
 
     def resume(self) -> None:
         """Re-arm the wake-word: resume routing mic frames to the detectors.
@@ -243,10 +252,12 @@ class WakeWordListener:
             log.info("wake-word models: load requested (sleep budget)")
         self._models_wanted.set()
 
-    def _load_detector_pool(self) -> list[tuple[str, object, float | None]]:
-        """Load every configured model. Per-model failures are skipped."""
+    def _load_detector_pool(
+        self, names: tuple[str, ...] | None = None,
+    ) -> list[tuple[str, object, float | None]]:
+        """Load the requested models. Per-model failures are skipped."""
         detectors: list[tuple[str, object, float | None]] = []
-        for name in self.model_names:
+        for name in self.model_names if names is None else names:
             try:
                 det = wakeword_registry.load(name, self.models_dir)
             except Exception as e:
@@ -456,7 +467,8 @@ class WakeWordListener:
         # OpenWakeWord fallback, whose process_streaming yields raw floats);
         # those are gated on the yielded score directly further down.
         detectors: list[tuple[str, object, Optional[float]]] = []
-        if self._models_wanted.is_set():
+        was_stop_only = self._stop_only.is_set()
+        if self._models_wanted.is_set() and not was_stop_only:
             detectors = self._load_detector_pool()
             if not detectors:
                 log.error(
@@ -507,7 +519,7 @@ class WakeWordListener:
         # M59.7 — track the disarm→arm edge so we can rebuild features_gen
         # (drop stale buffered audio) when the wake-word is re-armed.
         was_paused = False
-        last_reload = 0.0
+        last_reload = float("-inf")
         try:
             with sd.InputStream(
                 samplerate=self.sample_rate,
@@ -557,9 +569,16 @@ class WakeWordListener:
                                 "ambient-noise RMS update failed; continuing",
                                 exc_info=True,
                             )
-                    # Exclusive RAM: drop / reload the detector pool when the
-                    # Sleep vs Active/Guard budget flips. Mic + RMS stay live.
-                    if not self._models_wanted.is_set():
+                    # Stop-only owns one detector independently of the wake RAM budget.
+                    stop_only = self._stop_only.is_set()
+                    if stop_only != was_stop_only:
+                        detectors = []
+                        open_names = set()
+                        self._models_resident.clear()
+                        last_reload = float("-inf")
+                        was_stop_only = stop_only
+                        was_paused = True
+                    if not self._models_wanted.is_set() and not stop_only:
                         if detectors:
                             detectors = []
                             open_names = set()
@@ -577,7 +596,8 @@ class WakeWordListener:
                             was_paused = True
                             continue
                         last_reload = now
-                        detectors = self._load_detector_pool()
+                        names = (wakeword_registry.STOP_WORD_NAME,) if stop_only else None
+                        detectors = self._load_detector_pool(names) if names else self._load_detector_pool()
                         if not detectors:
                             log.warning(
                                 "wake models reload failed (tried %s) — "
@@ -586,7 +606,8 @@ class WakeWordListener:
                             )
                             was_paused = True
                             continue
-                        self._models_resident.set()
+                        if not stop_only:
+                            self._models_resident.set()
                         features_gen = MicroWakeWordFeatures()
                         open_names = self._classify_open_names(detectors)
                         was_paused = False
@@ -598,10 +619,10 @@ class WakeWordListener:
                     # the OS buffer won't overflow + ambient RMS stays live) but
                     # DON'T route frames to the detectors, so the wake-word
                     # can't fire during a conversation.
-                    if not self._armed.is_set():
+                    if not self._armed.is_set() and not stop_only:
                         was_paused = True
                         continue
-                    # On the disarm→arm edge, rebuild the feature generator AND
+                    # On a detection mode change, rebuild the feature generator AND
                     # reset every detector's internal streaming state.
                     #
                     # Rebuilding only the feature generator is not enough: each
@@ -638,12 +659,12 @@ class WakeWordListener:
                     # Issue #88 — one realtime-arm snapshot per audio block,
                     # not once per model (and not once per feature frame).
                     now = time.monotonic()
-                    exempt_names = self._realtime_exempt_names()
+                    exempt_names = set() if stop_only else self._realtime_exempt_names()
                     for name, detector, base_cutoff in detectors:
                         # Dispatch input by library: micro gets the feature frames
                         # (0..N per block), open gets the raw PCM block bytes.
                         inputs = [pcm] if name in open_names else micro_frames
-                        arm_exempt = name in exempt_names
+                        arm_exempt = stop_only or name in exempt_names
                         for detector_input in inputs:
                             # M89 — sleep→wake sensitivity curve. When engaged we
                             # RAISE the detector's own probability_cutoff (the
@@ -718,12 +739,18 @@ class WakeWordListener:
                                 # an armed realtime model on the same frame can
                                 # fire.
                                 break
-                            if now - self._last_detection_ts < COOLDOWN_S:
+                            last_detection = (
+                                self._last_stop_detection_ts if stop_only else self._last_detection_ts
+                            )
+                            if now - last_detection < COOLDOWN_S:
                                 # Another detector (or this one) just fired
                                 # within the cooldown — suppress sibling hits
                                 # on the same utterance.
                                 break
-                            self._last_detection_ts = now
+                            if stop_only:
+                                self._last_stop_detection_ts = now
+                            else:
+                                self._last_detection_ts = now
                             # #302 — the stop-word ends the turn via on_stop
                             # (non-LLM sleep/stop), never via the wake path.
                             if name == wakeword_registry.STOP_WORD_NAME and self.on_stop is not None:

@@ -309,14 +309,16 @@ def tick_chat_antenna(
     restore after a clip that moved antennas). Repeating this every tick
     while already held is a no-op — no periodic ``set_target``.
     """
+    if motor_paused:
+        return NONE
     action = hold.decide(
         conversation_active=conversation_active,
         motors_at_rest=motors_at_rest,
         playing=playing,
     )
-    if action == HOLD and (motors_at_rest or motor_paused):
+    if action == HOLD and motors_at_rest:
         return NONE
-    if action == CUT and (motors_at_rest or motor_paused):
+    if action == CUT and motors_at_rest:
         return NONE
     if action in (HOLD, RELEASE, CUT):
         hold.apply(reachy, action)

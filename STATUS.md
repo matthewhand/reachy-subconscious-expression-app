@@ -1,29 +1,19 @@
 # STATUS
 
-Source documentation rechecked on 2026-12-03. See the dated audit for scope.
+## Release evidence
 
-## Current state (2026-12-03)
+The hardware-free demo and the December 3 Auto voice results cover earlier
+artifacts. The current candidate needs an installed verification record tied to
+the Reachy and Pipecat revisions, wheel SHA-256, SDK, detector runtime and
+target architecture. The 4.5/5 publication gate is pending. [Readiness rubric](https://github.com/matthewhand/reachy-subconscious-expression-app/issues/258)
 
-- **Git:** `master` clean and in sync with `origin/master` (`e1eafea`). Dangling
-  branches/worktrees/stashes cleared; the only non-master remote branch is the
-  protected/deployed `feat/lab-live-wire`.
-- **Issues:** all previously open outage/reconciliation issues (#227, #232, #239)
-  closed with offline scope delivered and hardware/HAOS acceptance handed off.
-  Open work is tracked as roadmap issues (#296, #298–#315) — see
-  [ROADMAP.md](ROADMAP.md) and the [README Roadmap TODO](README.md#roadmap-todo).
-- **Verification:** full offline suite green in a correct environment; local
-  `cv2`/`mcp` gaps are environmental (CI installs `opencv-python-headless<5` and
-  `mcp>=1.27.2,<2`).
-
-## Owner acceptance as of 2 December 2026
-
-The hardware-free demo can run from a wheel on a development machine. Three issues remain open for the installed product.
-
-| Issue | Evidence still required |
+| Gate | Evidence required for this candidate |
 | --- | --- |
-| [#227 · Robot Git recovery](docs/GIT_RECONCILIATION_REGISTER_227.md) | Refresh the robot's branch, stash and worktree inventory. Verify recovery of unique commits and working files before reconciling protected refs. |
-| [#232 · HA dashboard and daemon](docs/DAEMON_APP_STATUS.md) | Verify the saved HA card, installed registration, daemon discovery and a single motor owner. Confirm the shutdown and rollback procedure under supervision. |
-| [#239 · Off-host recovery](docs/OUTAGE_PRESERVATION_RUNBOOK_239.md) | Verify transfer to approved encrypted storage and an isolated restore of the four private archives. Retain the originals and the restricted Pipecat source. |
+| Fresh install and upgrade | Build from a tracked source archive with approved wake models. Load the daemon entry point, default wake detector and Stop detector from the installed wheel. Preserve existing configuration and models. [Package procedure](docs/AUTO_VOICE.md#build-and-verify-a-voice-wheel) |
+| Voice and diagnostics | Exercise session startup, one synthetic turn, a transcript entry, a provider fault and recovery. In the same installed flow, verify the normal Settings UI shows and clears a safe diagnostic. Check all eight viewports. [Conversation acceptance #299](https://github.com/matthewhand/reachy-subconscious-expression-app/issues/299) |
+| Process ownership and rollback | Verify one Guardian motor owner and one audio owner, including worker startup failure and shutdown. Validate the configured primary and fallback using fixture responses. [Voice split #476](https://github.com/matthewhand/reachy-subconscious-expression-app/issues/476) · [Daemon procedure](docs/DAEMON_APP_STATUS.md) |
+| Physical acceptance | Confirm daemon discovery, safe shutdown and rollback on the target. Record three consecutive complete 11-stage hardware runs under supervision. [Hardware acceptance #234](https://github.com/matthewhand/reachy-subconscious-expression-app/issues/234) |
+| Publication | Complete the private-source, asset licensing and screenshot privacy review and record the exact approved release. [Open issues](https://github.com/matthewhand/reachy-subconscious-expression-app/issues) · [Open pull requests](https://github.com/matthewhand/reachy-subconscious-expression-app/pulls) |
 
 ## Deployment reference
 
@@ -133,12 +123,12 @@ confirming the running revision before deployment.
 | Item | Status |
 |------|--------|
 | Voice Phase 3 (chat/announce parity) | **WIP banner stays** — see #312 |
-| Conversation actually speaking | HF realtime session.update has been aborting; hook now retries/restarts. LiteLLM classify is **401** (invalid proxy token). Transcript stays empty until a session is live — see #299 |
+| Conversation actually speaking | The earlier realtime and classify failures are recorded in #299. Evidence for the current conversation and transcript path is pending. |
 | Vision LLM deep-pass | **OFF** — look-at does not require it |
 | `wake_word_armed` while LISTENING | **By design** — wake-word is Sleep-only. Not a leftover deaf-toggle bug |
 | `/guard/latest_capture` | Gallery; can be hours stale. Not “now” |
 | USER_GUIDE full prose rewrite | Banner + glance-first sweep done 2026-08-13; full rewrite tracked in #313 |
-| Wake-word assets on a fresh install | 0.0.3 wheel ships zero `wakewords/models/` — see #296 |
+| Wake-word assets on a fresh install | The earlier 0.0.3 artifact lacks wake models. #344 added local provisioning and packaging rules. Verify detector loading from the replacement wheel. |
 
 ## Operator references
 

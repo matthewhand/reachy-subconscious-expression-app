@@ -17,6 +17,7 @@ import os
 import signal
 import subprocess
 import threading
+from contextlib import contextmanager
 import time
 import weakref
 from pathlib import Path
@@ -620,6 +621,8 @@ class Guardian:
         # Cooperative look-at one-shot (POST /look_at): pause subconscious
         # motor writes the same way Guard does, so we never second-drive.
         self._look_at_busy = False
+        self._guard_yaw_restore_pending = False
+        self._chat_track_busy = False
         # Issue #259 — listening antenna indicator (Sleep / Statue). Its short
         # antenna move pauses subconscious motor writes like look-at does.
         self._antenna_indicator_busy = False
@@ -1980,7 +1983,7 @@ class Guardian:
             from ..behaviours import antenna as _antenna
             writes = _antenna.allow_writes()
         except Exception:
-            writes = True
+            writes = False
         return (self._reachy is None or not writes
                 or self._motor_estop.is_set() or self._guard_mode_active
                 or self._stop.is_set() or self._look_at_busy
@@ -2002,6 +2005,11 @@ class Guardian:
                 noise_listening=self._noise_wake_listening())
             if tgt is None:
                 self._antenna_ctrl.reset()
+                if self._antenna_indicator_shown is not None:
+                    self._antenna_indicator_shown = None
+                    self._publish_state()
+                return False
+            if mode == "statue_rest":
                 if self._antenna_indicator_shown is not None:
                     self._antenna_indicator_shown = None
                     self._publish_state()
@@ -2042,23 +2050,23 @@ class Guardian:
             if (self._antenna_indicator_target() != want
                     or self._antenna_indicator_blocked()):
                 return False
-            mode = self._daemon_motor_mode()
-            if mode == daemon_motors.MODE_DISABLED:
-                motors_disabled = True
-            elif mode == daemon_motors.MODE_ENABLED:
-                motors_disabled = False
-            else:
-                # Unknown / gravity compensation: never energise blind.
-                log.info("antenna indicator: daemon motor mode %r — skip", mode)
-                self._antenna_ctrl.note_result(want, ok=False, present=None)
-                return False
-            shown = antenna_indicator.describe(want)
-            log.info("antenna indicator: %s -> left %s, right %s "
-                     "(motors %s)", self._indicator_mode(), shown["left"],
-                     shown["right"], "off" if motors_disabled else "on")
             self._antenna_indicator_busy = True
             try:
-                self._wait_subconscious_motor_idle(2.0)
+                # The service publishes an in-flight write before checking our pause.
+                if not self._wait_subconscious_motor_idle(2.0):
+                    return False
+                if self._antenna_indicator_blocked() or self._antenna_indicator_target() != want:
+                    return False
+                if self._indicator_mode() == "statue_rest":
+                    return False
+                mode = self._daemon_motor_mode()
+                if mode not in (daemon_motors.MODE_DISABLED, daemon_motors.MODE_ENABLED):
+                    self._antenna_ctrl.note_result(want, ok=False, present=None)
+                    return False
+                motors_disabled = mode == daemon_motors.MODE_DISABLED
+                if motors_disabled and self._indicator_mode() != "sleep":
+                    return False
+                shown = antenna_indicator.describe(want)
                 ok = antenna_indicator.apply_pose(
                     self._reachy, want, motors_disabled=motors_disabled)
             finally:
@@ -2077,9 +2085,9 @@ class Guardian:
             if not landed:
                 log.warning("antenna indicator: move did not land "
                             "(ok=%s present=%s want=%s)", ok, present, want)
-            self._antenna_indicator_shown = shown
+            self._antenna_indicator_shown = shown if landed else None
             self._publish_state()
-            return ok
+            return landed
         except Exception:
             log.warning("antenna indicator move failed (non-fatal)",
                         exc_info=True)
@@ -3210,6 +3218,10 @@ class Guardian:
         while the camera patrol runs).
         """
         log.info("ENTER guard mode (wake=%s)", model_name)
+        self._cancel_look_at("guard")
+        if self._look_at_busy:
+            log.warning("Guard handoff deferred while look-at is still writing")
+            return
         # Guard excludes Statue (the patrol owns camera + motors).
         self._drop_statue("guard")
         # Conversation is Active-only: hang up on every enter path (WebUI
@@ -3359,10 +3371,10 @@ class Guardian:
                      "resuming subconscious + restoring body-yaw + publishing "
                      "guard disengaged")
             self._guard_thread = None
+            if self._guard_yaw_restore_pending:
+                self._set_automatic_body_yaw(self._reachy, True)
+                self._guard_yaw_restore_pending = False
             self._guard_motor_paused = False
-            # The wedged thread's finally never ran, so the SDK is still in
-            # manual-yaw mode — hand the base back to automatic derivation.
-            self._set_automatic_body_yaw(self._reachy, True)
             self._publish_guard_state(False)
             self._record_mode("guard")
 
@@ -3517,9 +3529,7 @@ class Guardian:
         The ENTER-race barrier: returns once ``_subconscious_motor_busy`` is
         clear (the subconscious is between motor writes), or after ``timeout_s``
         if a write is wedged. Returns True if it observed idle, False if it
-        timed out. Best-effort — it never raises into the patrol thread; on any
-        unexpected error it returns True so the patrol proceeds (the same
-        not-worse-than-before behaviour as having no barrier at all). The
+        timed out or the owner could not be checked. The
         subconscious is already motor-PAUSED by the time this runs (set in
         _enter_guard_mode), so only the single already-in-flight write can keep
         the flag set; once it ends the flag stays clear."""
@@ -3536,7 +3546,7 @@ class Guardian:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     log.warning("guard ENTER: subconscious still mid motor-write "
-                                "after %.1fs — proceeding anyway (bounded)",
+                                "after %.1fs — motor handoff deferred",
                                 timeout_s)
                     return False
                 # Short poll so we wake promptly when the flag clears; the busy
@@ -3545,9 +3555,8 @@ class Guardian:
             log.info("guard ENTER: subconscious motor-idle — patrol proceeding")
             return True
         except Exception:
-            log.debug("guard ENTER motor-idle wait raised (non-fatal); proceeding",
-                      exc_info=True)
-            return True
+            log.warning("motor handoff could not verify the active writer", exc_info=True)
+            return False
 
     # Coarse up/down pitch (degrees) for the sweep's string head hints. Small —
     # the body yaw does the real looking; this is just a watchful nod cue.
@@ -3637,6 +3646,18 @@ class Guardian:
         reachy = self._reachy
         log.info("guard patrol loop started (reachy=%s)",
                  "shared" if reachy is not None else "none")
+        # Acquire the handoff before the upright move, yaw-mode change, or
+        # any setup whose finally block can issue motor commands.
+        while self._guard_mode_active and not self._stop.is_set() and not self._guard_stop.is_set():
+            if (not self._look_at_busy and not self._motor_estop.is_set()
+                    and self._wait_subconscious_motor_idle(_guard_enter_motor_wait_s())):
+                if (self._guard_mode_active and not self._guard_stop.is_set()
+                        and not self._stop.is_set() and not self._motor_estop.is_set()):
+                    break
+            if self._guard_stop.wait(0.1):
+                return
+        else:
+            return
         # Leave Sleep (or any dipped pose) standing upright, looking ahead,
         # before the first sweep. Best-effort; never wedge the patrol.
         if reachy is not None:
@@ -4391,19 +4412,10 @@ class Guardian:
             # never leave auto body yaw OFF on a bad env — we just abort the
             # patrol and the finally restores (a harmless re-enable).
             settle_s, base_delay = _guard_cadence()
-            # M24/bug1 — ENTER race barrier. Bound-wait until the subconscious is
-            # NOT mid motor-write before we issue the patrol's FIRST motor
-            # command (the auto-body-yaw disable + first pan). The subconscious
-            # blocks ~2-6s inside a non-tts_only execute_desire/play_move; if a
-            # guard ENTER lands during one, disabling + panning now would put two
-            # concurrent writers on the one ReachyMini ("Motor communication
-            # error!"). _guard_motor_paused is already True (set in
-            # _enter_guard_mode) so every desire AFTER the in-flight one is
-            # TTS-only — once this in-flight move ends the busy flag stays clear.
-            self._wait_subconscious_motor_idle(_guard_enter_motor_wait_s())
             # M86.3 — DISABLE automatic body yaw for the duration of the patrol
             # (see the block comment above). First motor command; paired with the
             # finally's restore below.
+            self._guard_yaw_restore_pending = True
             self._set_automatic_body_yaw(reachy, False)
             # Vacation mode: when guard-on-boot is set (or REACHY_GUARD_CONTINUOUS=1),
             # scan CONTINUOUSLY at base cadence instead of the "bored guard"
@@ -4703,7 +4715,9 @@ class Guardian:
                     log.debug("guard antennas reset on exit failed", exc_info=True)
             # Hand the base back to the daemon's automatic body-yaw derivation so
             # normal conversation/expression behaviour resumes after guard exits.
-            self._set_automatic_body_yaw(reachy, True)
+            if self._guard_yaw_restore_pending:
+                self._set_automatic_body_yaw(reachy, True)
+                self._guard_yaw_restore_pending = False
             log.info("guard patrol loop exiting")
 
     def _guard_idle_vision_pass(self, gallery) -> None:
@@ -4760,7 +4774,7 @@ class Guardian:
                 # exactly the live-observed respawn-mid-patrol case.
                 motor_paused_fn=lambda: (
                     self._guard_motor_paused or self._look_at_busy
-                    or self._antenna_indicator_busy
+                    or self._antenna_indicator_busy or self._chat_track_busy
                 ),
                 # M24/bug1 — the ENTER-race handshake Event. The subconscious
                 # SETs it around an in-flight non-tts_only motor write and CLEARs
@@ -4984,9 +4998,8 @@ class Guardian:
                         "motor writes are gated off by the cancel flag", timeout_s)
         else:
             self._look_at_cancel.clear()
-        # The cancel flag gates every look-at motor write, so the pause it
-        # held for the subconscious can be released either way.
-        self._look_at_busy = False
+        # An SDK write already in progress can survive cancellation. The
+        # writer releases its own pause in its finally block, after it returns.
 
     def _take_boot_rest(self) -> bool:
         """Issue #59 — one-shot: True for the first subconscious spawn of a
@@ -5664,6 +5677,28 @@ class Guardian:
         from ..behaviours import chat_camera_pause
         return chat_camera_pause.enabled() and self._chat_active()
 
+    @contextmanager
+    def _chat_track_writer(self, timeout_s=0.0):
+        # Lifecycle transitions and other Guardian claimants use this same lock.
+        # Announce the pause before checking for an in-flight subconscious write.
+        if not self._lifecycle_lock.acquire(blocking=False):
+            yield False
+            return
+        try:
+            if (self._look_at_busy or self._guard_motor_paused or self._guard_mode_active
+                    or self._antenna_indicator_busy or self._motor_estop.is_set()
+                    or self._stop.is_set() or self._statue or self._sleep_locked()
+                    or self.state.current == State.SLEEPING):
+                yield False
+                return
+            self._chat_track_busy = True
+            try:
+                yield self._wait_subconscious_motor_idle(timeout_s)
+            finally:
+                self._chat_track_busy = False
+        finally:
+            self._lifecycle_lock.release()
+
     def _chat_track_tick(self, now: float | None = None) -> str:
         from ..behaviours.chat_tracking import target_from_keypoints
         now = time.monotonic() if now is None else now
@@ -5678,14 +5713,15 @@ class Guardian:
             self._tracker.pause(now, actual=self._chat_track_actual_pose())
             return "busy"
         kps, w, h = self._chat_track_grab()
-        if self._subconscious_motor_busy.is_set():   # gesture began mid-grab
-            self._tracker.pause(now, actual=self._chat_track_actual_pose())
-            return "busy"
-        cmd = self._tracker.step(target_from_keypoints(kps, w, h), now)
-        if cmd is None:
-            return "hold"
-        self._chat_track_command(cmd)
-        return cmd.reason
+        with self._chat_track_writer() as acquired:
+            if not acquired:
+                self._tracker.pause(now, actual=self._chat_track_actual_pose())
+                return "busy"
+            cmd = self._tracker.step(target_from_keypoints(kps, w, h), now)
+            if cmd is None:
+                return "hold"
+            self._chat_track_command(cmd)
+            return cmd.reason
 
     TRACK_ORIENT_HOLD_S = 20.0
 
@@ -5701,19 +5737,21 @@ class Guardian:
             return
         # Issue #54 — single writer: let an in-flight subconscious gesture
         # finish before the guardian's own torso move.
-        self._wait_subconscious_motor_idle(2.0)
-        kps, w, h = self._wave_last_sample
-        now = time.monotonic()
-        cmd = self._tracker.orient(chat_tracking.target_from_keypoints(kps, w, h), now)
-        if cmd is None:
-            return
-        # The chat may not report active for a moment: don't let the loop's
-        # out-of-chat release swing the body straight back.
-        self._track_hold_until = now + self.TRACK_ORIENT_HOLD_S
-        self._chat_track_command(cmd)
-        rest = cmd.duration - (time.monotonic() - now)
-        if rest > 0:
-            self._stop.wait(rest)
+        with self._chat_track_writer(2.0) as acquired:
+            if not acquired:
+                return
+            kps, w, h = self._wave_last_sample
+            now = time.monotonic()
+            cmd = self._tracker.orient(chat_tracking.target_from_keypoints(kps, w, h), now)
+            if cmd is None:
+                return
+            # The chat may not report active for a moment: don't let the loop's
+            # out-of-chat release swing the body straight back.
+            self._track_hold_until = now + self.TRACK_ORIENT_HOLD_S
+            self._chat_track_command(cmd)
+            rest = cmd.duration - (time.monotonic() - now)
+            if rest > 0:
+                self._stop.wait(rest)
 
     def _chat_track_release(self) -> None:
         """Out of chat: if tracking left the robot turned, ease back."""
@@ -5732,11 +5770,12 @@ class Guardian:
                 or self._sleep_locked()):
             self._tracker.reset()
             return
-        if self._subconscious_motor_busy.is_set():
-            return
-        cmd = self._tracker.release()
-        if cmd is not None:
-            self._chat_track_command(cmd)
+        with self._chat_track_writer() as acquired:
+            if not acquired:
+                return
+            cmd = self._tracker.release()
+            if cmd is not None:
+                self._chat_track_command(cmd)
 
     def _chat_track_command(self, cmd) -> None:
         if (self._reachy is None or self._motor_estop.is_set()
@@ -6950,7 +6989,7 @@ class Guardian:
         # Drop any TTS still buffered in the media player (Refs #53).
         try:
             from ..tts.audio_sink import _flush_media_player
-            if getattr(self, "_reachy", None) is not None:
+            if getattr(self, "_reachy", None) is not None and not getattr(self.conscious, "owns_audio", False):
                 _flush_media_player(self._reachy)
         except Exception:
             log.debug("media flush on hang-up failed (reason=%s)", reason,
@@ -7556,12 +7595,24 @@ class Guardian:
         looks_tried = 0
         try:
             if not via_patrol:
-                # Issue #54 — energise out of a Statue rest BEFORE taking the
-                # motor-pause (the pause blocks the subconscious's wake).
-                self._ensure_motors_energized("look_at", timeout_s=6.0)
-                self._look_at_busy = True
-                paused_here = True
-                self._wait_subconscious_motor_idle(2.0)
+                if not self._lifecycle_lock.acquire(blocking=False):
+                    self._look_at_finish(q, ok=False, reason="busy")
+                    return
+                try:
+                    if (self._guard_motor_paused or self._guard_mode_active
+                            or self._antenna_indicator_busy or self._look_at_aborted()
+                            or self._motor_estop.is_set()):
+                        self._look_at_finish(q, ok=False, reason="busy")
+                        return
+                    # Wake through the ordinary owner before pausing that owner.
+                    self._ensure_motors_energized("look_at", timeout_s=6.0)
+                    self._look_at_busy = True
+                    paused_here = True
+                finally:
+                    self._lifecycle_lock.release()
+                if not self._wait_subconscious_motor_idle(2.0):
+                    self._look_at_finish(q, ok=False, reason="motor_busy")
+                    return
             if self._motor_estop.is_set():
                 self._look_at_finish(q, ok=False, reason="estop")
                 return

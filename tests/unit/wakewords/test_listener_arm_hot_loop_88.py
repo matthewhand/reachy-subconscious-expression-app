@@ -232,3 +232,22 @@ def test_in_process_arm_is_honoured_on_the_next_block(
         n_frames=12, frame_hook=hook,
     )
     assert any(name == "hey_mycroft" for name, _ in fired), fired
+
+
+def test_stop_only_runs_without_the_normal_detector_pool(monkeypatch):
+    wake, stop = _FakeMicroDetector(.95), _FakeMicroDetector(.95)
+    wake_events, stop_events = [], []
+    listener = WakeWordListener(
+        "okay_nabu", lambda name, _: wake_events.append(name),
+        on_stop=lambda name, _: stop_events.append(name),
+    )
+    listener.pause()
+    listener.unload_models()
+    listener.on_sleep()
+    listener.set_stop_only(True)
+    _run_loop_with_fake_audio(listener, {"okay_nabu": wake, "stop": stop}, monkeypatch)
+    assert wake.calls == 0
+    assert wake_events == []
+    assert stop.calls > 0
+    assert stop_events == ["stop"]
+    assert not listener.models_resident()

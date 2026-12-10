@@ -160,13 +160,19 @@ class FoldedApp:
         antenna_mod.gate_reachy(reachy)
 
         # Subconscious TTS now shares the one audio device with conv.
-        set_sink(MediaAudioSink(reachy))
-        hook = InProcessConsciousHook(
-            reachy=reachy,
-            queue=self.queue,
-            settings_app=self.settings_app,
-            instance_path=self.instance_path,
-        )
+        separate_voice = os.environ.get("REACHY_SEPARATE_VOICE") == "1"
+        if separate_voice:
+            from .guardian.voice_process import VoiceProcess
+            hook = VoiceProcess()
+            set_sink(hook)
+        else:
+            set_sink(MediaAudioSink(reachy))
+            hook = InProcessConsciousHook(
+                reachy=reachy,
+                queue=self.queue,
+                settings_app=self.settings_app,
+                instance_path=self.instance_path,
+            )
         self._guardian = Guardian(
             queue=self.queue, conscious=hook, reachy=reachy,
             # M62 — the conv loop runs continuously in-process, so the
@@ -174,6 +180,10 @@ class FoldedApp:
             # follows the conversation-activity heartbeat instead.
             manage_wake_for_conversation=True,
         )
+        if separate_voice:
+            from .behaviours import listening
+            hook.wake_allowed = lambda: self._guardian._wake_word_allowed() and listening.enabled()
+            self._guardian._listener_factory = hook.listener_factory
         log.info("folded app: handing shared connection to guardian")
         from .integrations import rover_wifi
 
@@ -213,6 +223,8 @@ class FoldedApp:
             # Revert to the default aplay sink so a subsequent
             # standalone run (or tests) isn't left pushing to a closed
             # media handle.
+            if separate_voice:
+                hook.close()
             reset_sink()
 
 
