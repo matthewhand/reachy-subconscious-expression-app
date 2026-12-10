@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from reachy_subconscious_expression_app.conversation import haru_client
+from reachy_subconscious_expression_app.conversation import haru_client, voice_audio
 from reachy_subconscious_expression_app.conversation.voice_audio import Speaker
 from reachy_subconscious_expression_app.conversation.voice_worker import production_ports
 
@@ -53,6 +53,7 @@ def test_latch_transition_aborts_queued_speaker_output(playback):
     state, latch, device, speaker = playback
     state.write_text(json.dumps({"state": "LISTENING", "online": True, "updated_at": time.time()}))
     stream = device.RawOutputStream.return_value
+    stream.write_available = 2048
     stream.write.side_effect = lambda _: latch.touch()
     assert not asyncio.run(speaker.play(24000, bytes(8192)))
     stream.start.assert_called_once()
@@ -79,3 +80,51 @@ def test_pinned_haru_blocks_lan_when_saved_scope_is_device(monkeypatch, tmp_path
 
     asyncio.run(run())
     dial.assert_not_called()
+
+
+@pytest.mark.parametrize("sample, muted", [(0, False), (2500, True)])
+def test_fallback_echo_gate_tracks_audible_playback(monkeypatch, playback, sample, muted):
+    state, _, device, _ = playback
+    state.write_text(json.dumps({"state": "LISTENING", "online": True, "updated_at": time.time()}))
+    remote = sample.to_bytes(2, "little") * 3200
+    speech = b"\xc4\x09" * 320
+    client = SimpleNamespace(ready=True, pending_playback=False, start=AsyncMock(return_value=True),
+                             stop=AsyncMock())
+    monkeypatch.setenv("REACHY_GPT_LIVE_FALLBACK_FROM", "haru")
+    monkeypatch.setattr(voice_audio, "permitted_bridge", lambda **_: ("synthetic", "synthetic"))
+    monkeypatch.setattr(voice_audio, "GPTLiveClient", lambda *_, **__: client)
+    monkeypatch.setattr(voice_audio.voice_mode, "haru_enabled", lambda: True)
+    monkeypatch.setattr(voice_audio.voice_mode, "haru_url", lambda: "ws://127.0.0.1/v1/dialogue")
+    monkeypatch.setattr(voice_audio.voice_mode, "record_voice_path", Mock())
+    monkeypatch.setattr(haru_client, "start_for_conversation", AsyncMock(return_value=False))
+    monkeypatch.setattr(haru_client, "stop_for_conversation", AsyncMock())
+    monkeypatch.setitem(sys.modules, "sounddevice", device)
+    monkeypatch.setitem(sys.modules, "webrtcvad", SimpleNamespace(Vad=lambda _: Mock()))
+
+    async def run():
+        queue = asyncio.Queue()
+        processed = asyncio.Event()
+        stream = device.RawOutputStream.return_value
+        stream.write_available = 4096
+        stream.write.side_effect = lambda _: queue.put_nowait(speech)
+        stream.samplerate = 24000
+
+        async def take_remote_pcm():
+            if not stream.write.called:
+                return 24000, remote
+            await processed.wait()
+            return None
+
+        def feed(frame, *, mute):
+            assert frame == speech
+            client.ready = False
+            client.actual_mute = mute
+            processed.set()
+
+        client.take_remote_pcm = take_remote_pcm
+        client.feed = feed
+        await asyncio.wait_for(production_ports().converse(queue), 2)
+
+    asyncio.run(run())
+    assert client.actual_mute is muted
+    client.stop.assert_awaited_once()

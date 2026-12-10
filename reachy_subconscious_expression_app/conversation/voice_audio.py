@@ -50,6 +50,31 @@ def _playback_allowed() -> bool:
     )
 
 
+class ReplyAudio:
+    """Qualify a reply from adjacent accepted 20 ms PCM windows."""
+
+    def __init__(self):
+        self.pending = bytearray()
+        self.previous_audible = False
+        self.rate = None
+
+    def accept(self, rate, pcm):
+        from .haru_client import AUDIBLE_RMS, pcm_rms
+        if self.rate != rate:
+            self.pending.clear()
+            self.previous_audible = False
+            self.rate = rate
+        self.pending.extend(pcm)
+        size = max(1, rate // 50) * 2
+        while len(self.pending) >= size:
+            audible = pcm_rms(self.pending[:size]) > AUDIBLE_RMS
+            del self.pending[:size]
+            if self.previous_audible and audible:
+                return True
+            self.previous_audible = audible
+        return False
+
+
 class Speaker:
     def __init__(self, sd):
         self.sd = sd
@@ -75,10 +100,26 @@ class Speaker:
             self.output = self.sd.RawOutputStream(samplerate=rate, channels=1, dtype="int16",
                                         device=os.getenv("REACHY_VOICE_OUTPUT_DEVICE") or None)
             self.output.start()
-        if audible:
-            self.last_played = asyncio.get_running_loop().time() + len(pcm) / (rate * 2) + .15
-        for offset in range(0, len(pcm), 4096):
-            self.output.write(pcm[offset:offset + 4096])
+        # A blocking PortAudio write can stall both the caller and the watchdog.
+        # Only submit writable frames and end locally if the sink stays full.
+        loop = asyncio.get_running_loop()
+        offset = 0
+        while offset < len(pcm):
+            try:
+                async with asyncio.timeout(1.0):
+                    while (frames := self.output.write_available) <= 0:
+                        await asyncio.sleep(.01)
+                        if not _playback_allowed():
+                            self.close()
+                            return False
+            except TimeoutError:
+                self.close()
+                return False
+            end = min(offset + 4096, offset + frames * 2, len(pcm))
+            self.output.write(pcm[offset:end])
+            if audible and offset == 0:
+                self.last_played = loop.time() + len(pcm) / (rate * 2) + .15
+            offset = end
             await asyncio.sleep(0)
             if not _playback_allowed():
                 self.close()
@@ -157,9 +198,13 @@ class HaruPrimary:
         from . import haru_client
         await haru_client.stop_for_conversation()
 
+    async def abort(self):
+        from . import haru_client
+        await haru_client.get_client().abort()
+
 
 class PrimaryEnded(Exception):
-    """The primary sent an ordinary end of conversation."""
+    """The primary conversation ended without an upstream failure."""
 
 
 class AudioPorts:
@@ -205,6 +250,8 @@ class AudioPorts:
             import sounddevice
             import webrtcvad
             return numpy, sounddevice, webrtcvad
+
+        from .haru_client import AUDIBLE_RMS, pcm_rms
 
         worker_status = None
 
@@ -253,20 +300,36 @@ class AudioPorts:
             deadline = None
             timer = None
             monitor_reply = fallback_allowed()
+            reply = None
+            writing = False
+            cancelled = False
+
+            async def abort_primary():
+                try:
+                    speaker.close()
+                finally:
+                    if self.haru_primary:
+                        await handler.abort()
+                    else:
+                        await handler.shutdown()
 
             def check_deadline():
                 if expired.done() or (deadline is not None and now() >= deadline):
+                    if writing:
+                        # Replacing Haru cannot repair a stalled local speaker.
+                        raise PrimaryEnded()
                     raise PrimaryFailure()
 
             def arm_deadline():
-                nonlocal deadline, timer
+                nonlocal deadline, timer, reply
+                reply = ReplyAudio()
                 if timer is not None:
                     timer.cancel()
                 deadline = now() + 12
                 timer = loop.call_at(deadline, expired.set_result, None)
 
             async def render():
-                nonlocal deadline, timer
+                nonlocal deadline, timer, writing
                 while True:
                     try:
                         item = await handler.emit()
@@ -276,13 +339,24 @@ class AudioPorts:
                     if isinstance(item, tuple) and len(item) == 2:
                         rate, samples = item
                         audio = np.asarray(samples, dtype="<i2")
-                        audible = bool(audio.size and np.any(np.abs(audio.astype(np.int32)) > 100))
-                        if audible and timer is not None:
+                        if not audio.size:
+                            continue
+                        pcm = audio.tobytes()
+                        audible = pcm_rms(pcm) > AUDIBLE_RMS
+                        receiving_reply = reply
+                        writing = True
+                        try:
+                            played = await play(int(rate), pcm, audible=audible)
+                            if not played:
+                                return
+                            check_deadline()
+                        finally:
+                            writing = False
+                        if timer is not None and receiving_reply is reply and reply.accept(int(rate), pcm):
                             timer.cancel()
                             timer = None
                             deadline = None
-                        played = await play(int(rate), audio.tobytes(), audible=audible)
-                        if self.haru_primary and audible and played:
+                        if self.haru_primary and audible:
                             mark_conversation_activity()
 
             async def feed():
@@ -324,8 +398,20 @@ class AudioPorts:
                     for task in tasks:
                         task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
+            except PrimaryEnded:
+                return
+            except asyncio.CancelledError:
+                cancelled = True
+                raise
             finally:
-                await handler.shutdown()
+                if cancelled:
+                    await abort_primary()
+                else:
+                    try:
+                        await handler.shutdown()
+                    except asyncio.CancelledError:
+                        await abort_primary()
+                        raise
 
         def fallback_route():
             allowed_modes = os.getenv("REACHY_GPT_LIVE_FALLBACK_FROM", "").split(",")
@@ -342,9 +428,13 @@ class AudioPorts:
                 report("fallback_connecting", "haru_unavailable")
                 client = GPTLiveClient(*route, detect_speech=vad.is_speech,
                                        tunnel_socket=os.getenv("REACHY_GPT_LIVE_TUNNEL_SOCKET"))
+                async def play_fallback(rate, pcm):
+                    return await play(rate, pcm, audible=pcm_rms(pcm) > AUDIBLE_RMS)
+
                 connected = await stream_fallback(
-                    client, queue, play, lambda: now() <= speaker.last_played,
+                    client, queue, play_fallback, lambda: now() <= speaker.last_played,
                     started=lambda: report("fallback_connected", "gpt_live"),
+                    close_output=speaker.close,
                 )
                 if not connected:
                     report("fallback_failed", "haru_unavailable")
@@ -370,7 +460,15 @@ class AudioPorts:
 
 
 
-async def stream_fallback(client, queue, play, muted, *, started=None) -> bool:
+async def stream_fallback(client, queue, play, muted, *, started=None, close_output=None) -> bool:
+    async def abort():
+        try:
+            if close_output is not None:
+                close_output()
+        finally:
+            await client.abort()
+
+    cancelled = False
     try:
         if not await client.start():
             return False
@@ -390,11 +488,21 @@ async def stream_fallback(client, queue, play, muted, *, started=None) -> bool:
                 if sender.done():
                     sender.result()
                 item = await client.take_remote_pcm()
-                if item:
-                    await play(*item)
+                if item and await play(*item) is False:
+                    break
         finally:
             sender.cancel()
             await asyncio.gather(sender, return_exceptions=True)
         return True
+    except asyncio.CancelledError:
+        cancelled = True
+        raise
     finally:
-        await client.stop()
+        if cancelled:
+            await abort()
+        else:
+            try:
+                await client.stop()
+            except asyncio.CancelledError:
+                await abort()
+                raise

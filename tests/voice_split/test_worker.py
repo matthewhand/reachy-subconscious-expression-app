@@ -6,9 +6,11 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from aiohttp import web
 from reachy_subconscious_expression_app.conversation.gpt_live_client import GPTLiveClient
@@ -251,6 +253,55 @@ class ProcessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.events().count("primary:None"), 1)
 
 
+    async def test_restart_ack_preserves_call_posted_after_idle_packet(self):
+        idle_frame = self.root / "idle-frame-received"
+        hold = self.root / "hold-idle-frame"
+        old = self.owner.pid
+        marker = self.root / "reachy-voice" / "restart-when-idle"
+        hold.touch()
+        try:
+            await self.until(idle_frame.exists)
+            self.owner.start()
+            self.assertTrue(self.owner.is_active())
+            marker.touch()
+        finally:
+            hold.unlink(missing_ok=True)
+        await self.until(lambda: self.owner.connected and self.owner.pid not in (None, old))
+        async with asyncio.timeout(2):
+            await self.until(lambda: "local_reply" in self.events() and not self.owner.is_active())
+        rows = (self.root / "events").read_text().splitlines()
+        self.assertEqual([row for row in rows if row.endswith(" local_reply")],
+                         [f"{self.owner.pid} local_reply"])
+        self.assertEqual(self.accepted, 0)
+        self.assertFalse(marker.exists())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(old, 0)
+
+    async def test_restart_ack_preserves_clip_posted_after_idle_packet(self):
+        idle_frame = self.root / "idle-frame-received"
+        hold = self.root / "hold-idle-frame"
+        old = self.owner.pid
+        marker = self.root / "reachy-voice" / "restart-when-idle"
+        hold.touch()
+        try:
+            await self.until(idle_frame.exists)
+            handle = self.owner.play_async(self.root / "short.wav")
+            self.assertIsNotNone(handle)
+            marker.touch()
+        finally:
+            hold.unlink(missing_ok=True)
+        await self.until(lambda: self.owner.connected and self.owner.pid not in (None, old))
+        await self.until(lambda: handle.poll() is not None)
+        self.assertEqual(handle.poll(), 0)
+        rows = (self.root / "events").read_text().splitlines()
+        self.assertEqual([row for row in rows if row.endswith(" clip_started")],
+                         [f"{self.owner.pid} clip_started"])
+        self.assertEqual(self.events().count("clip_released"), 1)
+        self.assertFalse(marker.exists())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(old, 0)
+
+
 def test_stale_stop_is_discarded_after_call_replacement(tmp_path):
     async def exercise():
         worker = Worker(object(), tmp_path / "restart")
@@ -295,7 +346,81 @@ def test_stop_before_call_coroutine_runs_marks_generation_ended(tmp_path):
     asyncio.run(exercise())
 
 
+async def _assert_pending_work_delays_restart(tmp_path, kind):
+    marker = tmp_path / "restart-when-idle"
+    marker.touch()
+    started, release = asyncio.Event(), asyncio.Event()
+    ports = Ports(tmp_path)
+
+    async def handle(*_):
+        started.set()
+        await release.wait()
+        return True
+
+    ports.converse = ports.announce = handle
+    idle = dict(call=None, clip=None, models=["okay_nabu"], wanted=False,
+                armed=False, sleep_at=None, tap=False)
+    pending = (dict(idle, call="new-call") if kind == "call"
+               else dict(idle, clip=["new-clip", str(tmp_path / "synthetic.wav")]))
+    loop = asyncio.get_running_loop()
+    control, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    with control:
+        control.setblocking(False)
+        async def run_worker():
+            with child:
+                await Worker(ports, marker).serve(child)
+
+        actor = asyncio.create_task(run_worker())
+
+        async def exchange(state):
+            await loop.sock_sendall(control, json.dumps(state).encode())
+            return await loop.sock_recv(control, 65536)
+
+        try:
+            async with asyncio.timeout(2):
+                assert await exchange(pending), f"worker restarted instead of acknowledging pending {kind}"
+                await started.wait()
+                assert marker.exists()
+                assert await exchange(pending)
+                assert marker.exists()
+                release.set()
+                assert await exchange(idle)
+                assert json.loads(await exchange(idle)) == {"restart": True}
+                assert await loop.sock_recv(control, 65536) == b""
+                await actor
+                assert not marker.exists()
+        finally:
+            actor.cancel()
+            await asyncio.gather(actor, return_exceptions=True)
+
+
+def test_restart_marker_waits_for_pending_call(tmp_path):
+    asyncio.run(_assert_pending_work_delays_restart(tmp_path, "call"))
+
+
+def test_restart_marker_waits_for_pending_clip(tmp_path):
+    asyncio.run(_assert_pending_work_delays_restart(tmp_path, "clip"))
+
+
+def run_fixture(fd, root):
+    receive = asyncio.SelectorEventLoop.sock_recv
+    hold = root / "hold-idle-frame"
+
+    async def receive_with_idle_gate(loop, control, size):
+        packet = await receive(loop, control, size)
+        if hold.exists() and packet:
+            state = json.loads(packet)
+            if state["call"] is None and state.get("clip") is None:
+                (root / "idle-frame-received").touch()
+                while hold.exists():
+                    await asyncio.sleep(.005)
+        return packet
+
+    with patch.object(asyncio.SelectorEventLoop, "sock_recv", receive_with_idle_gate):
+        run(fd, Ports(root), root)
+
+
 if __name__ == "__main__" and "--fixture" in sys.argv:
-    run(int(sys.argv[-1]), Ports(sys.argv[-2]), sys.argv[-2])
+    run_fixture(int(sys.argv[-1]), Path(sys.argv[-2]))
 elif __name__ == "__main__":
     unittest.main()

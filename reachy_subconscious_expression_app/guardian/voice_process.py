@@ -216,15 +216,18 @@ class VoiceProcess:
             if self.listener is None:
                 self._quit.wait(.1)
                 continue
+            planned_restart = False
             try:
-                self._run_child()
+                planned_restart = self._run_child()
             except (OSError, ValueError, RuntimeError):
                 pass
             finally:
                 with self._lock:
-                    self.finish_clip(False)
+                    if not planned_restart or self.listener is None or self._quit.is_set():
+                        self.finish_clip(False)
+                        self.call = self.call_wake_id = None
                     self.connected = self.resident = False
-                    self.call = self.pid = self.wake_id = self.call_wake_id = None
+                    self.pid = self.wake_id = None
             self._quit.wait(.25)
 
     def _dispatch_detection(self, listener, event, *, stop_word=False):
@@ -257,7 +260,7 @@ class VoiceProcess:
 
         threading.Thread(target=deliver, daemon=True, name="guardian-wake-event").start()
 
-    def _run_child(self):
+    def _run_child(self) -> bool:
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with parent, child:
             proc = subprocess.Popen([*self.command, str(child.fileno())],
@@ -287,6 +290,13 @@ class VoiceProcess:
                     with self._lock:
                         if self._quit.is_set():
                             break
+                        if reply.get("restart") is True:
+                            if request["call"] is not None or request["clip"] is not None:
+                                raise ValueError("voice worker retired with work assigned")
+                            # This child received nothing it could have started. Any
+                            # request accepted since the idle packet belongs to its successor.
+                            self.connected = self.resident = False
+                            return True
                         if self.listener is not listener:
                             continue
                         ack = reply.get("clip_done")
@@ -317,3 +327,4 @@ class VoiceProcess:
                     except subprocess.TimeoutExpired:
                         proc.kill()
                         proc.wait()
+        return False

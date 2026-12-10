@@ -35,9 +35,12 @@ import os
 import ssl
 import time
 from dataclasses import dataclass, field
+from inspect import signature
 from typing import Any, Callable
 
 import numpy as np
+from websockets.asyncio.client import connect as ws_connect
+from websockets.exceptions import InvalidStatus
 
 from . import haru_config
 
@@ -50,6 +53,14 @@ MIC_RATE = 16000
 CA_FILE_ENV = "REACHY_HARU_CA_FILE"
 READY_TIMEOUT_ENV = "REACHY_HARU_READY_TIMEOUT_S"
 AUDIBLE_RMS = 100.0
+MAX_MESSAGE_BYTES = 131072
+_SUPPORTS_PROXY_OPTION = "proxy" in signature(ws_connect).parameters
+
+
+class _HaruConnect(ws_connect):
+    def process_redirect(self, exc):
+        # The selected Haru route is the only destination for this call.
+        return exc
 
 
 def _env_float(name: str, default: float) -> float:
@@ -206,19 +217,22 @@ class HaruClient:
 
     # ---- lifecycle ----
     async def start(self) -> bool:
-        from websockets.asyncio.client import connect as ws_connect
-        from websockets.exceptions import InvalidStatus
-
-        connect = self._connect or ws_connect
+        connect = self._connect or _HaruConnect
         self._send_evt = asyncio.Event()
         self._recv_evt = asyncio.Event()
         self._end_evt = asyncio.Event()
         self._closed = False
         self.last_error = None
         self.trace = Trace(t0=time.monotonic())
-        kw: dict[str, Any] = {"max_size": None, "compression": None,
-                              "open_timeout": self.connect_timeout_s,
-                              "ping_interval": None}
+        kw: dict[str, Any] = {
+            "max_size": MAX_MESSAGE_BYTES,
+            "compression": None,
+            "open_timeout": self.connect_timeout_s,
+            "close_timeout": 0.5,
+            "ping_interval": None,
+        }
+        if self._connect is None and _SUPPORTS_PROXY_OPTION:
+            kw["proxy"] = None
         ctx = ssl_context_for(self.url, self.ca_file)
         if ctx is not None:
             kw["ssl"] = ctx
@@ -231,7 +245,7 @@ class HaruClient:
             return False
         except Exception as exc:  # noqa: BLE001
             self.last_error = f"connect failed: {type(exc).__name__}"
-            log.warning("haru: %s (%s)", self.last_error, exc)
+            log.warning("haru: %s", self.last_error)
             return False
         try:
             msg = {"type": "start", "sample_rate": SAMPLE_RATE}
@@ -271,20 +285,23 @@ class HaruClient:
         try:
             ev = json.loads(m)
         except ValueError:
-            ev = {"type": "unparsed", "raw": str(m)[:200]}
+            ev = None
         rec = {"t_ms": round(self.trace.ms(), 1)}
-        rec.update(ev if isinstance(ev, dict) else {"type": "unparsed"})
+        if not isinstance(ev, dict):
+            rec["type"] = "unparsed"
+        elif ev.get("type") == "error":
+            err = ev.get("error")
+            code = (err.get("code") or err.get("param")) if isinstance(err, dict) else None
+            self.last_error = "busy" if code == "conversation_in_progress" else "provider_error"
+            rec.update(type="error", code=self.last_error)
+            log.warning("haru: server error (%s)", self.last_error)
+        else:
+            rec.update(ev)
+            if ev.get("type") == "end":
+                self._end = ev
+                if self._end_evt is not None:
+                    self._end_evt.set()
         self.trace.events.append(rec)
-        t = rec.get("type")
-        if t == "error":
-            err = ev.get("error") or {}
-            code = err.get("code") or err.get("param") or "error"
-            self.last_error = "busy" if code == "conversation_in_progress" else str(code)
-            log.warning("haru: server error %s", err)
-        elif t == "end":
-            self._end = ev
-            if self._end_evt is not None:
-                self._end_evt.set()
         return rec
 
     def _on_audio(self, pcm: bytes) -> None:
@@ -369,6 +386,14 @@ class HaruClient:
         self._mic.clear()
         self._send.clear()
         return self._end
+
+    async def abort(self) -> None:
+        """Release local I/O immediately when the caller cancels."""
+        self._closed = True
+        self._ready = False
+        if self._ws is not None:
+            self._ws.transport.abort()
+        await self.stop(timeout=0)
 
     def request_close(self) -> None:
         self._closed = True

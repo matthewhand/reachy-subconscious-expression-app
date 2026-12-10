@@ -67,6 +67,8 @@ class LatePrimary(unittest.IsolatedAsyncioTestCase):
                 events["primary_closed"] = loop.time()
 
         class Sink:
+            write_available = 2048
+
             def __init__(self, samplerate, **kwargs):
                 self.samplerate = samplerate
 

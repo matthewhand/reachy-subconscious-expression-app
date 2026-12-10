@@ -208,6 +208,13 @@ class GPTLiveClient:
                     self._output.get_nowait()
             self._finished.set()
 
+    async def abort(self) -> None:
+        """Disconnect a local Stop while letting the bridge finalize its provider."""
+        self._finished.set()
+        if self._ws is not None:
+            self._ws.transport.abort()
+        await self.stop()
+
     async def stop(self) -> BridgeEnd | None:
         ws = self._ws
         if ws is None:

@@ -149,10 +149,14 @@ class Worker:
         control.setblocking(False)
         try:
             while packet := await asyncio.wait_for(self.loop.sock_recv(control, 32768), 2):
-                if self.restart_file.exists() and self.task is None and self.clip_task is None:
-                    self.restart_file.unlink()
+                request = json.loads(packet)
+                idle = not (request["call"] or request.get("clip") or self.task or self.clip_task)
+                if idle and self.restart_file.exists():
+                    self.restart_file.unlink(missing_ok=True)
+                    # Retire only after acknowledging that this packet assigned no work.
+                    await self.loop.sock_sendall(control, b'{"restart":true}')
                     return
-                reply = await self.update(json.loads(packet))
+                reply = await self.update(request)
                 await self.loop.sock_sendall(control, json.dumps(reply).encode())
         finally:
             try:

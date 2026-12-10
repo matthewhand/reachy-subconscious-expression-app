@@ -39,6 +39,8 @@ class Routing(unittest.IsolatedAsyncioTestCase):
                 observations.append("primary_closed")
 
         class Output:
+            write_available = 2048
+
             def __init__(self, **kwargs): self.samplerate = kwargs["samplerate"]
             def start(self): pass
             def write(self, pcm):
