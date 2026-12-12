@@ -7,6 +7,8 @@ a browser bookmark survives even when REACHY_TOKEN is unset.
 
 from __future__ import annotations
 
+import os
+
 from fastapi import Request
 from fastapi.responses import HTMLResponse
 
@@ -19,4 +21,7 @@ def register(app) -> None:
         # PUBLIC — root redirect must always work (no token) so a browser
         # bookmark survives even when REACHY_TOKEN is unset. Preserve ?token=
         # when present so enforce+LAN bookmarks keep working after redirect.
-        return redirect_preserving_query(request, "/glance")
+        # Explicit mode bookmarks continue to select the classic panel.
+        companion = os.getenv("REACHY_WEBUI_HOME") == "companion"
+        home = "/companion" if companion and "mode" not in request.query_params else "/glance"
+        return redirect_preserving_query(request, home)

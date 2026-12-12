@@ -58,6 +58,7 @@ EXPECTED_TOP_LEVEL_KEYS = {
     "processing_plan",
     "think_cue",
     "voice_path",
+    "rover_charge",
 }
 
 

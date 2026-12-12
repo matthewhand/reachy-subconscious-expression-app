@@ -1,0 +1,122 @@
+.studio {
+  --st-border: 1px solid var(--line);
+  --st-tint: color-mix(in srgb, var(--accent) 11%, var(--panel));
+  display: grid;
+  grid-template-columns: clamp(210px, 18vw, 265px) minmax(0, 1fr);
+  gap: clamp(20px, 3vw, 50px);
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+.studio :is(h1,h2,p,dd,dl) {margin: 0}
+.studio h1 {font-size: clamp(2rem, 4vw, 3.5rem); line-height: 1.07; letter-spacing: -.045em}
+.studio h2 {font-size: 1.25rem; letter-spacing: -.02em}
+.studio :is(.st-area,.st-heading,.st-form,.st-preview,#st-confirm:not([hidden]),#st-fields) {display: grid; gap: 16px; min-width: 0}
+.studio .st-area {grid-template-columns: minmax(0,1fr); gap: 24px}
+.studio .st-heading {gap: 10px}
+.studio .st-heading p {max-width: 68ch}
+.studio .st-row {display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap}
+.studio .st-between {justify-content: space-between}
+.studio .st-rail :is(a, summary), .studio .st-link {
+  align-items: center; gap: 12px; display: flex; min-height: 46px;
+  color: var(--muted); font-weight: 580; text-decoration: none;
+}
+.studio .st-rail :is(a, summary) {padding: 10px 12px; border-radius: 12px}
+.studio .st-rail .eyebrow {display: block; margin: 26px 12px 8px}
+.studio .st-rail a:hover {background: var(--panel-alt); color: var(--text)}
+.studio .st-rail a[aria-current] {background: var(--st-tint); color: var(--accent)}
+.studio .st-compact {display: none}
+.studio .st-link {color: var(--accent); gap: 6px}
+.studio .st-link:hover {text-decoration: underline}
+.studio .st-link svg {flex: none; width: 18px}
+.studio .st-hero {
+  isolation: isolate; position: relative; overflow: hidden; border-radius: var(--radius);
+  background: radial-gradient(ellipse at 16% 70%, #292443, #101522 70%);
+  border: 1px solid #30384a; color: #fff; display: flex; align-items: center;
+  padding: clamp(24px, 4vw, 64px); min-height: clamp(320px, 34vw, 480px);
+}
+.studio .st-hero img {
+  position: absolute; z-index: -1; right: 0; top: 0; height: 100%; width: 48%;
+  object-fit: cover; mask-image: linear-gradient(to right, transparent, #000 25%);
+}
+.studio .st-hero > div {width: 56%; display: grid; gap: 18px}
+.studio .st-hero h1 {font-size: clamp(2.6rem, 6vw, 6rem)}
+.studio .st-hero .eyebrow {color: #c3beff}
+.studio .st-hero p {color: #e0e2f1; max-width: 39ch; line-height: 1.55}
+.studio .st-hero .btn:not(.primary) {color: #fff; background: #191d2e; border-color: #606477}
+.studio .st-hero .btn:not(.primary):hover {background: #36375a}
+.studio :is(.st-sheet,.st-form,.st-poses) {padding: clamp(16px, 2vw, 30px)}
+.studio #st-profile {margin-top: 12px; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 18px}
+.studio #st-profile dt {color: var(--muted); font-size: .88rem}
+.studio #st-profile dd {font-weight: 650; margin-top: 6px}
+.studio .st-tools {display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,150px),1fr)); gap: 12px}
+.studio .st-tools a {display: grid; gap: 6px; color: var(--text); text-decoration: none; align-content: start; padding: 18px}
+.studio .st-tools a:hover {border-color: var(--accent); background: var(--st-tint)}
+.studio .st-tools svg {color: var(--accent); margin-bottom: 12px; width: 26px; height: 26px}
+.studio .st-tools span, .studio #st-note {font-size: .9rem}
+.studio .st-poses {display: grid; grid-template-columns: 1.2fr 1fr; gap: 24px; align-items: center}
+.studio .st-poses img {width: 100%; height: auto; display: block; border-radius: 12px}
+.studio .st-shots {display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin: 16px 0}
+.studio .st-shots button {
+  background: var(--panel-alt); color: var(--text); border-radius: 14px; padding: 3px 3px 8px;
+  border: 2px solid transparent; font: inherit; cursor: pointer;
+}
+.studio .st-shots button[aria-pressed=true] {border-color: var(--accent); color: var(--accent)}
+.studio .st-shots img {margin: 0 auto 6px; max-width: 170px}
+.studio #st-cover-info {margin-top: 8px}
+.studio :is(.st-poses > *,#st-fields > *,.st-form > *) {min-width: 0}
+.studio .st-grid {display: grid; gap: 16px; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr))}
+.studio label {display: grid; align-content: start; gap: 6px; font-weight: 620; min-width: 0}
+.studio :is(select,textarea,input) {
+  color: var(--text); background-color: var(--bg); border: var(--st-border); border-radius: 10px;
+  font: inherit; font-size: 1rem; font-weight: 450; width: 100%; min-width: 0; min-height: 48px; padding: 10px;
+}
+.studio :is(select,input) {text-overflow: ellipsis}
+.studio textarea {line-height: 1.6; min-height: 220px; resize: vertical}
+.studio .st-preview {background: var(--st-tint); border-radius: 12px; padding: 16px; gap: 6px}
+.studio #st-preview, .studio #st-changes {white-space: pre-line}
+.studio #st-changes {max-height: 33vh; overflow: auto}
+.studio #st-editor > label {max-width: 350px; margin-bottom: 16px}
+.studio #st-actions:not([hidden]) {border-top: var(--st-border); padding-top: 16px}
+.studio .st-picks {display: grid; gap: 12px; grid-template-columns: repeat(auto-fit,minmax(min(100%,215px),1fr))}
+.studio .st-pick {
+  display: grid; text-align: left; align-content: start; gap: 6px;
+  border: var(--st-border); border-radius: 12px; padding: 14px; background: var(--panel-alt);
+  color: var(--text); min-height: 48px; font: inherit; cursor: pointer;
+}
+.studio .st-pick[aria-pressed=true] {color: var(--accent); border-color: var(--accent); background: var(--st-tint)}
+.studio .st-pick:hover {border-color: var(--accent)}
+.studio .st-pick small, .studio label small {color: var(--muted); font-size: .87rem; font-weight: 450}
+.studio .st-list {display: grid; gap: 8px}
+.studio .st-list .st-pick {grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 12px}
+.studio .st-list .st-pick small {display: block; margin-top: 3px}
+.studio .st-cues {max-height: 35vh; overflow-y: auto}
+.studio .st-cues p {border-bottom: var(--st-border); padding-block: 10px}
+.studio [hidden] {display: none !important}
+@media (max-width: 1000px) {
+  .studio {grid-template-columns: minmax(0,1fr); gap: 16px}
+  .studio .st-wide {display: none}
+  .studio .st-compact {display: block; border: var(--st-border); background: var(--panel); border-radius: 12px; padding: 3px}
+  .studio .st-rail summary {justify-content: space-between; color: var(--text); cursor: pointer}
+  .studio .st-rail summary::after {content: '+'; font-size: 1.25rem}
+  .studio .st-rail details[open] summary::after {content: '−'}
+}
+@media (max-width: 700px) {
+  .studio .st-area {gap: 16px}
+  .studio .st-hero {display: grid; min-height: 0; padding: 0; background: #101522}
+  .studio .st-hero > div {width: 100%; padding: 0 18px 20px; gap: 12px}
+  .studio .st-hero img {
+    grid-row: 1; position: static; width: 100%; height: clamp(140px, 50vw, 260px);
+    object-fit: contain; mask-image: linear-gradient(to top, transparent, #000 16%);
+  }
+  .studio #st-profile, .studio .st-tools {grid-template-columns: repeat(2,minmax(0,1fr))}
+  .studio .st-tools a {padding: 12px}
+  .studio .st-poses {grid-template-columns: minmax(0,1fr)}
+  .studio .st-shots {grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; font-size: .8rem}
+}
+@media (max-width: 420px) {
+  .studio .st-shots {grid-template-columns: repeat(2,minmax(0,1fr))}
+  .studio .btn {width: 100%; white-space: normal; text-align: center}
+}
+
+.studio #st-fields summary {min-height: 46px; line-height: 46px; color: var(--accent)}
+.studio #st-fields details p {white-space: pre-wrap; margin-block: 12px}
