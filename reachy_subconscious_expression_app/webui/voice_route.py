@@ -6,6 +6,7 @@ Never infer an active provider, fallback cause or billing from a preference.
 
 from __future__ import annotations
 
+import math
 import time
 
 from ..core import live_contracts, user_settings
@@ -28,7 +29,7 @@ _REASONS = {
 
 
 def voice_route() -> dict:
-    """Only publish confirmed, recent paths. Never echo provider text or URLs."""
+    """Only publish confirmed paths from the live snapshot. Never echo provider text or URLs."""
     route = {
         "preferred": _NAMES.get(user_settings.get("voice_mode")),
         "active": None, "reason": None, "latency_ms": None,
@@ -40,16 +41,24 @@ def voice_route() -> dict:
         age = time.time() - float(record["updated_at"])
     except (KeyError, TypeError, ValueError, OverflowError):
         return route
-    if not 0 <= age <= live_contracts.voice_path_stale_s():
+    if not math.isfinite(age) or age < 0 or record.get("pipeline_error"):
         return route
     status, path = record.get("worker_status"), record.get("voice_path")
     if not isinstance(path, str):
         return route
+    if age > live_contracts.voice_path_stale_s():
+        # read_voice_path rejects dead writers. Connected workers write on
+        # transitions, not every minute. Never extend transient diagnostics.
+        pid = record.get("pid")
+        if type(pid) is not int or pid <= 0:
+            return route
+        if status is not None and (not isinstance(status, str) or _CONNECTED.get(status) != path):
+            return route
     if isinstance(status, str):
         route["reason"] = _REASONS.get(status)
         if _CONNECTED.get(status) == path:
             route["active"] = _NAMES.get(path)
     elif status is None and record.get("reason") == "live":
-        if path in ("local", "diarize", "pipecat", "haru") and not record.get("pipeline_error"):
+        if path in ("local", "diarize", "pipecat", "haru"):
             route["active"] = _NAMES[path]
     return route

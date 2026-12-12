@@ -64,6 +64,11 @@ def test_rollout_preserves_bookmarks_and_session_without_embedding_credentials(b
     ({"worker_status": "haru_idle"}, None, None),
     ({"worker_status": "haru_connecting"}, None, "Connecting to Haru"),
     ({"worker_status": "haru_connected", "updated_at": 30}, None, None),
+    ({"worker_status": "haru_connecting", "updated_at": 30, "pid": 42}, None, None),
+    ({"worker_status": "haru_connected", "updated_at": 30, "pid": 0}, None, None),
+    ({"worker_status": "haru_connected", "updated_at": 30, "pid": True}, None, None),
+    ({"worker_status": "haru_connected", "updated_at": "-inf", "pid": 42}, None, None),
+    ({"worker_status": "haru_connected", "pipeline_error": "private"}, None, None),
     ({"worker_status": "haru_connected", "updated_at": 101}, None, None),
     ({"worker_status": "haru_connected", "updated_at": "nan"}, None, None),
     ({"worker_status": "haru_connected", "reason": "stale"}, None, None),
@@ -100,3 +105,32 @@ def test_split_socket_adds_only_opt_in_summary(browser, monkeypatch):
         assert "voice_route" not in socket.receive_json()
     with browser.websocket_connect("/ws/state?view=split", headers=headers) as socket:
         assert socket.receive_json()["voice_route"] == route
+
+
+@pytest.mark.parametrize("path,status,expected,ended", [
+    ("haru", "haru_connected", "Haru", "haru_idle"),
+    ("pipecat", "pipecat_connected", "Pipecat", "pipecat_idle"),
+    ("gpt_live", "fallback_connected", "GPT-Live", "fallback_ended"),
+    ("haru", None, "Haru", None),
+])
+def test_long_voice_session_lifecycle(tmp_path, monkeypatch, path, status, expected, ended):
+    """Use the real file reader with a living test writer, then end the call."""
+    import time
+
+    contracts = voice_route.live_contracts
+    file = tmp_path / "voice.json"
+    monkeypatch.setattr(contracts, "voice_path_file", lambda: file)
+    monkeypatch.setattr(contracts, "voice_path_stale_s", lambda: 60)
+    monkeypatch.setattr(voice_route.user_settings, "get", lambda key: "local")
+    for age in (1, 90):
+        assert contracts.write_voice_path(path, reason="live", worker_status=status,
+                                          updated_at=time.time() - age)
+        assert voice_route.voice_route()["active"] == expected
+    if ended:
+        assert contracts.write_voice_path(path, worker_status=ended)
+    else:
+        contracts.clear_voice_path()
+    assert voice_route.voice_route()["active"] is None
+    monkeypatch.setattr(contracts, "_voice_path_pid_alive", lambda pid: False)
+    assert contracts.write_voice_path(path, reason="live", worker_status=status)
+    assert voice_route.voice_route()["active"] is None
