@@ -57,6 +57,9 @@ def test_rollout_preserves_bookmarks_and_session_without_embedding_credentials(b
 
 @pytest.mark.parametrize("data,active,reason", [
     (None, None, None),
+    ({"worker_status": "pipecat_connected", "voice_path": "pipecat"}, "Pipecat", None),
+    ({"worker_status": "pipecat_idle", "voice_path": "pipecat"}, None, None),
+    ({"worker_status": "pipecat_connected", "voice_path": "haru"}, None, None),
     ({"worker_status": "haru_connected"}, "Haru", None),
     ({"worker_status": "haru_idle"}, None, None),
     ({"worker_status": "haru_connecting"}, None, "Connecting to Haru"),

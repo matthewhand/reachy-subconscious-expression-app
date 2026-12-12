@@ -14,7 +14,7 @@ _NAMES = {
     "local": "Local pipeline", "auto": "Pipecat auto", "diarize": "Speaker-aware",
     "pipecat_fast": "Pipecat", "pipecat": "Pipecat", "haru": "Haru", "gpt_live": "GPT-Live",
 }
-_CONNECTED = {"haru_connected": "haru", "fallback_connected": "gpt_live"}
+_CONNECTED = {"pipecat_connected": "pipecat", "haru_connected": "haru", "fallback_connected": "gpt_live"}
 _REASONS = {
     "haru_connecting": "Connecting to Haru",
     "haru_blocked": "Haru unavailable or blocked",
