@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en" data-theme="{{ 'dark' if app_id == 'operations' else 'light' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Reachy {{ app_id | capitalize }}{% if section != 'home' %} · {{ section | replace('-', ' ') | title }}{% endif %}</title>
+  <script>
+    try {
+      const theme = localStorage.getItem('reachy.split.theme');
+      if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
+    } catch { /* Storage may be disabled. Keep the app default. */ }
+  </script>
+  <link rel="stylesheet" href="/static/split/shell.css">
+  <link rel="stylesheet" href="/static/split/{{ app_id }}.css">
+  <script defer src="/static/split/shell.js"></script>
+  <script defer src="/static/split/{{ app_id }}.js"></script>
+</head>
+<body data-app="{{ app_id }}" data-section="{{ section }}">
+  <a class="shell-skip" href="#main">Skip to main content</a>
+  <header class="shell-bar">
+    <div class="shell-inner">
+      <div class="shell-brand">
+        <svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+          <g stroke="currentColor" stroke-linecap="round" stroke-width="2.4">
+            <path d="m12 14-4-8m20 8 4-8M14 35h12"/>
+            <rect x="3" y="13" width="34" height="18" rx="8"/>
+          </g>
+          <g fill="currentColor">
+            <circle cx="8" cy="6" r="2.3"/><circle cx="32" cy="6" r="2.3"/>
+            <circle cx="13" cy="22" r="3.8"/><circle cx="27" cy="22" r="3.8"/>
+          </g>
+        </svg>
+        <div>
+          <div class="shell-wordmark">Reachy</div>
+          <div id="connection" data-status="pending" role="status">Checking</div>
+        </div>
+      </div>
+      <nav class="shell-nav" aria-label="Reachy apps">
+        <a href="/companion"{% if app_id == 'companion' %} aria-current="page"{% endif %}>Companion</a>
+        <div class="shell-workbench" role="group" aria-labelledby="workbench-label">
+          <span id="workbench-label">Workbench</span>
+          <a href="/workbench/studio"{% if app_id == 'studio' %} aria-current="page"{% endif %}>Studio</a>
+          <a href="/workbench/operations"{% if app_id == 'operations' %} aria-current="page"{% endif %}>Operations</a>
+        </div>
+      </nav>
+      <div class="shell-tools">
+        <a href="/glance" title="Classic can show live camera images" aria-label="Classic, may show live video">Classic</a>
+        <button id="theme-toggle" type="button" aria-label="Switch theme">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path class="shell-moon" d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>
+            <g class="shell-sun">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+            </g>
+          </svg>
+        </button>
+      </div>
+      <div class="shell-actions">
+        <button type="button" class="btn" id="hangup">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 12c4-5 16-5 20 0v4l-5 1-1-4q-4-1.6-8 0l-1 4-5-1Z"/>
+          </svg>
+          Hang up
+        </button>
+        <button type="button" class="btn danger" id="estop">
+          <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8 2h8l6 6v8l-6 6H8l-6-6V8Z" fill="none" stroke="currentColor" stroke-width="2"/>
+            <rect x="8" y="8" width="8" height="8" rx="1" fill="currentColor"/>
+          </svg>
+          <span>E-stop motors</span>
+        </button>
+      </div>
+    </div>
+  </header>
+  <noscript><p>Turn on JavaScript to see current status and use the controls.</p></noscript>
+  <main id="main" tabindex="-1">
+    {% include 'split/' ~ app_id ~ '.html' %}
+  </main>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>

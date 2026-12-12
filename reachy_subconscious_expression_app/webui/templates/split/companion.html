@@ -1,0 +1,210 @@
+{% set rooms = [
+  ('talk', 'Talk', 'Calls, volume and voice'),
+  ('watch', 'Watch', 'Camera, Guard and captures'),
+  ('rest', 'Rest', 'Sleep, quiet and wake words'),
+  ('direct', 'Direct', 'Poses, expressions and Puppet')
+] %}
+{% set paths = {
+  'talk':'M3 11a9 8 0 1 1 5 7.2L3 20l1.8-4.2A8 8 0 0 1 3 11Zm5-1v2m4-4v6m4-4v2',
+  'watch':'M2 12s3.8-7 10-7 10 7 10 7-3.8 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
+  'rest':'M20.8 14a9 9 0 0 1-11-11A9.2 9.2 0 1 0 20.8 14ZM17 3v6m-3-3h6',
+  'direct':'M6 7 4 3m14 4 2-4M7 7h10q4 0 4 4v4q0 4-4 4H7q-4 0-4-4v-4q0-4 4-4Zm1 5v2m8-2v2',
+  'arrow':'M4 12h16m-6-6 6 6-6 6',
+  'quiet':'M4 15h12l-2-3V8a4 4 0 0 0-8 0v4l-2 3Zm4 4q2 3 4 0m6-16h4l-4 5h4'
+} %}
+{% macro icon(name) -%}
+<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="{{ paths[name] }}"/></svg>
+{%- endmacro %}
+{% macro action(id, title, primary=false) -%}
+<button type="button" class="btn{% if primary %} primary{% endif %}" data-cp-action="{{ id }}" disabled>{{ title }}</button>
+{%- endmacro %}
+{% macro link(href, title, note='') -%}
+<a class="cp-link" href="{{ href }}"><span>{{ title }}{% if note %}<small>{{ note }}</small>{% endif %}</span>{{ icon('arrow') }}</a>
+{%- endmacro %}
+{% macro field(key, initial='—') -%}
+<span data-cp-field="{{ key }}">{{ initial }}</span>
+{%- endmacro %}
+{% macro route() -%}
+<dl class="cp-route">
+  {% for label, key in [('Active voice','active'), ('Preferred voice','preferred'), ('Why this route','reason'), ('Speaker','speaker')] %}
+  <div><dt>{{ label }}</dt><dd>{{ field(key) }}</dd></div>
+  {% endfor %}
+</dl>
+{%- endmacro %}
+{% macro quiet() -%}
+<div class="cp-actions">{{ action('quiet', 'Quiet 30 min') }} {{ action('resume','End quiet') }}</div>
+<p class="cp-note">Critical alerts still come through. Quiet mode holds other notifications for later.</p>
+{%- endmacro %}
+
+<div class="cp">
+  <nav class="cp-nav" aria-label="Companion">
+    {% for key, name in [('home','Today'), ('activity','Activity'), ('routines','Routines')] %}
+    <a href="/companion{{ '' if key == 'home' else '/' ~ key }}"{% if section == key %} aria-current="page"{% endif %}>{{ name }}</a>
+    {% endfor %}
+    <span class="cp-date">{{ field('date','') }}</span>
+  </nav>
+  {% if section == 'home' %}
+  <section class="cp-hero">
+    <div class="cp-intro">
+      <div class="cp-signal"><i></i>{{ field('guardian','Checking Guardian') }}</div>
+      <h1>{{ field('state','Reachy') }}</h1>
+      <p class="cp-story">{{ field('story','Checking Reachy’s status…') }}</p>
+      <p class="cp-note">{{ field('summary','') }}</p>
+      <div class="cp-actions">
+        <a href="/companion/talk" class="btn primary">{{ icon('talk') }} Sound &amp; voice</a>
+        {{ action('quiet', 'Quiet 30 min') }}{{ action('resume','End quiet') }}
+      </div>
+    </div>
+    <figure class="cp-photo">
+      <img src="/static/mode-poses/active.jpg" alt="Reachy Mini with raised antennae" width="1024" height="1024">
+      <figcaption>Studio photo</figcaption>
+    </figure>
+  </section>
+  <nav class="cp-rooms" aria-label="Daily controls">
+    {% for key, title, description in rooms %}
+    <a href="/companion/{{ key }}">
+      <span class="cp-icons">{{ icon(key) }}{{ icon('arrow') }}</span>
+      <strong>{{ title }}</strong><small>{{ description }}</small>
+    </a>
+    {% endfor %}
+  </nav>
+  {{ route() }}
+  {% else %}
+  <header class="cp-title">
+    <h1>{{ section|capitalize }}</h1>
+    <div class="cp-signal"><i></i>{{ field('state','Checking…') }}</div>
+  </header>
+  {% if section in ('talk','watch','rest','direct') %}
+  <nav class="cp-switch" aria-label="Daily controls">
+    {% for key, title, description in rooms %}
+    <a href="/companion/{{ key }}"{% if section == key %} aria-current="page"{% endif %}>{{ icon(key) }}{{ title }}</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+  <div class="cp-grid">
+    {% if section == 'talk' %}
+    <section class="cp-box cp-tint">
+      <h2>Conversation</h2>
+      <p>{{ field('call','Checking call settings…') }}</p>
+      <div class="cp-actions">{{ action('call','Start call',true) }}{{ action('allow','Allow calls') }}{{ action('block','Disable calls') }}</div>
+      <p class="cp-note">Starting a call wakes Reachy and opens its microphone. Use Hang up to end a call.</p>
+      {{ link('/glance?mode=active&density=operate','Full conversation view','May show live video if enabled') }}
+    </section>
+    <section class="cp-box">
+      <h2>Speaker <span class="cp-value">{{ field('speaker') }}</span></h2>
+      <label class="cp-volume">New volume <output for="cp-level" id="cp-output">—</output>
+        <input id="cp-level" type="range" min="0" max="100" step="1" disabled>
+      </label>
+      <div class="cp-actions">{{ action('volume','Apply volume') }}</div>
+      <p class="cp-note">Raising the volume also clears the speaker mute.</p>
+    </section>
+    <section class="cp-box">
+      <h2>Voice &amp; character</h2>
+      <p>Current persona · {{ field('persona') }}</p>
+      {{ link('/workbench/studio/personas','Choose a persona') }}
+      {{ link('/workbench/studio/voices','Design a voice') }}
+      {{ link('/workbench/studio/audio','Animation sounds') }}
+    </section>
+    <section class="cp-box">
+      <h2>Wake words</h2>
+      <p>{{ field('armed') }}</p>
+      {{ link('/wake_words','Choose words and modes') }}
+      {{ link('/companion/rest','Manage listening and sleep') }}
+      {{ link('/workbench/operations/voice','Voice routing') }}
+    </section>
+    {% elif section == 'watch' %}
+    <section class="cp-box cp-tint">
+      <h2>Guard <span class="cp-value">{{ field('guard') }}</span></h2>
+      <p>{{ field('guardNote') }}</p>
+      <div class="cp-actions">{{ action('guard','Start Guard',true) }}{{ action('leave','Exit Guard',true) }}</div>
+      <p class="cp-note">Guard uses the camera and can move Reachy’s head and body.</p>
+    </section>
+    <section class="cp-box">
+      <h2>Camera &amp; captures</h2>
+      <p>This page leaves the video feed closed.</p>
+      {{ link('/glance?mode=guard&density=operate','Open Guard viewer','Patrol and tracking. May show live video if enabled.') }}
+      {{ link('/settings#guard-gallery-browser','Browse saved captures') }}
+    </section>
+    {% elif section == 'rest' %}
+    <section class="cp-box cp-tint">
+      <h2>Sleep</h2>
+      <p>{{ field('sleep') }}</p>
+      <div class="cp-actions">{{ action('sleep','Sleep now',true) }}{{ action('nap','Sleep for 30 min') }}{{ action('wake','Wake without a call') }}</div>
+      <p class="cp-note">A timed sleep locks wake words until the timer ends. Waking Reachy can move the robot.</p>
+    </section>
+    <section class="cp-box">
+      <h2>Listening</h2>
+      <p>{{ field('armed') }}</p>
+      <div class="cp-actions">{{ action('listen','Enable wake words') }}{{ action('pause','Pause wake words') }}</div>
+      {{ link('/wake_words','Edit wake words') }}
+      {{ link('/glance?mode=sleep&density=operate','Open wake model pad','May show live video if enabled') }}
+    </section>
+    {% elif section == 'direct' %}
+    <section class="cp-box cp-tint">
+      <h2>Body modes</h2>
+      <p>{{ field('motion') }}</p>
+      <div class="cp-actions">{{ action('statue','Statue') }}{{ action('animated','Animated') }}{{ action('rest','Motors off rest') }}</div>
+      <p class="cp-note">Statue waits for a wave or wake word. Animated enables idle movement, switches off animation sounds and sets the speaker to 0%.</p>
+    </section>
+    <section class="cp-box">
+      <h2>Creative controls</h2>
+      {{ link('/glance?mode=puppet&density=operate','Open Puppet','Manual controls and poses. May show live video if enabled.') }}
+      {{ link('/workbench/studio/expressions','Explore expressions') }}
+      {{ link('/workbench/studio/poses','Pose studio') }}
+      {{ link('/workbench/studio/personas','Personas') }}
+    </section>
+    {% elif section == 'activity' %}
+    <section class="cp-box">
+      <h2>Mode changes</h2>
+      <p class="cp-note">Recent modes, wake events and quiet hours</p>
+      <ol id="cp-history" class="cp-list"><li>Checking activity…</li></ol>
+      {{ link('/workbench/operations/events','Event details') }}
+    </section>
+    <section class="cp-box">
+      <h2>Expression diary</h2>
+      <p class="cp-note">Recent expressions and dances</p>
+      <ol id="cp-diary" class="cp-list"><li>Checking diary…</li></ol>
+      {{ link('/diary','Full activity diary') }}
+    </section>
+    {% endif %}
+    {% if section in ('rest','routines') %}
+    <section class="cp-box">
+      <h2>Notifications</h2>
+      <p>{{ field('quiet') }}</p>
+      {{ quiet() }}
+    </section>
+    <section class="cp-box{% if section == 'routines' %} cp-tint{% endif %}">
+      <h2>Night volume</h2>
+      <p>{{ field('schedule','Checking schedule…') }}</p>
+      {% if section == 'routines' %}
+      <form id="cp-schedule">
+        <fieldset disabled>
+          <label class="cp-check"><input name="enabled" type="checkbox"> Use night volume</label>
+          <div class="cp-pair">
+            <label>Start<input type="time" name="start" required></label>
+            <label>End<input type="time" name="end" required></label>
+            <label>Sunday end <small>(optional)</small><input type="time" name="sunday_end"></label>
+            <label>Volume (%)<input type="number" name="volume_pct" min="0" max="100" required></label>
+          </div>
+          <label class="cp-check"><input name="quiet_notifications" type="checkbox"> Hold routine notifications overnight</label>
+          <button class="btn primary" type="submit">Save schedule</button>
+        </fieldset>
+      </form>
+      <p class="cp-note">Times follow Reachy’s clock. Sunday can extend the overnight window.</p>
+      {% endif %}
+      {{ link('/schedule','Open calendar') }}
+      {% if section == 'rest' %}{{ link('/companion/routines','Edit night volume') }}{% endif %}
+    </section>
+    {% if section == 'routines' %}
+    <section class="cp-box">
+      <h2>Morning &amp; evening</h2>
+      <p>{{ field('armed') }}</p>
+      {{ link('/wake_words','Wake words and modes') }}
+      {{ link('/companion/rest','Sleep and listening') }}
+    </section>
+    {% endif %}
+    {% endif %}
+  </div>
+  {% if section == 'talk' %}{{ route() }}{% endif %}
+  {% endif %}
+</div>

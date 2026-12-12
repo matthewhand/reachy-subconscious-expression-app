@@ -1,0 +1,124 @@
+{% set tools = [
+  ('home', 'Overview', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'),
+  ('personas', 'Personas', 'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21a8 6 0 1 1 16 0'),
+  ('voices', 'Voices', 'M3 10v4m4-9v14m5-16v18m5-14v10m4-7v4'),
+  ('prompts', 'Prompts', 'M5 3h14v18H5z M9 8h6M9 12h6 M9 16h3'),
+  ('expressions', 'Expressions', 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M8 10v1m8-1v1m-8 4q4 4 8 0'),
+  ('poses', 'Poses', 'M4 8V4h4m8 0h4v4m0 8v4h-4m-8 0H4v-4 M9 8l7 4-7 4z'),
+  ('audio', 'Animation audio', 'M8 17V6l12-3v12 M8 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M20 15a3 3 0 1 1-6 0 3 3 0 1 1 6 0'),
+  ('intros', 'Intros', 'M10 4l2.5 6.5L19 13l-6.5 2.5L10 22l-2.5-6.5L1 13l6.5-2.5z M19 2v6m-3-3h6')
+] %}
+{% set base = '/workbench/studio' %}
+{% macro icon(path) -%}
+<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="{{ path }}"/></svg>
+{%- endmacro %}
+{% macro action(path, title) -%}
+<a class="st-link" href="{{ path }}">{{ title }} {{ icon('M5 12h14m-6-6 6 6-6 6') }}</a>
+{%- endmacro %}
+{% macro nav() %}
+  {% for id, title, path in tools %}
+    {% if id in ('personas', 'expressions') %}<span class="eyebrow">{{ 'Character' if id == 'personas' else 'Performance' }}</span>{% endif %}
+    <a href="{{ base }}{{ '/' ~ id if id != 'home' else '' }}" {% if section == id %}aria-current="page"{% endif %}>{{ icon(path) }} {{ title }}</a>
+  {% endfor %}
+{% endmacro %}
+<div class="studio">
+  <nav class="st-rail" aria-label="Studio">
+    <div class="st-wide">{{ nav() }}</div>
+    <details class="st-compact"><summary>Studio &nbsp;/&nbsp; {{ (tools | selectattr(0, 'equalto', section) | first)[1] }}</summary>{{ nav() }}</details>
+  </nav>
+  <div class="st-area">
+    {% if section == 'home' %}
+    <section class="st-hero">
+      <div>
+        <span class="eyebrow">Studio &nbsp; / &nbsp; Current persona</span>
+        <h1 id="st-name">Reachy</h1>
+        <p id="st-bio">Reading character settings…</p>
+        <div class="st-row">
+          <a class="btn primary" href="{{ base }}/personas">Choose persona</a>
+          <a class="btn" href="{{ base }}/voices">Edit voice</a>
+        </div>
+      </div>
+      <img id="st-portrait" width="1024" height="1024" src="/static/mode-poses/active.jpg" alt="Reachy Mini, active pose reference">
+    </section>
+    <div class="panel st-sheet">
+      <div class="st-row st-between"><h2>Default voice profile</h2>{{ action(base ~ '/voices', 'Edit profile') }}</div>
+      <dl id="st-profile"></dl>
+    </div>
+    <h2>Creative tools</h2>
+    <div class="st-tools">
+      {% for id, title, path in tools[3:] %}
+      <a class="panel" href="{{ base }}/{{ id }}">{{ icon(path) }}<strong>{{ title }}</strong>
+        <span class="muted">{{ {'prompts':'Write instructions', 'expressions':'Shortlist moves', 'poses':'Compare references', 'audio':'Inspect sound cues', 'intros':'Set opening gestures'}[id] }}</span></a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="st-heading">
+      <span class="eyebrow">Studio &nbsp; / &nbsp; {{ 'Character' if section in ('voices','personas','prompts') else 'Performance' }}</span>
+      <h1>{{ (tools | selectattr(0, 'equalto', section) | first)[1] }}</h1>
+      <p class="muted">{{ {
+        'personas':'Preview a character and their wake expression. Applying a persona also requests an announcement voice change.',
+        'voices':'Design the default voice profile. Mode and wake word overrides take priority.',
+        'prompts':'Compare the original instructions with your draft before saving changes to Reachy.',
+        'expressions':'Build a shortlist of dances and emotions in this browser. Nothing plays here.',
+        'poses':'Pick a reference for your Studio cover in this browser. Reachy stays still.',
+        'audio':'Check which animations have a soundtrack. Changing the selection filter affects future picks only.',
+        'intros':'Choose how Reachy gets your attention before reading a notification.'
+      }[section] }}</p>
+    </div>
+    {% if section == 'poses' %}
+      <section class="panel st-poses">
+        <img id="st-portrait" width="1024" height="1024" src="/static/mode-poses/active.jpg" alt="Reachy Mini, active pose reference">
+        <div>
+          <h2>Reference poses</h2>
+          <div class="st-shots">
+            {% for shot in ['active','guard','puppet','sleep'] %}
+            <button type="button" data-shot="{{ shot }}"><img alt="" width="1024" height="1024" src="/static/mode-poses/{{ shot }}.jpg">{{ shot | title }}</button>
+            {% endfor %}
+          </div>
+          <button type="button" class="btn primary" id="st-cover">Use as Studio cover</button>
+          <p id="st-cover-info" role="status"></p>
+          {{ action('/companion/direct', 'Open direct controls') }}
+        </div>
+      </section>
+    {% else %}
+      <div id="st-loading" aria-live="polite">Reading settings…</div>
+      <div id="st-editor" hidden>
+        {% if section == 'prompts' %}
+        <label>Instructions<select id="st-prompt"><option>Chat prompt</option><option>Express prompt</option></select></label>
+        {% endif %}
+        <div class="panel st-form">
+          <div id="st-fields"></div>
+          {% if section != 'expressions' %}
+          <div class="st-preview">
+            <strong id="st-preview-title">Draft preview</strong>
+            <p id="st-preview"></p>
+          </div>
+          <div class="st-row" id="st-actions">
+            <button type="button" class="btn primary" id="st-save">Save draft</button>
+            <button type="button" class="btn" id="st-discard">Discard</button>
+            <button type="button" class="btn" id="st-review">Review changes</button>
+          </div>
+          <div id="st-confirm" hidden>
+            <h2 tabindex="-1">Apply to Reachy?</h2>
+            <p id="st-changes"></p>
+            <div class="st-row">
+              <button type="button" class="btn" id="st-back">Keep editing</button>
+              <button type="button" class="btn primary" id="st-apply">Apply to Reachy</button>
+            </div>
+          </div>
+          <p class="muted" role="status" id="st-note"></p>
+          {% endif %}
+        </div>
+      </div>
+    {% endif %}
+    <div class="st-row">
+      {% if section == 'voices' %}{{ action('/voice', 'Voice engines') }} {{ action('/backends', 'Backend settings') }}
+      {% elif section == 'personas' %}{{ action('/personas', 'Full persona library') }}
+      {% elif section == 'prompts' %}{{ action('/prompts', 'Full prompt editor') }}
+      {% elif section == 'expressions' %}{{ action('/companion/direct', 'Open direct controls') }}
+      {% elif section == 'audio' %}{{ action('/animation_audio', 'Master sound and individual cues') }}
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+</div>

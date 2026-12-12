@@ -23,6 +23,7 @@ import time
 from fastapi import WebSocket, WebSocketDisconnect
 
 from .. import state_source as src
+from ..voice_route import voice_route
 
 
 def _joints_ws_interval_s() -> float:
@@ -73,7 +74,11 @@ def register(app) -> None:
         log.info("ws client connected")
         try:
             while True:
+                extra = {}
+                if ws.query_params.get("view") == "split":
+                    extra["voice_route"] = S._safe(voice_route)
                 await ws.send_json({
+                    **extra,
                     "ts": time.time(),
                     "signals": src.signals_snapshot(),
                     "current_milestone": _milestone_payload(src.current_milestone()),

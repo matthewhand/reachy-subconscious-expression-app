@@ -68,6 +68,11 @@
   {% if not demo_mode %}
   <div class="settings-start-here info-card" data-testid="settings-start-here"
        style="margin:0 0 14px">
+    <nav aria-label="Reachy apps" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+      <a class="btn" style="min-height:44px" href="/companion">Companion</a>
+      <a class="btn" style="min-height:44px" href="/workbench/studio">Studio</a>
+      <a class="btn" style="min-height:44px" href="/workbench/operations">Operations</a>
+    </nav>
     <strong style="font-size:13px">Start here</strong>
     <ol class="text-meta" style="margin:8px 0 0;padding-left:18px;line-height:1.45">
       <li><a :href="_url('/wake_words')" href="/wake_words">Wake words</a></li>

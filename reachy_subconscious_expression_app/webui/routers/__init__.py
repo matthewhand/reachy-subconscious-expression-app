@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from . import (
     home,
+    split,
     state,
     behaviours,
     ws,
@@ -61,6 +62,7 @@ def register_all(app) -> None:
     OpenAPI override remain in ``server.py`` and are wired there.
     """
     home.register(app)
+    split.register(app)
     state.register(app)
     behaviours.register(app)
     ws.register(app)

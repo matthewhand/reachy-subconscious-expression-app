@@ -1,0 +1,223 @@
+{% set ops_base = '/workbench/operations' %}
+{% set ops_pages = [
+  ('home', 'Overview', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'),
+  ('voice', 'Voice', 'M3 10v4m4-8v12m5-16v20m5-16v12m4-8v4'),
+  ('services', 'Services', 'M2 12h5l3-9 4 18 3-9h5'),
+  ('events', 'Events', 'M5 3v18M10 6h10M10 12h7M10 18h10'),
+  ('settings', 'Settings', 'M3 7h9m4 0h5M3 17h4m4 0h10M12 5h4v4h-4zM7 15h4v4H7z'),
+  ('tools', 'Tools & agents', 'M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4'),
+  ('security', 'Security', 'M12 2 4 5v6q0 7 8 11 8-4 8-11V5z M9 12l2 2 4-5'),
+  ('lab', 'Lab', 'M8 3h8M10 3v7L4 20q-.5 1 1 1h14q1.5 0 1-1L14 10V3M8 14h8')
+] %}
+{% macro ops_link(url, label, hint, tag='') -%}
+  {% if tag == 'Admin' and not is_admin %}
+  <div class="ops-link"><span><strong>{{ label }}</strong><span class="ops-note">Admin access required</span></span></div>
+  {% else %}
+  <a class="ops-link" href="{{ url }}">
+    <span><strong>{{ label }}</strong>{% if tag %} <small>{{ tag }}</small>{% endif %}
+      <span class="ops-note">{{ hint }}</span></span>
+    <span aria-hidden="true">→</span>
+  </a>
+  {% endif %}
+{%- endmacro %}
+{% macro ops_reading(key, label) -%}
+  <div><dt>{{ label }}</dt><dd data-reading="{{ key }}">Unknown</dd></div>
+{%- endmacro %}
+
+<div class="ops">
+  <div class="ops-heading">
+    <h1>Operations</h1>
+    <button id="ops-refresh" type="button" class="btn" aria-label="Refresh operations">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M20 10a8.2 8.2 0 1 0-1 7M20 4v6h-6"/>
+      </svg>
+      <span>Refresh</span>
+    </button>
+  </div>
+  <dl class="panel ops-strip" aria-label="Robot now">
+    {{ ops_reading('guardian', 'Guardian') }}
+    {{ ops_reading('wake', 'Wake words') }}
+    {{ ops_reading('quiet', 'Quiet mode') }}
+    {{ ops_reading('guard', 'Guard mode') }}
+  </dl>
+
+  <div class="ops-body">
+    <nav class="ops-rail panel" aria-label="Operations">
+      <h2 class="eyebrow">Workbench</h2>
+      {% for slug, title, path in ops_pages %}
+        <a href="{{ ops_base }}{% if slug != 'home' %}/{{ slug }}{% endif %}"{% if section == slug %} aria-current="page"{% endif %}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ path }}"/></svg>
+          {{ title }}
+        </a>
+      {% endfor %}
+      <a href="/workspace" class="ops-classic">Legacy workspace <span aria-hidden="true">↗</span></a>
+    </nav>
+    <label class="ops-picker">
+      <span class="visually-hidden">Operations section</span>
+      <select id="ops-section">
+        {% for slug, title, path in ops_pages %}
+          <option value="{{ ops_base }}{% if slug != 'home' %}/{{ slug }}{% endif %}"{% if slug == section %} selected{% endif %}>{{ title }}</option>
+        {% endfor %}
+        <option value="/workspace">Legacy workspace</option>
+      </select>
+    </label>
+
+    <div class="ops-content">
+      {% if section in ['home', 'events'] %}
+        <section class="panel ops-timeline">
+          <div class="ops-heading">
+            <h2>Event timeline</h2>
+            <select id="ops-window" aria-label="Time window">
+              <option value="120">Last 2 min</option>
+              <option value="900" selected>Last 15 min</option>
+              <option value="3600">Last hour</option>
+            </select>
+          </div>
+          <div class="ops-filters" role="group" aria-label="Filter events">
+            {% for filter in ['All', 'Voice', 'Modes', 'Motion', 'Alerts'] %}
+            <button type="button" data-filter="{{ filter }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ filter }}</button>
+            {% endfor %}
+          </div>
+          <div class="ops-note" id="ops-count" role="status">Reading recent events…</div>
+          <ol id="ops-list" aria-label="Events, newest first"></ol>
+          <button class="btn" type="button" id="ops-more" hidden>Show more</button>
+          <div class="ops-footer">
+            <span class="ops-note">Local time · Private text hidden</span>
+            <a href="/diary">Activity diary →</a>
+          </div>
+        </section>
+        {% if section == 'events' %}
+        <section class="panel">
+          <h2>More history</h2>
+          {{ ops_link('/signals', 'Signals', 'Inspect sensor activity and speech history') }}
+          {{ ops_link('/companion/activity', 'Companion activity', 'Review recent changes in operating mode') }}
+          {{ ops_link('/schedule', 'Schedule', 'Open the calendar for night volume and quiet hours') }}
+        </section>
+        {% endif %}
+      {% elif section == 'voice' %}
+        <section class="panel">
+          <h2>Voice diagnostics</h2>
+          <p class="ops-note" data-source="health">Reading health snapshot…</p>
+          <dl class="ops-stats">
+            {{ ops_reading('resyncs', 'Mic resyncs') }}
+            {{ ops_reading('dropped', 'Dropped speech') }}
+            {{ ops_reading('underruns', 'Speaker underruns') }}
+            {{ ops_reading('played', 'Reply played') }}
+          </dl>
+          <h3>Recent turns</h3>
+          <div id="ops-turns"></div>
+        </section>
+        <section class="panel">
+          <h2>Voice setup</h2>
+          {{ ops_link('/settings', 'Voice backend', 'Choose the preferred route and processing scope under Audio & voice') }}
+          {{ ops_link('/wake_words', 'Wake words', 'Review armed words and their actions') }}
+          {{ ops_link('/voice', 'Speech engines', 'Inspect synthesis engines and network voice settings') }}
+          {{ ops_link('/workbench/studio/voices', 'Voice studio', 'Find voice and persona controls') }}
+        </section>
+      {% elif section == 'services' %}
+        <section class="panel">
+          <h2>Robot health</h2>
+          <p class="ops-note" data-source="health">Reading health snapshot…</p>
+          <dl class="ops-stats">
+            {{ ops_reading('temp', 'CPU temperature') }}
+            {{ ops_reading('load', 'Load · 1 min') }}
+            {{ ops_reading('ram', 'Memory used') }}
+            {{ ops_reading('motors', 'Motor torque') }}
+          </dl>
+          {{ ops_link('/health/panel', 'Full health panel', 'Includes recent conversation text') }}
+        </section>
+        <section class="panel">
+          <h2>Last service attempts</h2>
+          <p class="ops-note">Recorded results only. Refreshing does not run probes.</p>
+          <dl class="ops-table" id="ops-attempts"></dl>
+          {{ ops_link('/status', 'Service status', 'Inspect individual endpoints and run checks manually') }}
+        </section>
+        <section class="panel">
+          <h2>Configured routes</h2>
+          <p class="ops-note">How each engine is configured. Connection status is shown separately.</p>
+          <dl class="ops-table" id="ops-engines"></dl>
+          {{ ops_link('/backends', 'Backends', 'Review model selection and providers') }}
+        </section>
+      {% elif section == 'settings' %}
+        <section class="panel">
+          <h2>Robot settings</h2>
+          {{ ops_link('/settings', 'Core settings', 'Audio, vision, behaviour, power, integrations and display') }}
+          {{ ops_link('/schedule', 'Schedule', 'Open the calendar for night volume and quiet hours') }}
+          {{ ops_link('/wake_words', 'Wake words', 'Manage the library and armed words') }}
+          {{ ops_link('/signals', 'Signals', 'Review sensor and speech history') }}
+          {{ ops_link('/integrations', 'Integrations', 'Configure home automation and notifications') }}
+        </section>
+        <section class="panel">
+          <h2>Voice & identity</h2>
+          {{ ops_link('/backends', 'Backends', 'Language models and providers') }}
+          {{ ops_link('/voice', 'Voice engines', 'Speech synthesis and network settings') }}
+          {{ ops_link('/personas', 'Personas', 'Manage identities and defaults') }}
+          {{ ops_link('/prompts', 'Prompts', 'Edit instructions and restore defaults') }}
+          {{ ops_link('/animation_audio', 'Animation audio', 'Set sound preferences for individual movements') }}
+        </section>
+        <section class="panel">
+          <h2>Advanced</h2>
+          {{ ops_link(ops_base ~ '/tools', 'Tools & agents', 'Skills, agents, MCP bridges and developer resources') }}
+          {{ ops_link(ops_base ~ '/security', 'Security', 'Credentials, processing scope and guard controls') }}
+          {{ ops_link(ops_base ~ '/lab', 'Lab', 'Explore experimental controls') }}
+          {{ ops_link('/workspace', 'Legacy workspace', 'Open the original multi-pane layout') }}
+          {{ ops_link('/glance', 'Classic dashboard', 'Operating modes and manual controls. Live video may appear.') }}
+          {{ ops_link('/express?density=operate', 'Express', 'Classic Puppet controls. Live video may appear.') }}
+        </section>
+      {% elif section == 'tools' %}
+        <section class="panel">
+          <h2>Tools & agents</h2>
+          {{ ops_link('/tools', 'Tools', 'Review tools available to each conversation thread') }}
+          {{ ops_link('/skills', 'Skills', 'Inspect loaded skills and loading errors') }}
+          {{ ops_link('/agents', 'Agents', 'Select and manage agent backends', 'Admin') }}
+          {{ ops_link('/mcp_bridges', 'MCP bridges', 'Manage tool filters and bridge permissions', 'Admin') }}
+          {{ ops_link('/integrations', 'Integrations', 'Review Home Assistant and messaging connections') }}
+        </section>
+        <section class="panel">
+          <h2>Developer resources</h2>
+          {{ ops_link('/docs', 'API explorer', 'Interactive documentation can issue live requests') }}
+          {{ ops_link('/redoc', 'API reference', 'Read endpoint definitions and response schemas') }}
+        </section>
+      {% elif section == 'security' %}
+        <section class="panel">
+          <h2>Security & access</h2>
+          <p class="ops-note">Admin pages check permissions when opened.</p>
+          {{ ops_link('/credentials', 'Credentials', 'Manage service credentials', 'Admin') }}
+          {{ ops_link('/settings', 'Processing scope', 'Review where speech and conversation can be processed') }}
+          {{ ops_link('/integrations', 'Integrations', 'Review connected services and permissions') }}
+          {{ ops_link('/mcp_bridges', 'MCP permissions', 'Control which external tools are available', 'Admin') }}
+          {{ ops_link('/companion/watch', 'Watch', 'Open guard controls and camera settings') }}
+        </section>
+      {% elif section == 'lab' %}
+        <section class="panel">
+          <h2>Lab</h2>
+          <p class="ops-note">Some experiments can change settings or move the robot.</p>
+          {{ ops_link('/lab', 'Experiment catalog', 'See feature status and available controls') }}
+          {{ ops_link('/lab/deck', 'Deck', 'Arrange control tiles for mode, volume and chat', 'Live controls') }}
+          {{ ops_link('/lab/rhythm', 'Rhythm', 'Explore a 24-hour schedule') }}
+          {{ ops_link('/lab/moodpad', 'Mood Pad', 'Preview expressions and trigger movements', 'Motion') }}
+          {{ ops_link('/lab/copilot', 'Copilot', 'Draft and apply settings changes', 'Live controls') }}
+        </section>
+      {% endif %}
+    </div>
+
+    <aside class="panel ops-inspector" aria-labelledby="ops-routing">
+      <h2 id="ops-routing">Voice routing</h2>
+      <dl class="ops-routes">
+        {{ ops_reading('preferred', 'Saved preference') }}
+        {{ ops_reading('active', 'Active route') }}
+      </dl>
+      <p class="ops-note" id="ops-reason">Waiting for route data.</p>
+      <dl class="ops-table">
+        {{ ops_reading('scope', 'Processing policy') }}
+        {{ ops_reading('latency', 'Reported latency') }}
+        {{ ops_reading('lock', 'Sleep lock') }}
+      </dl>
+      <div class="ops-footer">
+        <a href="{{ ops_base }}/{{ 'settings' if section == 'voice' else 'voice' }}">{{ 'Settings' if section == 'voice' else 'Diagnostics' }} →</a>
+        <a href="{{ '/status' if section == 'services' else ops_base ~ '/services' }}">{{ 'Status' if section == 'services' else 'Services' }} →</a>
+      </div>
+    </aside>
+  </div>
+</div>
