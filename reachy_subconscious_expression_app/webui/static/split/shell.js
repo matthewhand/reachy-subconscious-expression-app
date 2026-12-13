@@ -107,7 +107,8 @@
     const job = get('/state').then(data => {
       if (running && session === generation && before === revision) {
         if (data && current?.voice_route && inCall(current) &&
-            data.guardian?.online && data.guardian.state === current.guardian.state) {
+            data.guardian?.online && data.guardian.state === current.guardian.state &&
+            data.conscious?.session_id === current.conscious?.session_id) {
           data.voice_route = current.voice_route;
         }
         publish(data || {});
@@ -170,12 +171,13 @@
     }
   }
 
-  async function stop(button, path, label) {
+  async function stop(button, path, verb, label) {
     if (button.disabled) return;
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
     try {
-      await post(path);
+      const receipt = await post(path);
+      if (receipt.ok !== true || receipt.verb !== verb) throw Error('Unexpected stop receipt');
       notify(label + ' requested. Check Reachy for confirmation.');
       refresh();
     } catch {
@@ -186,8 +188,8 @@
     }
   }
   hangup.disabled = true;
-  hangup.addEventListener('click', () => stop(hangup, '/control/terminate_conversation', 'Hang-up'));
-  estop.addEventListener('click', () => stop(estop, '/control/terminate_motors', 'E-stop'));
+  hangup.addEventListener('click', () => stop(hangup, '/control/terminate_conversation', 'terminate_conv', 'Hang-up'));
+  estop.addEventListener('click', () => stop(estop, '/control/terminate_motors', 'kill_motors', 'E-stop'));
   window.Reachy = Object.freeze({
     section: document.body.dataset.section, get, post, json, refresh, notify,
     subscribe(render) {

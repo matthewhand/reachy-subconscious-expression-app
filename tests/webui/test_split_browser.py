@@ -120,6 +120,9 @@ class Session:
             return route.abort()
         if request.method != "GET":
             self.writes.append((request.method, path))
+            if path in (HANGUP, ESTOP):
+                verb = "terminate_conv" if path == HANGUP else "kill_motors"
+                return route.fulfill(json={"ok": True, "verb": verb})
             return route.fulfill(json={"ok": True})
         if path in PAGES:
             app, section = PAGES[path]
@@ -302,6 +305,8 @@ def test_touch_navigation_and_separate_stops(session):
     for selector, endpoint in [("#hangup", HANGUP), ("#estop", ESTOP)]:
         with page.expect_response(ORIGIN + endpoint):
             tap(page, selector)
+        label = "Hang-up" if endpoint == HANGUP else "E-stop"
+        pw.expect(page.locator("#notice")).to_contain_text(label + " requested")
     assert session.writes == [("POST", HANGUP), ("POST", ESTOP)]
 
 
@@ -400,4 +405,86 @@ def test_unconfirmed_stop_does_not_claim_success_or_retry(session, selector, end
     pw.expect(page.locator("#connection")).to_have_attribute("data-status", "offline")
     pw.expect(page.locator("#connection")).to_have_attribute("data-status", "online")
     assert requests == ["POST"]
+    assert not session.writes
+
+
+@pytest.mark.parametrize("selector,endpoint,reply", [
+    ("#estop", ESTOP, {"ok": True, "verb": "terminate_conv"}),
+    ("#hangup", HANGUP, {"ok": True, "verb": "kill_motors"}),
+    ("#hangup", HANGUP, {}),
+])
+def test_stop_requires_matching_receipt(session, selector, endpoint, reply):
+    session.open("/workbench/studio")
+    page = session.page
+    requests = []
+
+    def respond(route):
+        requests.append(route.request.method)
+        route.fulfill(json=reply)
+
+    page.route(ORIGIN + endpoint, respond)
+    page.locator(selector).press("Enter")
+    notice = page.locator("#notice")
+    pw.expect(notice).to_be_visible()
+    assert notice.get_attribute("data-kind") == "error"
+    assert "unconfirmed" in notice.inner_text().lower()
+    assert requests == ["POST"] and not session.writes
+
+
+@pytest.mark.parametrize("path,field,missing", [
+    ("/companion/talk", '[data-cp-field="active"]', "—"),
+    ("/workbench/operations/voice", '[data-reading="active"]', "Unknown"),
+])
+def test_refresh_never_borrows_previous_call_provider(session, path, field, missing):
+    session.open(path)
+    page = session.page
+    active = page.locator(field)
+    pw.expect(active).to_have_text("Haru")
+    page.evaluate("Reachy.refresh()")
+    assert active.inner_text() == "Haru"
+    session.state["conscious"]["session_id"] = "next-call"
+    page.evaluate("Reachy.refresh()")
+    assert active.inner_text() == missing
+    session.state["voice_route"]["active"] = "Pipecat"
+    session.push()
+    pw.expect(active).to_have_text("Pipecat")
+    assert not session.writes
+
+
+@pytest.mark.parametrize("session", [(360, 800), (1280, 720)], indirect=True)
+def test_real_root_keyboard_navigation(session, monkeypatch):
+    from fastapi.testclient import TestClient
+    from reachy_subconscious_expression_app.webui import server
+
+    monkeypatch.setenv("REACHY_WEBUI_HOME", "companion")
+    monkeypatch.setenv("REACHY_AUTH_MODE", "enforce")
+    monkeypatch.setenv("REACHY_TOKEN", "fixture-family")
+    client = TestClient(server.app, follow_redirects=False, client=("viewer.invalid", 40400))
+    page = session.page
+    # Resolve the actual redirect in-process. Browser interception does
+    # not cover a redirected request, so never forward a 307 to the network.
+    redirect = client.get("/")
+    assert redirect.status_code == 307 and redirect.headers["location"] == "/companion"
+    seen = []
+
+    def document(route):
+        path = urlsplit(route.request.url).path
+        seen.append(path)
+        response = client.get(path, headers={"Authorization": "Bearer fixture-family"})
+        assert response.status_code == 200
+        route.fulfill(body=response.content, content_type=response.headers["content-type"])
+
+    for path in APPS:
+        page.route(ORIGIN + path, document)
+    session.open(redirect.headers["location"])
+    assert seen == ["/companion"]
+    page.keyboard.press("Tab")
+    pw.expect(page.locator(".shell-skip")).to_be_focused()
+    page.keyboard.press("Enter")
+    pw.expect(page.locator("#main")).to_be_focused()
+    for target in ("/workbench/studio", "/workbench/operations", "/companion"):
+        page.locator(f'.shell-nav a[href="{target}"]').press("Enter")
+        page.wait_for_url(ORIGIN + target)
+        pw.expect(page.locator("#connection")).to_have_text("Online")
+        assert seen[-1] == target
     assert not session.writes
