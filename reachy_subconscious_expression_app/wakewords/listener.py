@@ -440,7 +440,7 @@ class WakeWordListener:
 
     def _loop(self) -> None:
         try:
-            import numpy as np
+            import numpy as np  # noqa: F401
             import sounddevice as sd
             # Use the library's own helper instead of MicroFrontend directly —
             # it handles 10ms-chunk buffering, samples_read accounting, AND the

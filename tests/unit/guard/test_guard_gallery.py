@@ -324,8 +324,10 @@ def test_concurrent_pin_and_annotate_do_not_lose_updates(tmp_path):
 
     ta = threading.Thread(target=annotator)
     tb = threading.Thread(target=pinner)
-    ta.start(); tb.start()
-    ta.join(15); tb.join(15)
+    ta.start()
+    tb.start()
+    ta.join(15)
+    tb.join(15)
     assert not errors, errors
     meta = json.loads((g.root / f"{eid}.json").read_text("utf-8"))
     assert meta.get("pinned") is True       # the pin was not clobbered

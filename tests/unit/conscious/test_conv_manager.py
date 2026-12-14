@@ -324,7 +324,7 @@ def test_conv_run_sanitizes_all_openai_env_forces_hf_and_token(monkeypatch):
 
     # capture pre values to re-apply after run for restore assert (prepare early
     # cleans; dotenv not re-polluting in seam, so post-run may be clean state)
-    pre_polluted = {k: os.environ.get(k) for k in list(os.environ) if (k.startswith("OPENAI_") or k in ("BACKEND_PROVIDER", "CONVERSATION_BACKEND")) and os.environ.get(k)}
+    _pre_polluted = {k: os.environ.get(k) for k in list(os.environ) if (k.startswith("OPENAI_") or k in ("BACKEND_PROVIDER", "CONVERSATION_BACKEND")) and os.environ.get(k)}
 
     runs = []
 
@@ -444,7 +444,7 @@ def test_conv_run_sanitizes_all_openai_env_forces_hf_and_token(monkeypatch):
                 # (this executes the stock code path under the prepared env).
                 try:
                     real_conv_run(args, robot=robot, app_stop_event=app_stop_event, **k)
-                except Exception as e:
+                except Exception:
                     # partial stock snapshot may lack some symbols; the execution
                     # of the body (including its handler import/selection) is what matters.
                     cap1["real_body_ran_with_exc"] = True
@@ -632,7 +632,7 @@ def test_managed_hf_conv_session_restores_on_setup_failure(monkeypatch):
     sys.modules["reachy_mini_conversation_app.config"].config = _t.SimpleNamespace()
     sys.modules["reachy_mini_conversation_app.openai_realtime"].OpenaiRealtimeHandler = object()
 
-    from reachy_subconscious_expression_app.conscious.conv_manager import ConvManager, managed_hf_conv_session
+    from reachy_subconscious_expression_app.conscious.conv_manager import ConvManager
 
     # Raise from *inside the _load_conv call itself* (not the returned run func)
     # so we hit the guarded load-except path that does explicit _restore before raise.

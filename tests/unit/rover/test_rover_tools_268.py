@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import sys
-import types
 
 import pytest
 
@@ -12,7 +10,6 @@ from reachy_subconscious_expression_app.rover import gate as G
 from reachy_subconscious_expression_app.rover import protocol as P
 from reachy_subconscious_expression_app.rover import tools as T
 
-from .conftest import FB_1001
 
 
 class FakeLink:
@@ -213,8 +210,8 @@ def test_armed_drive_forward_is_clamped_in_the_tool(box, link, gate):
     gate.arm(seconds=60, moves=1)
     out = call(box, "rover_drive", direction="forward", speed=9.0, duration_s=30)
     assert out["status"] == "moved"
-    (_, l, r, d), = link.motion_calls
-    assert l == r == P.MAX_SPEED_MPS
+    (_, left, r, d), = link.motion_calls
+    assert left == r == P.MAX_SPEED_MPS
     assert d == P.MAX_DURATION_S
     assert out["speed_mps"] == P.MAX_SPEED_MPS and out["duration_s"] == P.MAX_DURATION_S
 
@@ -224,15 +221,15 @@ def test_armed_drive_forward_is_clamped_in_the_tool(box, link, gate):
 def test_directions(box, link, gate, direction, sign_l, sign_r):
     gate.arm(seconds=60, moves=1)
     call(box, "rover_drive", direction=direction, speed=0.05, duration_s=0.5)
-    (_, l, r, d), = link.motion_calls
-    assert (l, r) == (sign_l * 0.05, sign_r * 0.05) and d == 0.5
+    (_, left, r, d), = link.motion_calls
+    assert (left, r) == (sign_l * 0.05, sign_r * 0.05) and d == 0.5
 
 
 def test_default_speed_and_duration_are_small(box, link, gate):
     gate.arm(seconds=60, moves=1)
     call(box, "rover_drive", direction="forward")
-    (_, l, r, d), = link.motion_calls
-    assert 0 < l <= 0.05 and d <= 0.5
+    (_, left, r, d), = link.motion_calls
+    assert 0 < left <= 0.05 and d <= 0.5
 
 
 @pytest.mark.parametrize("bad", [None, "", "up", "spin", "forward; T:401", 5, ["forward"]])
@@ -250,8 +247,8 @@ def test_negative_or_nonsense_speed_and_duration_are_sanitised(box, link, gate):
     assert out["status"] == "refused"
     out = call(box, "rover_drive", direction="forward", speed=-0.05, duration_s=0.3)
     assert out["status"] == "moved"
-    (_, l, r, _d), = link.motion_calls
-    assert l == r == 0.05 and l > 0  # sign comes from direction, never from speed
+    (_, left, r, _d), = link.motion_calls
+    assert left == r == 0.05 and left > 0  # sign comes from direction, never from speed
 
 
 def test_each_drive_spends_one_move_and_budget_runs_out(box, link, gate):
@@ -310,14 +307,10 @@ def test_exception_in_link_stops_and_disarms(box, link, gate):
 
 def test_cancelled_drive_stops_cancels_and_disarms(box, link, gate):
     gate.arm(seconds=60, moves=3)
-    gate_event = asyncio.Event
 
     async def scenario():
-        loop = asyncio.get_running_loop()
-        started = asyncio.Event()
-
-        def slow_drive(l, r, d, *, authorized=None):
-            link.calls.append(("drive", l, r, d))
+        def slow_drive(left, r, d, *, authorized=None):
+            link.calls.append(("drive", left, r, d))
             import time
             time.sleep(0.2)
             return {"ok": False, "error": "cancelled"}
@@ -341,10 +334,10 @@ def test_second_drive_while_one_is_running_is_refused(box, link, gate):
         import threading
         release = threading.Event()
 
-        def slow(l, r, d, *, authorized=None):
-            link.calls.append(("drive", l, r, d))
+        def slow(left, r, d, *, authorized=None):
+            link.calls.append(("drive", left, r, d))
             release.wait(2)
-            return {"ok": True, "speed_l": l, "speed_r": r, "duration_s": d}
+            return {"ok": True, "speed_l": left, "speed_r": r, "duration_s": d}
 
         link.drive = slow
         t1 = asyncio.create_task(box.tools["rover_drive"](None, direction="forward"))

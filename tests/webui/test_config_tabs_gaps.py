@@ -164,7 +164,7 @@ def test_probe_all_isolates_per_model_failures(client, with_token, monkeypatch):
             name="get_weather", arguments="{}"))],
     )
     first_id = llm_models.CURATED_MODELS[0].id
-    captured = {}
+    _captured = {}
 
     class _FlakyClient:
         def __init__(self, **kwargs):

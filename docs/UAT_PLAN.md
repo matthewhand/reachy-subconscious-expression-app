@@ -1,9 +1,7 @@
 # 100% UAT Plan — Documented vs Working
 
-**Last executed:** 2026-07-29 (honesty pass + UAT matrix recheck)  
-**Code tip:** see `git log` / `STATUS.md`  
 **Automated suite:** `tests/webui/test_uat_operator_matrix.py` (+ honesty suites under `tests/webui/test_glance_*`, `test_signals_*`)  
-**Screenshot iterate:** `docs/UI_SCREENSHOT_ITERATE_LATEST.md`
+**Viewport & touch checks:** `tests/webui/test_workspace_ui_68.py`, `tests/webui/test_workspace_phone_69.py` (standard in `AGENTS.md`)
 
 This is the operator acceptance plan for production. **100% UAT** means:
 every claimed operator capability is either (a) proven by automation, or

@@ -2,10 +2,8 @@
 """Read-only Git inventory for issue #227.
 
 Prints a branch / stash / worktree DAG register plus unique commits and a
-last-active-use approximation, WITHOUT mutating the repository. When run by the
-owner on the robot it captures the real SHAs that the reconciliation register
-(``docs/GIT_RECONCILIATION_REGISTER_227.md``) needs refreshed before any
-recovery action.
+last-active-use approximation, WITHOUT mutating the repository so operators
+can audit real SHAs before any recovery action.
 
 Only read-only git subcommands are ever invoked (rev-parse, for-each-ref,
 worktree list, stash list, log, status, ls-files, reflog, rev-list, cat-file).

@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
-import pytest
 
 from reachy_subconscious_expression_app.expression.primitives import Primitive, PrimitiveRegistry
 from reachy_subconscious_expression_app.core.schema import MotionDesire

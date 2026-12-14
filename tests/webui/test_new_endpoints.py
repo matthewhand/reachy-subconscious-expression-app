@@ -9,8 +9,6 @@ the OpenAPI critic fan-out:
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient

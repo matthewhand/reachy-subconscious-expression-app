@@ -759,7 +759,7 @@ def test_route_panorama_session_cache_separate_from_recent(client, gallery_dir):
 def test_route_sessions_list_newest_first(client, gallery_dir):
     g = GuardGallery()
     g.new_session(100.0)
-    g.save(FAKE_JPEG := jpeg(GREEN), ts=100.0, body_yaw=0.0)
+    g.save(jpeg(GREEN), ts=100.0, body_yaw=0.0)
     g.save(jpeg(GREEN), ts=101.0, body_yaw=0.3)
     s2 = g.new_session(200.0)
     g.save(jpeg(RED), ts=200.0, body_yaw=0.0)

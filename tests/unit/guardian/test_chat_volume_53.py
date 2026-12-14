@@ -7,10 +7,8 @@ import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import pytest
 
 from reachy_subconscious_expression_app.audio import volume as volume_mod
-from reachy_subconscious_expression_app.audio.volume import VolumeController
 
 
 class RecordingVol:

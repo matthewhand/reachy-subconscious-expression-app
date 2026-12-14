@@ -32,7 +32,7 @@ import os
 from dataclasses import dataclass
 from typing import Optional, Sequence
 
-from ..subconscious import sdk_limits
+from . import sdk_limits
 
 DEADBAND_ENV = "REACHY_MOTOR_DEADBAND_DEG"
 EMA_ALPHA_ENV = "REACHY_TRACK_EMA_ALPHA"

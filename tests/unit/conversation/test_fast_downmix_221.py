@@ -44,15 +44,15 @@ def spy(monkeypatch):
 def test_flag_is_off_by_default(monkeypatch, spy):
     monkeypatch.delenv(pc.FAST_DOWNMIX_ENV, raising=False)
     rng = np.random.default_rng(1)
-    l, r = (rng.integers(-32768, 32767, 960).astype(np.int16) for _ in range(2))
-    pc.remote_frame_to_mono_s16(_Frame(_packed(l, r), 2))
+    left, r = (rng.integers(-32768, 32767, 960).astype(np.int16) for _ in range(2))
+    pc.remote_frame_to_mono_s16(_Frame(_packed(left, r), 2))
     assert spy == []
 
 
 def test_flag_on_matches_reference_within_one_lsb(monkeypatch, spy):
     rng = np.random.default_rng(2)
-    l, r = (rng.integers(-32768, 32767, 960).astype(np.int16) for _ in range(2))
-    frame = _Frame(_packed(l, r), 2)
+    left, r = (rng.integers(-32768, 32767, 960).astype(np.int16) for _ in range(2))
+    frame = _Frame(_packed(left, r), 2)
     monkeypatch.delenv(pc.FAST_DOWNMIX_ENV, raising=False)
     ref = pc.remote_frame_to_mono_s16(frame)
     monkeypatch.setenv(pc.FAST_DOWNMIX_ENV, "1")

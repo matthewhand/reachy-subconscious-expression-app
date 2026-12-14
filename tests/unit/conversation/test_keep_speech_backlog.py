@@ -76,15 +76,15 @@ def _pc():
 def test_trim_keeps_all_speech_under_the_ceiling():
     pc = _pc()
     sp = _seg(LOUD, 5.0)
-    kept, q, l = pc.trim_backlog_keep_speech(sp, 12 * R)
-    assert (q, l) == (0, 0) and np.array_equal(kept, sp)
+    kept, q, dropped = pc.trim_backlog_keep_speech(sp, 12 * R)
+    assert (q, dropped) == (0, 0) and np.array_equal(kept, sp)
 
 
 def test_trim_drops_quiet_lead_but_keeps_guard_and_speech():
     pc = _pc()
     sp = _seg(LOUD, 1.0)
-    kept, q, l = pc.trim_backlog_keep_speech(np.concatenate([_seg(QUIET, 4.0), sp]), 12 * R)
-    assert l == 0 and q > 0
+    kept, q, dropped = pc.trim_backlog_keep_speech(np.concatenate([_seg(QUIET, 4.0), sp]), 12 * R)
+    assert dropped == 0 and q > 0
     assert np.count_nonzero(kept == LOUD) == sp.size
     guard = int(pc.MIC_PREROLL_S * R)
     assert kept.size >= sp.size + guard
@@ -93,8 +93,8 @@ def test_trim_drops_quiet_lead_but_keeps_guard_and_speech():
 def test_trim_shrinks_long_pause_between_words_without_touching_words():
     pc = _pc()
     a, b = _seg(LOUD, 1.0), _seg(LOUD + 1, 1.0)
-    kept, q, l = pc.trim_backlog_keep_speech(np.concatenate([a, _seg(QUIET, 3.0), b]), 12 * R)
-    assert l == 0 and q > 0
+    kept, q, dropped = pc.trim_backlog_keep_speech(np.concatenate([a, _seg(QUIET, 3.0), b]), 12 * R)
+    assert dropped == 0 and q > 0
     assert np.count_nonzero(kept == LOUD) == a.size
     assert np.count_nonzero(kept == LOUD + 1) == b.size
     first_b = int(np.flatnonzero(kept == LOUD + 1)[0])
@@ -104,15 +104,15 @@ def test_trim_shrinks_long_pause_between_words_without_touching_words():
 
 def test_quiet_only_backlog_shrinks_to_the_quiet_ceiling():
     pc = _pc()
-    kept, q, l = pc.trim_backlog_keep_speech(_seg(QUIET, 4.0), 12 * R)
-    assert l == 0 and kept.size <= pc.MIC_MAX_PENDING and q == 4 * R - kept.size
+    kept, q, dropped = pc.trim_backlog_keep_speech(_seg(QUIET, 4.0), 12 * R)
+    assert dropped == 0 and kept.size <= pc.MIC_MAX_PENDING and q == 4 * R - kept.size
 
 
 def test_absolute_ceiling_drops_oldest_speech_and_reports_it():
     pc = _pc()
     old, new = _seg(LOUD, 2.0), _seg(LOUD + 1, 4.0)
-    kept, q, l = pc.trim_backlog_keep_speech(np.concatenate([old, new]), 4 * R)
-    assert kept.size == 4 * R and l == 2 * R
+    kept, q, dropped = pc.trim_backlog_keep_speech(np.concatenate([old, new]), 4 * R)
+    assert kept.size == 4 * R and dropped == 2 * R
     assert np.array_equal(kept, new)
 
 

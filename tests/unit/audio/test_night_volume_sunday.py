@@ -58,8 +58,10 @@ def test_night_scheduler_uses_effective_sunday_end_for_saturday_notification_hol
 
 def test_sunday_override_validation_clear_and_unchanged_defaults():
     assert "sunday_end" not in nv.config()
-    with pytest.raises(ValueError): nv.set_config(sunday_end="25:00")
-    with pytest.raises(ValueError): nv.set_config(sunday_end="20:00", start="20:00")
+    with pytest.raises(ValueError):
+        nv.set_config(sunday_end="25:00")
+    with pytest.raises(ValueError):
+        nv.set_config(sunday_end="20:00", start="20:00")
     nv.set_config(start="20:00", end="08:00", sunday_end="09:00", volume_pct=1)
     assert nv.config()["sunday_end"] == "09:00"
     nv.set_config(sunday_end="")

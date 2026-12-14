@@ -10,7 +10,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from reachy_subconscious_expression_app.webui import server
-from reachy_subconscious_expression_app.webui import live_template_policy as policy
 from reachy_subconscious_expression_app.webui import live_page_contract as contract
 from reachy_subconscious_expression_app.webui import settings_registry as reg
 

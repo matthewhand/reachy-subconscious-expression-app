@@ -9,7 +9,6 @@ import sys
 import types
 
 import numpy as np
-import time
 
 import pytest
 

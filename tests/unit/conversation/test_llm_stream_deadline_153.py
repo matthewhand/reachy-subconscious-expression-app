@@ -20,7 +20,6 @@ import pytest
 
 from reachy_subconscious_expression_app.conscious import conv_mode_tool as cmt
 from reachy_subconscious_expression_app.conscious.conv_mode_tool import SetModeTool
-from reachy_subconscious_expression_app.core import live_contracts
 
 LP = "reachy_subconscious_expression_app.conversation.local_pipeline"
 

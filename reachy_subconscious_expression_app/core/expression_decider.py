@@ -14,12 +14,12 @@ import random
 import re
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..expression.primitives import PrimitiveRegistry, default_registry
-from ..expression.primitive_tags import TAGS  # noqa: F401 - triggers load
+if TYPE_CHECKING:
+    from ..expression.primitives import PrimitiveRegistry
 
 
 
@@ -244,7 +244,11 @@ def decide(
     if not chunk_text.strip():
         return ExpressionDecision(tier=Tier.NONE, reason="empty chunk")
 
-    registry = registry or default_registry()
+    if registry is None:
+        from ..expression.primitive_tags import TAGS as _TAGS  # noqa: F401 - triggers load
+        from ..expression.primitives import default_registry
+
+        registry = default_registry()
     config = config or DeciderConfig.from_env()
 
     # Determine category from emoji (priority) or text sentiment

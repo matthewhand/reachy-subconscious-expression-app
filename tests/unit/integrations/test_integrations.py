@@ -29,7 +29,6 @@ from fastapi.testclient import TestClient
 
 import reachy_subconscious_expression_app.core.credentials as creds
 import reachy_subconscious_expression_app.webui.server as server
-from reachy_subconscious_expression_app.integrations import dispatcher as disp_mod
 from reachy_subconscious_expression_app.integrations import registry, slack
 from reachy_subconscious_expression_app.integrations.base import Integration
 from reachy_subconscious_expression_app.integrations.dispatcher import (

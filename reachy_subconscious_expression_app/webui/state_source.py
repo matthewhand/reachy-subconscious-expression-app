@@ -10,7 +10,6 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
 
 
 HOME = Path.home()
@@ -410,9 +409,6 @@ def _signals_file() -> Path:
 
 # Back-compat alias: some callers may read ``state_source.SIGNALS_FILE``.
 # Prefer ``_signals_file()`` / announce_marker so env overrides apply.
-from reachy_subconscious_expression_app.core.announce_marker import (
-    DEFAULT_ANNOUNCE_MARKER as SIGNALS_FILE,
-)
 
 
 def _recency_weights(names: list[str]) -> list[float]:

@@ -13,7 +13,6 @@ import threading
 import time
 
 import pytest
-from pathlib import Path
 
 import reachy_subconscious_expression_app.guardian.orchestrator as _orch
 import reachy_subconscious_expression_app.core.live_contracts as live_contracts

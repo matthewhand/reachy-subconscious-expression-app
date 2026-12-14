@@ -106,12 +106,12 @@ def classify(pose) -> Optional[tuple[str, str]]:
     try:
         if pose is None or len(pose) < 2:
             return None
-        r, l = _fold(pose)
+        right, left = _fold(pose)
     except (TypeError, ValueError):
         return None
-    if not (math.isfinite(r) and math.isfinite(l)):
+    if not (math.isfinite(right) and math.isfinite(left)):
         return None
-    return _band(r), _band(l)
+    return _band(right), _band(left)
 
 
 def matches(present, target: Sequence[float]) -> bool:

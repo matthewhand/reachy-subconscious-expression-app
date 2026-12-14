@@ -37,7 +37,6 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
 
 
 log = logging.getLogger("credentials")

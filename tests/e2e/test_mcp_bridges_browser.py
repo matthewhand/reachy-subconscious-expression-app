@@ -49,7 +49,7 @@ def test_preloaded_servers_are_listed(live_server, page):
     page.goto(f"{live_server}/mcp_bridges")
     page.wait_for_selector("table.bridges")
     # 14 preloaded after M29.2 added home_assistant
-    rows = page.locator("table.bridges tbody tr").count()
+    _rows = page.locator("table.bridges tbody tr").count()
     # Each server occupies 2 rows (main + hidden edit panel), so we count by code cell
     code_cells = page.locator("table.bridges tbody td code").count()
     # 14 preloaded, plus maybe customs — at minimum 14

@@ -229,7 +229,7 @@ def corrupt_zip(tmp_path: Path) -> Path:
 @pytest.fixture
 def empty_tar(tmp_path: Path) -> Path:
     a = tmp_path / "empty.tar.gz"
-    with tarfile.open(a, "w:gz") as tf:
+    with tarfile.open(a, "w:gz") as _tf:
         pass
     return a
 
@@ -237,7 +237,7 @@ def empty_tar(tmp_path: Path) -> Path:
 @pytest.fixture
 def empty_zip(tmp_path: Path) -> Path:
     a = tmp_path / "empty.zip"
-    with zipfile.ZipFile(a, "w", zipfile.ZIP_STORED) as zf:
+    with zipfile.ZipFile(a, "w", zipfile.ZIP_STORED) as _zf:
         pass
     return a
 

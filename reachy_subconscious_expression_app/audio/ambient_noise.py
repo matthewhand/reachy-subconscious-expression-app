@@ -74,7 +74,7 @@ import threading
 import time
 from collections import deque
 from pathlib import Path
-from typing import Any, Iterable, Optional, Sequence
+from typing import Any, Optional, Sequence
 
 from ..core.ephemeral_paths import default_for, path_for
 from ..core.state_paths import persistent_path

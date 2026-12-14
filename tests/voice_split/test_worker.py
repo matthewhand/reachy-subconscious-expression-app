@@ -1,6 +1,5 @@
 """Subprocess fixture; all audio, detections and provider responses are synthetic."""
 import asyncio
-import contextlib
 import fcntl
 import json
 import os

@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-from .scripts import MILESTONE_SCRIPTS, script_for
+from .scripts import script_for
 
 
 HOME = Path.home()

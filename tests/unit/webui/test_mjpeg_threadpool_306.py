@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import time
 
-import pytest
 
 
 def test_iterate_in_threadpool_keeps_loop_responsive():

@@ -8,12 +8,8 @@ NO subprocess of full suite here. Full 0f evidence (incl atomic runs) is capture
 """
 from __future__ import annotations
 
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
 import reachy_subconscious_expression_app.webui.server as server_mod
 from reachy_subconscious_expression_app.webui import live_page_contract as contract

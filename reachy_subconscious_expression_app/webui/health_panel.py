@@ -8,7 +8,6 @@ few ``/proc`` + ``/sys`` reads. No LLM calls, no writes, no hosts or paths.
 """
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import threading

@@ -5,7 +5,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 
-from tests.webui.test_workspace_ui_68 import base_url, browser, mk  # noqa: E402
+from tests.webui.test_workspace_ui_68 import base_url, browser, mk  # noqa: E402, F401
 
 
 def test_glance_does_not_404_meshes_or_empty_capture(mk):

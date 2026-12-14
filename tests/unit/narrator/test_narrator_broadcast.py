@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import pytest
 
-from reachy_subconscious_expression_app.narrator import broadcast as b
 from reachy_subconscious_expression_app.narrator.broadcast import (
     APHORISMS_BY_MOOD,
     DEV_VOICES,

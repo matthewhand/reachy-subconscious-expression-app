@@ -141,9 +141,9 @@ def compute_consensus(yolo_labels, llm_labels) -> str:
     detector flagged) is likewise ``disputed``."""
     if llm_labels is None:
         return CONSENSUS_PRELIMINARY
-    y = {str(s).lower() for s in (yolo_labels or [])}
-    l = {str(s).lower() for s in (llm_labels or [])}
-    return CONSENSUS_VERIFIED if (y & l) else CONSENSUS_DISPUTED
+    yolo_set = {str(s).lower() for s in (yolo_labels or [])}
+    llm_set = {str(s).lower() for s in (llm_labels or [])}
+    return CONSENSUS_VERIFIED if (yolo_set & llm_set) else CONSENSUS_DISPUTED
 
 
 def has_detection(meta: dict) -> bool:

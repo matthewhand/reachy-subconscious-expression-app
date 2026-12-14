@@ -8,15 +8,11 @@
 #   race in #!/bin/bash dispatch). So setting +s on a .sh has no effect.
 #   See `man execve`, "Interpreter scripts" section.
 #
-# THREE WORKING ALTERNATIVES:
-#   1. The sudoers drop-in at bin/reachy-restart.sudoers — copy to
-#      /etc/sudoers.d/reachy-restart, chmod 0440, then run this script
-#      as the pollen user (it calls `sudo` internally, NOPASSWD).
-#   2. The C wrapper at bin/reachy-restart.c — compile + chown root
-#      + chmod 4755. Then `bin/reachy-restart` works directly without
-#      sudo.
-#   3. The polkit rule at bin/reachy-restart.polkit — drop in
-#      /etc/polkit-1/rules.d/ then run this script without sudo.
+# HOW TO RUN WITHOUT INTERACTIVE SUDO:
+#   1. Configure a narrow sudoers drop-in (/etc/sudoers.d/) allowing the service
+#      account to restart only `reachy-subconscious-body` and `reachy-subconscious-webui`.
+#   2. Or configure a polkit rule under /etc/polkit-1/rules.d/ scoping
+#      org.freedesktop.systemd1.manage-units for those two units.
 #
 # SAFETY:
 #   The subconscious-body restart cycles motors: graceful goto_sleep
@@ -48,4 +44,4 @@ for svc in "${SERVICES[@]}"; do
 done
 
 echo ""
-echo "Picked up commits — verify with: git -C /home/pollen/reachy-subconscious-expression-app log --oneline -5"
+echo "Picked up commits — verify with: git -C \"${HOME}/reachy-subconscious-expression-app\" log --oneline -5"

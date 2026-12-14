@@ -17,7 +17,7 @@ pytest.importorskip("playwright.sync_api")
 
 from reachy_subconscious_expression_app.guardian import statue_peek  # noqa: E402
 from tests.webui.test_workspace_ui_68 import (  # noqa: E402
-    _inside, _no_overflow, base_url, browser, mk,
+    _inside, _no_overflow, base_url, browser, mk,  # noqa: F401
 )
 
 VIEWPORTS = [

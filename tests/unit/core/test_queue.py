@@ -18,7 +18,6 @@ import multiprocessing as mp
 import threading
 import time
 from pathlib import Path
-from uuid import UUID
 
 import pytest
 

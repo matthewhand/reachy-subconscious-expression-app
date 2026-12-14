@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import math
 
-import pytest
 
 from reachy_subconscious_expression_app.behaviours.chat_tracking import (
     ChatTracker,

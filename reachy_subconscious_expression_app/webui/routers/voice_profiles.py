@@ -84,17 +84,15 @@ def register(app) -> None:
 
         # Validate level
         if level == "default":
-            target_key = None
+            pass
         elif level == "mode":
             if id not in MODES:
                 return JSONResponse({"ok": False,
                     "error": f"Unknown mode: {id}"}, status_code=400)
-            target_key = ("mode", id)
         elif level == "wake":
             if not mode_map.is_known_wake_model(id):
                 return JSONResponse({"ok": False,
                     "error": f"Unknown wake word: {id}"}, status_code=400)
-            target_key = ("wake", id)
         else:
             return JSONResponse({"ok": False,
                 "error": f"Unknown level: {level}"}, status_code=400)
@@ -140,17 +138,15 @@ def register(app) -> None:
         await require_tier("family")(request)
 
         if level == "default":
-            target_key = None
+            pass
         elif level == "mode":
             if id not in MODES:
                 return JSONResponse({"ok": False,
                     "error": f"Unknown mode: {id}"}, status_code=400)
-            target_key = ("mode", id)
         elif level == "wake":
             if not mode_map.is_known_wake_model(id):
                 return JSONResponse({"ok": False,
                     "error": f"Unknown wake word: {id}"}, status_code=400)
-            target_key = ("wake", id)
         else:
             return JSONResponse({"ok": False,
                 "error": f"Unknown level: {level}"}, status_code=400)

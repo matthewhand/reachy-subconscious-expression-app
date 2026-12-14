@@ -15,7 +15,6 @@ from reachy_subconscious_expression_app.guardian import voice_release as vr
 from reachy_subconscious_expression_app.subconscious.state_machine import State
 from tests.unit.guardian.test_noise_to_statue_63 import _guardian
 from tests.unit.guardian.test_sleep_lock import env  # noqa: F401
-from tests.unit.guardian.test_unlocked_boot_59 import _RestingSvc
 
 
 def _run(coro):

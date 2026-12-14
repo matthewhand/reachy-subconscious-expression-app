@@ -21,7 +21,6 @@ import os
 import socket
 import struct
 import threading
-import time
 from pathlib import Path
 
 log = logging.getLogger("rtsp_publisher")

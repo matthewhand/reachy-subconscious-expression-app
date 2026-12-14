@@ -7,7 +7,7 @@ antennas still (issue #77) while the head still nods a fraction of the clip.
 from __future__ import annotations
 
 import math
-from typing import Any, Optional
+from typing import Any
 
 import numpy as np
 

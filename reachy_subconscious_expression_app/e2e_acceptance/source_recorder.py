@@ -11,10 +11,9 @@ from dataclasses import dataclass
 import math
 from datetime import datetime
 
-from .harness import STAGES
 from .receipt_ledger import LedgerSnapshot, RecoveryReceiptJournal
 from .safety_contracts import (
-    RECOVERY_ACTIONS, RecoveryBaseline, StageDeadline, WatchdogWitness,
+    RecoveryBaseline, WatchdogWitness,
     mutation_gate, stage_deadline, validate_identity,
 )
 

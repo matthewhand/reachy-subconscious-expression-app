@@ -7,7 +7,6 @@ the index/argument contract with a stubbed Playwright.
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]

@@ -37,7 +37,7 @@ import sys
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable
 
 from . import pipecat_codec
 

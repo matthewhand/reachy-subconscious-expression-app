@@ -13,18 +13,19 @@ Conflicts=reachy-mini-conversation.service reachy-subconscious-guardian.service
 
 [Service]
 Type=simple
+# Default Reachy Mini OS user; adjust for custom deployments
 User=pollen
-WorkingDirectory=/home/pollen/reachy-subconscious-expression-app
+WorkingDirectory=%h/reachy-subconscious-expression-app
 Environment="REACHY_DESIRES_PATH=/tmp/reachy-desires.jsonl"
 # M16 fix: load credentials saved via WebUI (HF_TOKEN, etc.) into the
 # service env so in-process consumers see them. `-` makes this non-fatal
 # if the file is missing (e.g. fresh checkout).
-EnvironmentFile=-/home/pollen/reachy-boot/.env
+EnvironmentFile=-%h/.config/reachy-subconscious/.env
 # M22.6: max ALSA PCM at start so notification TTS is audible. Helper
 # always exits 0 (amixer may be absent on test boxes). Set
 # REACHY_TTS_VOLUME_OPTOUT=1 in this Environment= line to skip when
 # using headphones — see bin/maybe-max-pcm.sh.
-ExecStartPre=/home/pollen/reachy-subconscious-expression-app/bin/maybe-max-pcm.sh
+ExecStartPre=%h/reachy-subconscious-expression-app/bin/maybe-max-pcm.sh
 ExecStart=/bin/bash -lc 'source /venvs/apps_venv/bin/activate && python -m reachy_subconscious_expression_app.subconscious'
 Restart=on-failure
 RestartSec=5

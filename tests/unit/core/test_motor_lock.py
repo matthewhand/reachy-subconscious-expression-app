@@ -6,7 +6,6 @@ import json
 import multiprocessing as mp
 import os
 import time
-from pathlib import Path
 
 import pytest
 
@@ -90,7 +89,6 @@ def test_lock_ignores_own_stale_heartbeat():
 
 def _child_holds_lock(lock_path: str, heartbeat_path: str, ready_event, release_event):
     """Subprocess that acquires the lock and waits for signal."""
-    import json
     from pathlib import Path
     from reachy_subconscious_expression_app.core import motor_lock as ml
     ml.LOCK_FILE = Path(lock_path)
@@ -138,7 +136,6 @@ def test_status_reflects_held_lock():
 def test_lock_allows_when_fresh_heartbeat_pid_is_dead(monkeypatch):
     """L5 over-refuse regression: a heartbeat that is fresh (<5s old) but whose
     PID is gone (peer crashed) must not block a new acquire attempt."""
-    from reachy_subconscious_expression_app.core import motor_lock as ml
 
     # Write a heartbeat that APPEARS fresh (ts = now) but from a dead PID
     motor_lock.HEARTBEAT_FILE.parent.mkdir(parents=True, exist_ok=True)

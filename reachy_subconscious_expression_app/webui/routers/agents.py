@@ -31,7 +31,6 @@ def register(app) -> None:
             HERMES_URL_ENV, HERMES_KEY_ENV,
             HERMES_CORE_URL_ENV, HERMES_CORE_KEY_ENV,
             HERMES_SECONDARY_URL_ENV, HERMES_SECONDARY_KEY_ENV,
-            hermes_url,
         )
         from . import routing as routing_mod
         from reachy_subconscious_expression_app.core.credentials import DEFAULT_ENV_FILE

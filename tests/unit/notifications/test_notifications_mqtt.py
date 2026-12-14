@@ -5,7 +5,6 @@ config step (MQTT_HOST=<mqtt-host> etc.)."""
 from __future__ import annotations
 
 import json
-import threading
 import time
 
 import pytest
@@ -85,7 +84,7 @@ def factory():
 def test_construct_and_connect(factory):
     from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, holder = factory
-    q = MQTTNotificationQueue(client_factory=make)
+    _q = MQTTNotificationQueue(client_factory=make)
     assert holder["client"].connected is True
     # Subscribed to the pending topic glob
     assert any("pending/+" in t for t in holder["client"].subscriptions)
@@ -187,7 +186,7 @@ def test_username_password_passed_through(factory, monkeypatch):
     make, holder = factory
     monkeypatch.setenv("MQTT_USERNAME", "reachy")
     monkeypatch.setenv("MQTT_PASSWORD", "s3cret")
-    q = MQTTNotificationQueue(client_factory=make)
+    _q = MQTTNotificationQueue(client_factory=make)
     assert holder["client"]._username == "reachy"
     assert holder["client"]._password == "s3cret"
 
@@ -197,7 +196,7 @@ def test_custom_base_topic(factory, monkeypatch):
     make, holder = factory
     monkeypatch.setenv("MQTT_BASE_TOPIC", "house/robot/alerts")
     q = MQTTNotificationQueue(client_factory=make)
-    item = q.enqueue(NotificationRequest(message="hi"))
+    _item = q.enqueue(NotificationRequest(message="hi"))
     topic, *_ = holder["client"].published[-1]
     assert topic.startswith("house/robot/alerts/pending/")
 

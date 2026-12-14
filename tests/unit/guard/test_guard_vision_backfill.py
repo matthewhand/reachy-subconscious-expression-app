@@ -34,7 +34,6 @@ the orchestrator calls.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -100,7 +99,7 @@ def _save_preliminary(g, ts, *, labels=("person",)):
     """A detector-hit frame with NO LLM verdict yet -> consensus preliminary."""
     eid = _save(g, ts)
     g.annotate_consensus(
-        eid, yolo_detections=[{"label": l} for l in labels], llm_labels=None)
+        eid, yolo_detections=[{"label": lbl} for lbl in labels], llm_labels=None)
     return eid
 
 
@@ -115,7 +114,7 @@ def _save_verified(g, ts, *, labels=("person",)):
     """An already-LLM-verified frame (the deep pass agreed)."""
     eid = _save(g, ts)
     g.annotate_consensus(
-        eid, yolo_detections=[{"label": l} for l in labels],
+        eid, yolo_detections=[{"label": lbl} for lbl in labels],
         llm_labels=list(labels), llm_description="confirmed")
     return eid
 

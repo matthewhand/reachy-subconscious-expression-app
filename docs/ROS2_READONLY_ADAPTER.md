@@ -37,7 +37,7 @@ rclpy and sensor_msgs may set `REACHY_DAEMON_URL` to the daemon origin and expli
       --daemon-url "$REACHY_DAEMON_URL" --period-s 0.5
 
 No service files, autostart hooks, listeners, permission changes or ROS
-installations are added to this app. Ubuntu-Max did not have rclpy at
+installations are added to this app. The development workstation did not have rclpy at
 source-audit time, so a real ROS 2 publisher has **not been tested**.
 
 The bridge accepts only a private/loopback IP address, the explicit
@@ -70,13 +70,13 @@ inference is involved.
 
 ## Waveshare ownership boundary
 
-The private rover source at revision 2fc44ded430274d382e5a1bcb25fb8d8679c2ea3
+The companion rover firmware source at revision `2fc44ded`
 routes wheel commands through the app's motion dispatcher. Its
-[control-mode handoff](https://github.com/matthewhand/ugv_rpi_private/blob/2fc44ded430274d382e5a1bcb25fb8d8679c2ea3/app.py#L582)
+control-mode handoff (`app.py#L582`)
 selects either Flask-owned direct UART or the ROS-owned UART. Its
-[ROS motion path](https://github.com/matthewhand/ugv_rpi_private/blob/2fc44ded430274d382e5a1bcb25fb8d8679c2ea3/ros_motion.py#L381)
+ROS motion path (`ros_motion.py#L381`)
 publishes Twist on /cmd_vel by default. The
-[ESP32 bridge](https://github.com/matthewhand/ugv_rpi_private/blob/2fc44ded430274d382e5a1bcb25fb8d8679c2ea3/ros2/ugv_driver_min.py#L47)
+ESP32 bridge (`ros2/ugv_driver_min.py#L47`)
 consumes that topic for wheels and separately consumes /joint_states and
 /ugv/joint_states for the camera pan/tilt joints. Keep the Reachy publisher
 on /reachy_mini/joint_states and exclude remaps into rover command topics.

@@ -20,8 +20,6 @@ simulate-wake control).
 
 from __future__ import annotations
 
-from ..identity import personas
-
 # Temporary help-word binding — see module docstring. Change this one constant
 # (and re-arm the model) once a dedicated 'reachy help' ONNX is trained.
 HELP_WAKE_MODEL = "okay_computer"
@@ -82,6 +80,8 @@ def wake_mode_for(wake_id: str) -> str:
         return HA_ASSIST_MODE_LABEL
     if mode == getattr(mode_map, "MODE_IDLE", "idle"):
         return "idle (no conversation)"
+    from ..identity import personas
+
     try:
         p = personas.persona_for_wake(wake_id)
     except Exception:
@@ -124,6 +124,7 @@ def build_capability_announcement(
     mapping is skipped).
     """
     parts: list[str] = ["Reachy online."]
+    from ..identity import personas
 
     persona_lines: list[str] = []
     for wid in armed_models:

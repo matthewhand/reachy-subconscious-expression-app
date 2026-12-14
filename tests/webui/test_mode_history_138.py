@@ -10,9 +10,9 @@ from reachy_subconscious_expression_app.audio import night_volume
 from reachy_subconscious_expression_app.core import live_contracts, mode_history
 from reachy_subconscious_expression_app.subconscious.state_machine import State
 from reachy_subconscious_expression_app.webui import server
-from tests.unit.guardian.test_sleep_lock import _guardian, _join_fade, env
+from tests.unit.guardian.test_sleep_lock import _guardian, _join_fade, env  # noqa: F401
 from tests.webui.test_workspace_ui_68 import (
-    SHOTS, VIEWPORTS, _inside, _no_overflow, base_url, browser, mk,
+    SHOTS, VIEWPORTS, _inside, _no_overflow, base_url, browser, mk,  # noqa: F401
 )
 
 

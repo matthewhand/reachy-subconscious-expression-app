@@ -99,7 +99,7 @@ The following receipt applies to the December 3 artifact.
 
 SHA-256 `183aeca51e057c48375604a023c5c8d46fe65bb42ecf6288a1e39c4363a722fa`
 
-The wheel’s source is Reachy [`4ffb257b`](https://github.com/matthewhand/reachy-subconscious-expression-app/commit/4ffb257b4bb84242d9e68bb48a9636bbf03ff058), paired here with Pipecat [`63032d4b`](https://github.com/matthewhand/pipecat-lan-private/commit/63032d4b21629bf88d2fae37796fb3e2bbd781fc). The official SDK 1.8.4 checker installed, discovered and removed the wheel in an isolated off-robot environment. The x86 lifecycle harness used system PyGObject above the SDK’s declared range, so it does not establish ARM64 compatibility.
+The wheel’s source is Reachy [`4ffb257b`](https://github.com/matthewhand/reachy-subconscious-expression-app/commit/4ffb257b4bb84242d9e68bb48a9636bbf03ff058), paired here with the companion Pipecat service revision `63032d4b`. The official SDK 1.8.4 checker installed, discovered and removed the wheel in an isolated off-robot environment. The x86 lifecycle harness used system PyGObject above the SDK’s declared range, so it does not establish ARM64 compatibility.
 
 The earlier wheel lacks wake models. [Local model provisioning #344](https://github.com/matthewhand/reachy-subconscious-expression-app/pull/344) was added afterward.
 

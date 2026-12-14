@@ -50,7 +50,6 @@ import urllib.request
 from io import BytesIO
 from typing import Any
 
-from ..core import live_contracts
 from ..core.credentials import read_env_file
 from ..core.state_paths import persistent_path as _persistent_path
 from .base import Integration
@@ -135,7 +134,7 @@ def config() -> dict:
     detection_filter_mode = raw_mode if raw_mode in _DETECTION_FILTER_MODES else "off"
     raw_labels = f.get("detection_filter_labels") or []
     detection_filter_labels = (
-        [str(l).strip().lower() for l in raw_labels if str(l).strip()]
+        [str(lbl).strip().lower() for lbl in raw_labels if str(lbl).strip()]
         if isinstance(raw_labels, list) else []
     )
 
@@ -179,7 +178,7 @@ def set_config(*, enabled: bool | None = None, channel_id: str | None = None,
         d["detection_filter_mode"] = mode if mode in _DETECTION_FILTER_MODES else "off"
     if detection_filter_labels is not None:
         d["detection_filter_labels"] = [
-            str(l).strip().lower() for l in detection_filter_labels if str(l).strip()
+            str(lbl).strip().lower() for lbl in detection_filter_labels if str(lbl).strip()
         ]
     if slack_unprefixed is not None:
         mode = str(slack_unprefixed).strip().lower()
@@ -630,7 +629,7 @@ def _label_allowed(labels: list[str], mode: str,
     """
     if mode == "off" or not filter_labels:
         return True
-    normalised = {l.strip().lower() for l in labels}
+    normalised = {lbl.strip().lower() for lbl in labels}
     if mode == "whitelist":
         return bool(normalised & set(filter_labels))
     if mode == "blacklist":

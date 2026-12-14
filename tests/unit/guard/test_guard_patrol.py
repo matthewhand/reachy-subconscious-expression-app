@@ -683,7 +683,7 @@ def test_express_order_sequential_advances_cursor_within_one_controller():
     # Detection on every other frame so the controller leaves+re-enters tracking
     # (each lock-on plays one emotion). Simpler: drive _play_alert_emotion via
     # repeated _on_detection-style steps by re-seeding frames.
-    det = FakeDetection("person", 0.9)
+    _det = FakeDetection("person", 0.9)
     ctrl, rec = make_controller(express_order="sequential", alert_emotions=pool)
     # Call the lock-on path directly three times.
     for _ in range(3):

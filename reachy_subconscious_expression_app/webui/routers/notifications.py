@@ -77,7 +77,6 @@ def register(app) -> None:
     _FAMILY = S._FAMILY
     _ERR_400 = S._ERR_400
     _ERR_404 = S._ERR_404
-    ErrorResponse = S.ErrorResponse
     # Shared response-body builders — single definition lives in server.py
     # (server._state_quiet consumes _quiet_status_payload).
     _quiet_status_payload = S._quiet_status_payload
@@ -470,7 +469,6 @@ def register(app) -> None:
         duplicate-route collision."""
         import random
         import json as _json
-        from pathlib import Path
         from reachy_subconscious_expression_app.core.queue import DesiresQueue
         from reachy_subconscious_expression_app.core.schema import MotionDesire
         from reachy_subconscious_expression_app.tts.engines import PIPER_VOICES

@@ -7,7 +7,7 @@ import pytest
 from reachy_subconscious_expression_app.rover import link as L
 from reachy_subconscious_expression_app.rover import protocol as P
 
-from .conftest import FB_1001, FB_1002, FakeSerial
+from .conftest import FB_1001, FB_1002
 
 BY_ID = "/dev/serial/by-id/usb-1a86_USB_Single_Serial_575E003470-if00"
 

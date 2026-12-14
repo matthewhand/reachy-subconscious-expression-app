@@ -144,7 +144,6 @@ def drain_notifications_to_desires(
     motor pipeline itself (which serializes desires naturally).
     """
     from ..core.queue import DesiresQueue
-    from ..core.schema import MotionDesire, MotionDesireContext
 
     n = _pkg()
     notif_q = notif_queue if notif_queue is not None else n.default_queue()

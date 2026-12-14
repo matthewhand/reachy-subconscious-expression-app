@@ -6,7 +6,6 @@ that must be present (read-only, not config), and per-slug forbids.
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from typing import List, Dict
 
 # Discovered once via rg/grep over tests/webui/ for references to each slug route/template.

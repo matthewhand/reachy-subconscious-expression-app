@@ -8,7 +8,6 @@ No private IP literals; hosts are ``.local`` / ``localhost`` placeholders.
 from __future__ import annotations
 
 import importlib
-import json
 import sys
 
 import pytest

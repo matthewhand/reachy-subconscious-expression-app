@@ -5,11 +5,9 @@ from __future__ import annotations
 import asyncio
 import sys
 import types
-from pathlib import Path
 
 import pytest
 
-from reachy_subconscious_expression_app.conscious import conv_audio_tool
 from reachy_subconscious_expression_app.conscious.conv_audio_tool import (
     AUDIO_TOOL_NAME,
     AudioControlTool,

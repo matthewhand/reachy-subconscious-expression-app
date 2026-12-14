@@ -387,7 +387,8 @@ class ServiceTracker:
         power_info = {}
         try:
             st = power_mod.read_power_state()
-            if isinstance(st, dict): power_info = st
+            if isinstance(st, dict):
+                power_info = st
             det = power_mod.default_detector().detect()
             if det is not None:
                 power_info["source"] = det.value

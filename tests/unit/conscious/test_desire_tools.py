@@ -28,7 +28,6 @@ except ImportError:
         allow_module_level=True,
     )
 
-from reachy_subconscious_expression_app.core.queue import DesiresQueue
 from reachy_subconscious_expression_app.core.schema import MotionDesire
 
 
@@ -54,7 +53,7 @@ def _fake_deps():
 def _read_lines(path) -> list[dict]:
     if not path.exists():
         return []
-    return [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
 # ---- desire_intent ---------------------------------------------------------

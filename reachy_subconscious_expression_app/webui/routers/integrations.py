@@ -90,8 +90,8 @@ def register(app) -> None:
             from reachy_subconscious_expression_app.integrations import slack
             labels: list[str] | None = None
             if detection_filter_labels is not None:
-                labels = [l.strip() for l in detection_filter_labels.split(",")
-                          if l.strip()]
+                labels = [lbl.strip() for lbl in detection_filter_labels.split(",")
+                          if lbl.strip()]
             cfg = slack.set_config(
                 enabled=_to_bool(enabled),
                 channel_id=channel_id,

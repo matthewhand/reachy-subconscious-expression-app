@@ -7,9 +7,8 @@ import json
 import sys
 import types
 
-import pytest
 
-from reachy_subconscious_expression_app.behaviours import listening, sleep_lock
+from reachy_subconscious_expression_app.behaviours import listening
 from reachy_subconscious_expression_app.conscious import conv_settings_tool as cst
 from reachy_subconscious_expression_app.core import live_contracts, user_settings
 from reachy_subconscious_expression_app.subconscious import service as sub_service

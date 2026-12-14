@@ -217,7 +217,6 @@ def test_grab_populates_offsets_from_compute_using_patched_detector():
 def test_grab_only_person_has_face_false_and_persist_roundtrip(tmp_path, monkeypatch):
     """grab with only-person dets -> has_face=False, has_person=True; then _persist_from_res drives files with only yaw."""
     from unittest.mock import MagicMock, patch
-    from pathlib import Path as RealPath
     import json
     from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
     g = object.__new__(Guardian)
@@ -252,10 +251,8 @@ def test_grab_only_person_has_face_false_and_persist_roundtrip(tmp_path, monkeyp
 def test_real_tiered_post_merge_grab_has_face_and_persist_from_res_drives_route_data(tmp_path, monkeypatch):
     """Drive real TieredDetector (post _merge keep-face) via grab -> has_person+has_face -> _persist_from_res -> json flags; simulate route image_url gating + has_* for webui component."""
     from unittest.mock import MagicMock, patch
-    from pathlib import Path as RealPath
     import json
     from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
-    from reachy_subconscious_expression_app.guard import vision
     from reachy_subconscious_expression_app.guard.vision import TieredDetector, Detection
 
     g = object.__new__(Guardian)
@@ -315,10 +312,7 @@ def test_active_mode_loop_seen_branch_calls_persist_from_res(tmp_path, monkeypat
     import threading
     import time as real_time
     from unittest.mock import MagicMock, patch
-    from pathlib import Path as RealPath
-    import json
     from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
-    from reachy_subconscious_expression_app.behaviours import active_mode as am
 
     g = object.__new__(Guardian)
     fake_frame = MagicMock()

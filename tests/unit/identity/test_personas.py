@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
 
 from reachy_subconscious_expression_app.identity.personas import (
-    NAME_TO_PERSONA,
     PERSONAS,
-    WAKE_TO_PERSONA,
     default_persona,
     list_personas,
     persona_by_name,

@@ -42,7 +42,7 @@ def installed_wheel(tmp_path_factory):
     work = tmp_path_factory.mktemp("installed-wheel")
     source = work / "build-source"
     source.mkdir()
-    for name in ("pyproject.toml", "README.md"):
+    for name in ("pyproject.toml", "README.md", "LICENSE"):
         shutil.copy2(ROOT / name, source / name)
     shutil.copytree(
         ROOT / PACKAGE, source / PACKAGE,
@@ -123,6 +123,12 @@ else:
     if result[-1] == "SDK absent":
         pytest.skip("The consumer interpreter has no Reachy Mini SDK")
     assert result[-1] == "SDK class loaded"
+
+
+def test_installed_wheel_excludes_internal_tooling(installed_wheel):
+    target, _, _ = installed_wheel
+    assert not (target / PACKAGE / "scripts").exists()
+    assert not (target / PACKAGE / "e2e_acceptance").exists()
 
 
 # Run a new isolated interpreter outside both checkouts. Only the explicit

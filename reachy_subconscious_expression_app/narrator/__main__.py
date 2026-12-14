@@ -16,7 +16,6 @@ import os
 import signal
 import sys
 import time
-from pathlib import Path
 
 from ..core.ephemeral_paths import path_for
 from ..core.queue import DesiresQueue

@@ -16,7 +16,7 @@ backend is available, using the apps_venv interpreter for its installed deps:
 
   PYTHONPATH="$HOME/refs/reachy_mini_conversation_app/src" \
     /venvs/apps_venv/bin/python \
-    /home/pollen/reachy-subconscious-expression-app/bin/conv_motorless.py --no-camera
+    "$HOME/reachy-subconscious-expression-app/bin/conv_motorless.py" --no-camera
 
 The default backend is Hugging Face in "deployed" mode (Pollen-hosted realtime
 proxy), which uses the cached HF token at ~/.cache/huggingface/token -- no API

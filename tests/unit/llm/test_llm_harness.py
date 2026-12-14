@@ -291,7 +291,7 @@ def test_filter_empty_whitelist_drops_everything():
 @pytest.fixture
 def _patched_loader(monkeypatch):
     """Bypass the real Tool-subclass loader; return one fake tool."""
-    fake = SimpleNamespace(
+    _fake = SimpleNamespace(
         name="fake_profile_tool",
         description="d",
         parameters_schema={"type": "object", "properties": {}},

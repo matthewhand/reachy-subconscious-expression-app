@@ -1,5 +1,4 @@
 """Bounded, synthetic-only checks for proposed evidence-port contracts."""
-from dataclasses import replace
 
 import pytest
 

@@ -13,8 +13,6 @@ from pathlib import Path
 import pytest
 
 from reachy_subconscious_expression_app.identity.skills_registry import (
-    Skill,
-    SkillFrontmatter,
     SkillLoadError,
     SkillRegistry,
     parse_skill_file,

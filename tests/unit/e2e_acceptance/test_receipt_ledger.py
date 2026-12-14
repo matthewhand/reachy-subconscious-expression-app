@@ -477,10 +477,11 @@ def test_forged_over_budget_pass_rejected_even_with_recomputed_chain_hash(ledger
     record = json.loads(entries[-1])
     record["elapsed_s"] = 1000.0
     entry = {key: val for key, val in record.items() if key != "hash"}
-    canonical = lambda obj: json.dumps(
-        obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
-        allow_nan=False,
-    )
+    def canonical(obj):
+        return json.dumps(
+            obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+            allow_nan=False,
+        )
     record["hash"] = hashlib.sha256(canonical(entry).encode()).hexdigest()
     entries[-1] = canonical(record)
     ledger.path.write_text("\n".join(entries) + "\n")
@@ -552,10 +553,11 @@ def test_audit_rejects_overlapping_intents_with_correct_record_checksum(ledger):
     second = dict(first)
     second.update(seq=2, prev=first["hash"], run="synthetic-02")
     second.pop("hash")
-    canonical = lambda data: json.dumps(
-        data, sort_keys=True, separators=(",", ":"),
-        ensure_ascii=True, allow_nan=False,
-    ).encode("ascii")
+    def canonical(data):
+        return json.dumps(
+            data, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=True, allow_nan=False,
+        ).encode("ascii")
     second["hash"] = hashlib.sha256(canonical(second)).hexdigest()
     ledger.path.write_bytes(ledger.path.read_bytes() + canonical(second) + b"\n")
     with pytest.raises(ValueError):
@@ -575,10 +577,11 @@ def test_backdated_receipt_fails_audit_with_consistent_checksum(ledger):
     later = json.loads(rows[1])
     later["at"] = (WHEN - timedelta(seconds=1)).isoformat(timespec="microseconds")
     later.pop("hash")
-    canonical = lambda v: json.dumps(
-        v, sort_keys=True, separators=(",", ":"),
-        allow_nan=False, ensure_ascii=True,
-    ).encode("ascii")
+    def canonical(v):
+        return json.dumps(
+            v, sort_keys=True, separators=(",", ":"),
+            allow_nan=False, ensure_ascii=True,
+        ).encode("ascii")
     later["hash"] = hashlib.sha256(canonical(later)).hexdigest()
     rows[1] = canonical(later).decode("ascii")
     ledger.path.write_text("\n".join(rows) + "\n")
@@ -687,10 +690,11 @@ def test_audit_rejects_rehashed_stage_resumption_after_cleanup(ledger):
         "action": "02_silent_mute", "proof": PROOF1,
         "baseline": None, "status": "reported_pass", "elapsed_s": 1.0,
     }
-    encode = lambda value: json.dumps(
-        value, sort_keys=True, separators=(",", ":"),
-        ensure_ascii=True, allow_nan=False,
-    ).encode("ascii")
+    def encode(value):
+        return json.dumps(
+            value, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=True, allow_nan=False,
+        ).encode("ascii")
     forged["hash"] = hashlib.sha256(encode(forged)).hexdigest()
     with ledger.path.open("ab") as handle:
         handle.write(encode(forged) + b"\n")

@@ -456,7 +456,6 @@ def _hit_from_verdict(verdict, query: str, frame_w: int, frame_h: int) -> Locate
 def _parse_bbox_blob(raw: str) -> tuple[int, int, int, int] | None:
     if not raw:
         return None
-    import json
     import re
     # JSON object with bbox.
     try:

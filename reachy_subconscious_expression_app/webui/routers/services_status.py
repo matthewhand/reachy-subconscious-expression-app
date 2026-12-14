@@ -1,7 +1,6 @@
 """Connected services status page — displays last attempt status and time since."""
 from __future__ import annotations
 
-import asyncio
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse
 

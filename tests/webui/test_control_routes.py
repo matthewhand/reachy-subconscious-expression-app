@@ -387,7 +387,6 @@ def test_simulate_text_500s_on_inject_failure(client, monkeypatch):
     assert r.status_code == 500
 
 def test_camera_detections_empty_without_frame(client, monkeypatch, tmp_path):
-    from reachy_subconscious_expression_app.core import live_contracts as lc
     from reachy_subconscious_expression_app.webui.routers import control as ctl
     from reachy_subconscious_expression_app.guard import settings as gs
     from reachy_subconscious_expression_app.behaviours import camera_stream
