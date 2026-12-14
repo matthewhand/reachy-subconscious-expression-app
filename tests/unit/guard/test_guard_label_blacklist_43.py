@@ -122,7 +122,8 @@ def test_glance_shows_suppressed_labels():
 
 def test_detect_annotates_before_alert_filter():
     src = ORCH.read_text(encoding="utf-8")
-    m = re.search(r"def _detect\(frame\):(.*)\n        def _center_on_target", src, re.S)
+    patrol_src = (ORCH.parent / "guard_patrol.py").read_text(encoding="utf-8")
+    m = re.search(r"def _detect\(frame\):(.*)\n        def _center_on_target", patrol_src, re.S)
     assert m, "_detect missing"
     body = m.group(1)
     assert "_annotate_then_filter_detections" in body
