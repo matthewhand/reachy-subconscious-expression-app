@@ -1659,6 +1659,7 @@ def test_supervisor_reconciles_wedged_guard_patrol_exit(queue, lc_paths, monkeyp
     # retained, with engaged=True still published.
     g._guard_mode_active = False
     g._guard_motor_paused = True
+    g._guard_yaw_restore_pending = True
     patrol_keep = threading.Event()
     wedged = threading.Thread(target=patrol_keep.wait)
     wedged.start()
@@ -1709,6 +1710,7 @@ def test_supervisor_reconciles_wedged_guard_patrol_exit(queue, lc_paths, monkeyp
         assert g._guard_thread is None
         # Automatic body yaw was restored (the wedged thread's finally never ran).
         assert reachy.auto_body_yaw_calls and reachy.auto_body_yaw_calls[-1] is True
+        assert g._guard_yaw_restore_pending is False
     finally:
         g._stop.set()
         t.join(timeout=1.0)

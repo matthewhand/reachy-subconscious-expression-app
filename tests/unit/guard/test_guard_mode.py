@@ -698,12 +698,12 @@ def test_patrol_waits_while_subconscious_motor_busy_then_proceeds(
 
 
 def test_patrol_enter_barrier_is_bounded(queue, lc_paths, monkeypatch):
-    """M24/bug1 — the ENTER barrier is BOUNDED: a wedged subconscious write (the
-    busy flag never clears) must not stall the patrol forever. With a tiny cap
-    the patrol proceeds anyway and drives the motors."""
+    """M24/bug1 + #477 — serialized motor handoff: while the subconscious holds
+    ``_subconscious_motor_busy``, the patrol defers (never touches motors) and
+    still terminates promptly when guard exits."""
     monkeypatch.setenv("REACHY_GUARD_SETTLE_S", "0.01")
     monkeypatch.setenv("REACHY_GUARD_BASE_DELAY_S", "0.01")
-    monkeypatch.setenv("REACHY_GUARD_ENTER_MOTOR_WAIT_S", "0.2")
+    monkeypatch.setenv("REACHY_GUARD_ENTER_MOTOR_WAIT_S", "0.1")
     reachy = _FakeReachy()
     g = Guardian(state=StateMachine(initial=State.IDLE),
                  queue=queue, conscious=RecordingHook(), reachy=reachy)
@@ -718,11 +718,11 @@ def test_patrol_enter_barrier_is_bounded(queue, lc_paths, monkeypatch):
     t = threading.Thread(target=g._guard_patrol_loop, daemon=True)
     t.start()
     try:
-        # Despite the flag never clearing, the bounded wait elapses and the
-        # patrol proceeds (disables auto body yaw + pans).
-        assert _wait_for(lambda: reachy.auto_body_yaw_calls, timeout=3.0), (
-            "bounded ENTER barrier did not elapse — patrol stalled forever")
-        assert reachy.auto_body_yaw_calls[0] is False
+        # Across several barrier windows, the patrol must defer without touching motors.
+        time.sleep(0.5)
+        assert reachy.auto_body_yaw_calls == []
+        assert reachy.pans == []
+        assert t.is_alive()
     finally:
         g._guard_mode_active = False
         g._guard_stop.set()
@@ -938,15 +938,40 @@ def test_patrol_malformed_cadence_env_still_restores_auto_body_yaw(
     # Run the loop directly (synchronously) — it must return, not raise.
     g._guard_patrol_loop()
 
-    # Auto body yaw must be left RESTORED (True). Two acceptable shapes:
-    #  * the cadence raised BEFORE the disable -> the only call is the finally's
-    #    restore True (so last == True and no False ever happened), OR
-    #  * (defensive) a disable happened -> the finally still restored True last.
-    assert reachy.auto_body_yaw_calls, "finally never ran (no body-yaw restore)"
-    assert reachy.auto_body_yaw_calls[-1] is True, (
+    # Auto body yaw must never be left disabled: either _guard_cadence() raised
+    # before disabling (pending stays False, no SDK call needed), or a disable
+    # occurred and finally restored True last.
+    assert not reachy.auto_body_yaw_calls or reachy.auto_body_yaw_calls[-1] is True, (
         "malformed cadence env left automatic_body_yaw disabled")
+    assert g._guard_yaw_restore_pending is False
     # The patrol never panned (it aborted on the bad env before any sweep).
     assert reachy.pans == []
+
+
+def test_patrol_post_disable_error_restores_auto_body_yaw(
+        queue, lc_paths, monkeypatch):
+    """M24/bug8 + #477 — an exception raised after automatic_body_yaw is disabled
+    must restore it in the patrol finally block and clear the pending flag."""
+    monkeypatch.setenv("REACHY_GUARD_SETTLE_S", "0.01")
+    monkeypatch.setenv("REACHY_GUARD_BASE_DELAY_S", "0.01")
+    reachy = _FakeReachy()
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook(), reachy=reachy)
+    monkeypatch.setattr(_orch, "_get_guard_detector",
+                        lambda: _orch._NullDetector())
+    import reachy_subconscious_expression_app.guard.patrol as _patrol_mod
+
+    def _boom(*_a, **_kw):
+        raise RuntimeError("boom after disable")
+
+    monkeypatch.setattr(_patrol_mod, "build_sweep_plan", _boom)
+    g._guard_mode_active = True
+    g._guard_stop.clear()
+
+    g._guard_patrol_loop()
+
+    assert reachy.auto_body_yaw_calls == [False, True]
+    assert g._guard_yaw_restore_pending is False
 
 
 # ---- M24/bug9: patrol-spawn failure rolls the guard flags back -------------

@@ -3403,6 +3403,7 @@ class Guardian:
                 wake_origin=self._wake_origin,
                 person_absent_s=self.person_absent_s(),
                 statue=bool(getattr(self, "_statue", False)),
+                preserve_guard=False,
             )
         except Exception:
             log.debug("publish guard state failed (non-fatal)", exc_info=True)
@@ -4998,6 +4999,7 @@ class Guardian:
                         "motor writes are gated off by the cancel flag", timeout_s)
         else:
             self._look_at_cancel.clear()
+            self._look_at_busy = False
         # An SDK write already in progress can survive cancellation. The
         # writer releases its own pause in its finally block, after it returns.
 
