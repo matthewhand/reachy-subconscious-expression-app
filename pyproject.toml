@@ -8,8 +8,16 @@ version = "0.0.3"
 description = "Reachy Mini conversation app with split chat / body-control / guardian threads"
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "Apache-2.0" }
-authors = [{ name = "pollen" }]
+license = { file = "LICENSE" }
+authors = [{ name = "Matthew Hand" }]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 
 # We intentionally do NOT pin heavy deps here. The app installs into the
 # Reachy Mini shared apps venv which already has fastapi, jinja2,
@@ -55,6 +63,11 @@ webrtc = ["aiortc"]
 # pulls onnxruntime, numba, openai, pillow, resampy, soundfile, soxr —
 # too heavy for the Pi 5 robot env. See docs/LIVE_DIARIZE.md.
 
+[project.urls]
+Homepage = "https://github.com/matthewhand/reachy-subconscious-expression-app"
+Repository = "https://github.com/matthewhand/reachy-subconscious-expression-app"
+Issues = "https://github.com/matthewhand/reachy-subconscious-expression-app/issues"
+
 [project.scripts]
 reachy-subconscious-expression-webui = "reachy_subconscious_expression_app.webui.__main__:main"
 
@@ -71,6 +84,10 @@ reachy_subconscious_expression_app = "reachy_subconscious_expression_app.main:Re
 
 [tool.setuptools.packages.find]
 include = ["reachy_subconscious_expression_app*"]
+exclude = [
+    "reachy_subconscious_expression_app.scripts*",
+    "reachy_subconscious_expression_app.e2e_acceptance*",
+]
 
 [tool.setuptools.package-data]
 reachy_subconscious_expression_app = [
