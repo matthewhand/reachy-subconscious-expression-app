@@ -17,10 +17,16 @@ from reachy_subconscious_expression_app.tts import speech_text as st
 from reachy_subconscious_expression_app.tts.speech_target import SpeechTarget
 
 _REPO = Path(__file__).resolve().parents[3]
+_CONV_DIR = _REPO / "reachy_subconscious_expression_app" / "conversation"
 _LP = (
-    _REPO / "reachy_subconscious_expression_app" / "conversation"
-    / "local_pipeline.py"
-).read_text(encoding="utf-8")
+    (_CONV_DIR / "local_pipeline.py").read_text(encoding="utf-8")
+    + "\n"
+    + (_CONV_DIR / "llm_helpers.py").read_text(encoding="utf-8")
+    + "\n"
+    + (_CONV_DIR / "llm_streaming.py").read_text(encoding="utf-8")
+    + "\n"
+    + (_CONV_DIR / "tts_streaming.py").read_text(encoding="utf-8")
+)
 
 
 def _src(obj) -> str:
