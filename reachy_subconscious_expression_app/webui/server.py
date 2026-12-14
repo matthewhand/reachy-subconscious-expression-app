@@ -18,18 +18,13 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import time
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
-from starlette.middleware.base import BaseHTTPMiddleware
 
 if os.environ.get("REACHY_DEMO", "").strip().lower() in {"1", "true", "yes", "on"}:
     raise RuntimeError(
@@ -40,8 +35,7 @@ if os.environ.get("REACHY_DEMO", "").strip().lower() in {"1", "true", "yes", "on
 from ..core import live_contracts
 from ..core.ephemeral_paths import path_for
 from . import auth as _auth
-from . import rate_limit as _rl
-from . import state_source as src
+from . import state_source as src  # noqa: F401
 from .auth import require_tier
 
 # M49.6 — sensitivity-tier dependency lists used on each route decorator.

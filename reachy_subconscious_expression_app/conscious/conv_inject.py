@@ -54,7 +54,7 @@ import json
 import logging
 import threading
 from pathlib import Path
-from typing import Any, Iterable, Optional, Sequence, Tuple
+from typing import Any, Iterable, Optional, Tuple
 
 log = logging.getLogger("conscious.conv_inject")
 

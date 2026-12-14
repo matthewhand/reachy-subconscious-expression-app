@@ -19,8 +19,6 @@ import re
 import sys
 import time
 import wave
-from pathlib import Path
-from typing import Generator
 
 import httpx
 import numpy as np
@@ -234,7 +232,6 @@ def probe_e2e_turn(client: httpx.Client, user_audio_wav: bytes) -> dict:
 
     # Step 1: STT
     print("  [Stage 1] Sending user audio to Whisper STT...")
-    stt_t0 = time.perf_counter()
     stt_ok, user_transcript, stt_latency = probe_stt(client, user_audio_wav)
     trace["stt_ok"] = stt_ok
     trace["stt_latency_ms"] = stt_latency * 1000
@@ -315,7 +312,7 @@ def probe_e2e_turn(client: httpx.Client, user_audio_wav: bytes) -> dict:
         trace["first_sentence"] = first_sentence
 
         # Stage 3: Immediate Streaming TTS dispatch for first chunk!
-        print(f"  [Stage 3] Dispatching first sentence to Breeze TTS...")
+        print("  [Stage 3] Dispatching first sentence to Breeze TTS...")
         tts_t0 = time.perf_counter()
         with client.stream(
             "POST",
@@ -358,15 +355,15 @@ def print_latency_report(trace: dict):
     print("\n============================================================")
     print("               LOCAL PIPELINE LATENCY BENCHMARK             ")
     print("============================================================")
-    print(f"  1. Speech-to-Text (Whisper):")
+    print("  1. Speech-to-Text (Whisper):")
     print(f"     - Latency:                  {stt_lat:.1f} ms")
     print(f"  2. Large Language Model ({DEFAULT_LLM_MODEL}):")
     print(f"     - Time-To-First-Token:      {llm_ttft:.1f} ms")
     print(f"     - Total Generation Time:    {llm_tot:.1f} ms")
-    print(f"  3. Sentence Boundary Detection:")
+    print("  3. Sentence Boundary Detection:")
     print(f"     - Turn -> First Sentence:   {sent_ready:.1f} ms")
     print(f"     - First Sentence Text:      {first_sent!r}")
-    print(f"  4. Breeze TTS Audio Synthesis:")
+    print("  4. Breeze TTS Audio Synthesis:")
     print(f"     - Breeze TTS TTFB:          {tts_ttfb:.1f} ms")
     print(f"     - First Chunk Audio Size:   {tts_bytes} bytes")
     print("  ----------------------------------------------------------")

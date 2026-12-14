@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import random
 from dataclasses import dataclass
-from typing import Iterable, Literal
+from typing import Literal
 
 log = logging.getLogger("primitives")
 
@@ -100,7 +100,6 @@ def _load_emotions_from_hf_cache() -> dict[str, Primitive]:
     reachy-mini-emotions-library snapshots (same layout the SDK uses).
     """
     import json
-    from pathlib import Path
 
     try:
         from .animation_audio import _emotions_dataset_roots
@@ -337,7 +336,7 @@ class PrimitiveRegistry:
 
     def by_category(self, category: str) -> list[Primitive]:
         """All primitives tagged with the given mood-category (from primitive_tags)."""
-        from .primitive_tags import primitives_for, Category  # local import: optional
+        from .primitive_tags import primitives_for  # local import: optional
         names = primitives_for(category)  # type: ignore[arg-type]
         return [p for p in self.all().values() if p.name in names]
 

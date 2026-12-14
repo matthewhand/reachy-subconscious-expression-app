@@ -38,9 +38,12 @@ def _spell_id(mid: str) -> str:
              14:"fourteen",15:"fifteen",16:"sixteen",17:"seventeen",18:"eighteen",
              19:"nineteen",20:"twenty",30:"thirty"}
     def s(n: int) -> str:
-        if n in WORDS: return WORDS[n]
-        if 20 <= n < 30: return "twenty " + WORDS[n - 20]
-        if 30 <= n < 40: return "thirty " + WORDS[n - 30]
+        if n in WORDS:
+            return WORDS[n]
+        if 20 <= n < 30:
+            return "twenty " + WORDS[n - 20]
+        if 30 <= n < 40:
+            return "thirty " + WORDS[n - 30]
         return str(n)
     out = "M " + s(int(parts[0]))
     if len(parts) > 1:
@@ -127,7 +130,6 @@ def main() -> int:
     from reachy_subconscious_expression_app.narrator.broadcast import (
         NEWS_VOICES, DEV_VOICES, PHIL_VOICES, APHORISMS_BY_MOOD,
     )
-    from reachy_subconscious_expression_app.expression.primitive_tags import MoodAxes
     from reachy_subconscious_expression_app.expression.primitives import default_registry
 
     news_voice = random.choice(NEWS_VOICES)

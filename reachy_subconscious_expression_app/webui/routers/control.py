@@ -22,7 +22,6 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from pathlib import Path
 
 from fastapi import Form, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse

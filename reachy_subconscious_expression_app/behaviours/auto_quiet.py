@@ -39,7 +39,6 @@ import logging
 import os
 import threading
 import time
-from pathlib import Path
 from typing import Optional
 
 from ..core.ephemeral_paths import path_for

@@ -19,8 +19,6 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
-import time
-from pathlib import Path
 
 # `Request` must be importable from THIS module's globals: FastAPI resolves a
 # handler's `request: Request` annotation via the handler's __globals__ (this

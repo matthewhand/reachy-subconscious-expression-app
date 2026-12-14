@@ -1132,7 +1132,6 @@ def _execute_desire_body(
             return True
         return aplay_proc.poll() is not None
 
-    motion_failed = False
     stages_played = 0
     # Diary: actual sidecar SFX for the primary primitive (first matching stage).
     primary_sound_played: bool | None = None
@@ -1186,7 +1185,6 @@ def _execute_desire_body(
             from ..motion.playback import play_move as _play_move
             _play_move(reachy, move, sound=_sound)
         except Exception as e:
-            motion_failed = True
             log.exception(
                 "play_move failed for %s/%s (stage %d/%d): %s",
                 stage_kind, stage_name, stage_idx + 1, len(sequence), e,

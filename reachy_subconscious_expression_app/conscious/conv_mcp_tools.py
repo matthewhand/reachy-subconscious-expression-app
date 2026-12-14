@@ -80,7 +80,7 @@ import os
 import re
 import threading
 from contextlib import AsyncExitStack
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional
 
 log = logging.getLogger("conscious.conv_mcp")
 

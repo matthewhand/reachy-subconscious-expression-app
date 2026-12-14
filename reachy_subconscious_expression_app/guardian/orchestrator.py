@@ -12,21 +12,17 @@ from __future__ import annotations
 
 import logging
 import json
-import math
 import os
 import signal
-import subprocess
 import threading
-from contextlib import contextmanager
 import time
 import weakref
-from pathlib import Path
 from typing import Any, Callable
 
 from ..behaviours import idle_mode
 from .active_controller import ActiveModeActions, ActiveModeController
 from .idle_controller import IdleActions, IdleController
-from .wave_controller import INELIGIBLE, WaveActions, WaveToChatController
+from .wave_controller import INELIGIBLE, WaveActions, WaveToChatController  # noqa: F401
 from .wake_router import (
     ROUTE_GUARD,
     ROUTE_HA_ASSIST,
@@ -43,7 +39,6 @@ from ..core.capabilities import (
 from ..conscious.conv_activity import conversation_activity_age_s
 from ..identity.personas import (
     current_persona,
-    default_persona,
     on_persona_changed,
     persona_for_wake,
     set_current_persona,
@@ -55,14 +50,18 @@ from ..subconscious.state_machine import State, StateMachine
 from ..tts import wake_cache as _wake_cache
 from ..audio.volume import VolumeController
 from ..audio.sleep_amp import SleepAmp
-from ..behaviours import antenna_indicator, estop_latch, sleep_lock, timed_sleep
-from ..core import daemon_motors
+from ..behaviours import (  # noqa: F401
+    antenna_indicator,
+    estop_latch,
+    sleep_lock,
+    timed_sleep,
+)
+from ..core import daemon_motors  # noqa: F401
 from ..wakewords import armed_set as wake_armed_set
 from ..wakewords import gating as wake_gating
-from ..wakewords import registry as wakeword_registry
 from ..wakewords.listener import WakeWordListener
 from . import noise_wake as _noise_wake
-from . import voice_release as _voice_release
+from . import voice_release as _voice_release  # noqa: F401
 from ..wakewords.registry import DEFAULT_WAKE
 
 # How the robot last left SLEEPING. Exposed on /state as guardian.wake_origin.
@@ -3205,7 +3204,6 @@ class Guardian(
         # poll loop with a persistent SSE subscription per run on a dedicated
         # asyncio loop (like MCPHost's daemon thread). asyncio.run() per tick
         # is fine for now but spins up a fresh event loop every 15 s.
-        import asyncio
 
         POLL_S = 15.0
 

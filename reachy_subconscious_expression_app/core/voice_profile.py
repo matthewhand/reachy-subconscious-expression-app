@@ -17,8 +17,6 @@ from reachy_subconscious_expression_app.core.processing_scope import (
     model_destination,
 )
 from reachy_subconscious_expression_app.core.service_tracker import ServiceTracker
-from reachy_subconscious_expression_app.wakewords.mode_map import MODES
-from reachy_subconscious_expression_app.wakewords import mode_map
 
 log = logging.getLogger(__name__)
 
@@ -361,9 +359,9 @@ def resolve_profile(
     missing: dict[str, str] = {}
 
     options = get_options()
-    opt_ids = {field: {o.id for o in options.get(field, [])} for field in PROFILE_FIELDS}
+    opt_ids = {f_name: {o.id for o in options.get(f_name, [])} for f_name in PROFILE_FIELDS}
 
-    for field in PROFILE_FIELDS:
+    for f_name in PROFILE_FIELDS:
         # Precedence order
         val = ""
         src = "default"
@@ -373,20 +371,20 @@ def resolve_profile(
             (default_profile, "saved"),
             (env_profile, "env"),
         ]:
-            candidate = getattr(profile, field)
+            candidate = getattr(profile, f_name)
             if candidate:
                 val = candidate
                 src = label
                 break
 
         # Validate against current options
-        if val and val not in opt_ids.get(field, set()):
-            missing[field] = val
+        if val and val not in opt_ids.get(f_name, set()):
+            missing[f_name] = val
             val = ""
             src = "missing"
 
-        setattr(merged, field, val)
-        sources[field] = src
+        setattr(merged, f_name, val)
+        sources[f_name] = src
 
     # Fallback persona from current identity
     if not merged.persona:
@@ -397,29 +395,29 @@ def resolve_profile(
 
     # Egress classification
     egress = {}
-    for field in PROFILE_FIELDS:
-        value = getattr(merged, field)
+    for f_name in PROFILE_FIELDS:
+        value = getattr(merged, f_name)
         if not value:
-            egress[field] = "device"
+            egress[f_name] = "device"
             continue
         # Find the option to get egress
-        opt = next((o for o in options.get(field, []) if o.id == value), None)
+        opt = next((o for o in options.get(f_name, []) if o.id == value), None)
         if opt:
-            egress[field] = opt.egress
+            egress[f_name] = opt.egress
         else:
             # Fallback to model_destination
             dest = model_destination(value)
-            egress[field] = dest if dest in ("device", "lan", "cloud") else "device"
+            egress[f_name] = dest if dest in ("device", "lan", "cloud") else "device"
 
     # Health from options
     health = {}
-    for field in PROFILE_FIELDS:
-        value = getattr(merged, field)
+    for f_name in PROFILE_FIELDS:
+        value = getattr(merged, f_name)
         if not value:
-            health[field] = "ok"
+            health[f_name] = "ok"
             continue
-        opt = next((o for o in options.get(field, []) if o.id == value), None)
-        health[field] = opt.health if opt else "unknown"
+        opt = next((o for o in options.get(f_name, []) if o.id == value), None)
+        health[f_name] = opt.health if opt else "unknown"
 
     # Compute worst_egress
     egress_order = {"device": 0, "lan": 1, "cloud": 2}

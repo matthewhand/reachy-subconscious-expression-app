@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
-from .ease import MIN_INITIAL_GOTO_S, clamp_goto_duration
+from .ease import clamp_goto_duration
 from .scale import rest_from_reachy, scale_head, scale_scalar, scale_vec
 
 log = logging.getLogger("motion.playback")

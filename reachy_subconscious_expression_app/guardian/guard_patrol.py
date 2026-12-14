@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import json
 import math
-from contextlib import contextmanager
-from pathlib import Path
 from typing import Any, Callable  # noqa: F401
 
 from ..core.schema import MotionDesire
@@ -1715,7 +1712,9 @@ class _GuardPatrolMixin:
             return
         if synth_fn is None:
             _engine_id, eng = get_engine("piper")
-            synth_fn = lambda text, vid, _e=eng: _e.synthesize_to_wav(text, voice=vid)
+
+            def synth_fn(text, vid, _e=eng):
+                return _e.synthesize_to_wav(text, voice=vid)
         phrases = gcache.cached_alert_phrases()
         gcache.ensure_cached(phrases, voice, synth_fn=synth_fn)
         self._last_guard_alert_fp = gcache.fingerprint(phrases, voice)

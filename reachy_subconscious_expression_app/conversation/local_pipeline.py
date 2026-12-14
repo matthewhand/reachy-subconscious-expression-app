@@ -23,7 +23,6 @@ import io
 import json
 import logging
 import os
-import re
 import time
 import wave
 from typing import Any, Callable, Optional
@@ -31,7 +30,6 @@ from typing import Any, Callable, Optional
 from fastrtc import AdditionalOutputs
 import httpx
 import numpy as np
-from numpy.typing import NDArray
 
 from reachy_mini_conversation_app.conversation_handler import (
     AudioFrame,

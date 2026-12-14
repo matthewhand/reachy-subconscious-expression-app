@@ -53,7 +53,7 @@ def main() -> int:
         print(str(e), file=sys.stderr)
         print("", file=sys.stderr)
         print(f"  Fix: export {TOKEN_ENV}=<your-shared-secret>", file=sys.stderr)
-        print(f"  Or:  --host 127.0.0.1 (loopback-only)", file=sys.stderr)
+        print("  Or:  --host 127.0.0.1 (loopback-only)", file=sys.stderr)
         print(f"  Or:  {MODE_ENV}=warn  (log-but-allow; for migration only)",
               file=sys.stderr)
         print("=" * 70, file=sys.stderr)

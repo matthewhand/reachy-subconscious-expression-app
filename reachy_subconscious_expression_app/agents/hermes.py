@@ -16,7 +16,7 @@ import os
 import time
 from typing import AsyncIterator
 
-from . import Agent, AgentEvent, AgentRunHandle, TERMINAL_EVENT_TYPES
+from . import AgentEvent, AgentRunHandle
 
 
 log = logging.getLogger("agents.hermes")

@@ -652,7 +652,6 @@ class ConvManager:
 
     def run(self) -> None:
         """Blocking: drive the conv loop until ``stop_event`` is set."""
-        import os
         # Compatibility shim for stock conv code / reachy_mini that import from
         # huggingface_hub.errors.LocalEntryNotFoundError (name moved in newer hf_hub).
         try:
@@ -663,7 +662,8 @@ class ConvManager:
                 import huggingface_hub.errors as _hfe
                 _hfe.LocalEntryNotFoundError = _Local
             except Exception:
-                class LocalEntryNotFoundError(Exception): pass
+                class LocalEntryNotFoundError(Exception):
+                    pass
                 import huggingface_hub.errors as _hfe
                 _hfe.LocalEntryNotFoundError = LocalEntryNotFoundError
 
