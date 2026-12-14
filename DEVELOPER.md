@@ -5,10 +5,10 @@ references. Confirm the target checkout before making a deployment.
 
 ## Repo layout (high level)
 - `reachy_subconscious_expression_app/` — core package:
-  - `guardian/` (`orchestrator.py` facade + `guard_patrol.py`, `wave_tracking.py`, `verb_look_at.py`, `sleep_noise.py`, `voice_process.py`)
-  - `conversation/` (`local_pipeline.py`, `turn_latency.py`, `local_connection.py`, `pipecat_client.py`, `haru_client.py`, `voice_worker.py`)
+  - `guardian/` (`orchestrator.py` facade + `guard_patrol.py`, `wave_tracking.py`, `verb_look_at.py`, `sleep_noise.py`, `subconscious_supervisor.py`, `conscious_hook.py`, `voice_process.py`)
+  - `conversation/` (`local_pipeline.py` facade + `llm_helpers.py`, `stt_client.py`, `llm_streaming.py`, `tts_streaming.py`, `turn_latency.py`, `local_connection.py`, `pipecat_client.py`, `haru_client.py`, `voice_worker.py`)
   - `webui/` (`server.py`, `schemas.py`, `middleware.py`, `routers/`, `templates/`, `static/`)
-  - `subconscious/`, `conscious/`, `guard/`, `rover/`, `core/`, `behaviours/`, `expression/`, `tts/`, `wakewords/`, `audio/`, `integrations/`, `notifications/`, `agents/`, `mcp_server/`, `ros2/`
+  - `core/` (pure bottom-layer contracts: `sdk_limits.py`, `conscious_hook.py`, `motor_lock.py`, `queue.py`, `live_contracts.py`, `processing_scope.py`), plus `subconscious/`, `conscious/`, `guard/`, `rover/` (`charge_session.py`, `link.py`), `behaviours/`, `expression/`, `tts/`, `wakewords/`, `audio/`, `integrations/`, `notifications/`, `agents/`, `mcp_server/`, `ros2/`
 - `docs/` — architecture guide, operational modes, state machine, ephemeral paths, voice unification, UI/UX report, UAT
 - `tests/` — unit, voice_split, and WebUI/Playwright checks (`tests/conftest.py` isolates temporary state)
 - `systemd/` and `deploy/` — systemd service examples for guardian, webui, and optional on-device LLM

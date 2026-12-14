@@ -51,11 +51,13 @@ from ..tts.speech_text import (  # noqa: F401
 from ..wakewords import pipeline_map  # noqa: F401
 
 
-try:
-    from reachy_subconscious_expression_app.conscious.conv_activity import mark_conversation_activity
-except Exception:
-    def mark_conversation_activity() -> None:
-        pass
+def mark_conversation_activity() -> None:
+    """Best-effort conversation activity stamp without module-load coupling to conscious."""
+    try:
+        from ..conscious.conv_activity import mark_conversation_activity as _mark
+    except Exception:
+        return
+    _mark()
 
 try:
     import webrtcvad

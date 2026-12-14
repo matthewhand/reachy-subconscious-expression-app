@@ -5,9 +5,10 @@ All notable changes to `reachy-subconscious-expression-app` are recorded here.
 ## Unreleased
 
 - **Macro Architecture & Publication Hygiene (#486):**
-  - Decomposed `guardian/orchestrator.py` into focused mixins (`guard_patrol.py`, `wave_tracking.py`, `verb_look_at.py`, `sleep_noise.py`), extracted `conversation/turn_latency.py` and `local_connection.py` from `local_pipeline.py`, and extracted `webui/schemas.py` and `webui/middleware.py` from `server.py`.
+  - Decomposed `guardian/orchestrator.py` into focused mixins (`guard_patrol.py`, `wave_tracking.py`, `verb_look_at.py`, `sleep_noise.py`, `subconscious_supervisor.py`), extracted `llm_helpers.py`, `stt_client.py`, `llm_streaming.py`, `tts_streaming.py`, `turn_latency.py`, and `local_connection.py` from `conversation/local_pipeline.py`, and extracted `webui/schemas.py` and `webui/middleware.py` from `server.py` (with FastAPI `lifespan` startup handling).
+  - Eliminated all module-level subpackage import N-cycles (`core/sdk_limits.py`, `core/conscious_hook.py`, `rover/charge_session.py`) enforced by `tests/unit/core/test_architecture_dag.py`.
   - Added root `LICENSE` (Apache-2.0), `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `.github/` issue/PR templates, and `docs/ARCHITECTURE.md`.
-  - Excluded internal `scripts` and `e2e_acceptance` tooling from the distributed wheel and tightened Ruff + privacy/hygiene gates in CI.
+  - Excluded internal `scripts` and `e2e_acceptance` tooling from the distributed wheel and enforced tightened Ruff (`F, E7, E9` across production, scripts, bin, and `tests/`), privacy/hygiene, and strict pytest collection gates in CI.
 - **Guardian & Motor-Handoff Hardening (#484 / #485):**
   - Fixed `Guardian._publish_guard_state(False)` to pass `preserve_guard=False` so guard disengage/rollback/reconcile/e-stop clears `guard_mode_engaged` on disk.
   - Cleared `_look_at_busy` in `Guardian._cancel_look_at` only when the joined look-at thread has exited (`not t.is_alive()`).

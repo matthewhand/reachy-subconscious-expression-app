@@ -15,7 +15,7 @@ states/transitions). The data model below is code, not prose — see
   `_subconscious_motor_busy`), `motor_lock.py` (single-owner lock)
 - Subconscious motor loop: `subconscious/service.py`,
   `subconscious/motion_executor.py`
-- Guard patrol: `guardian/orchestrator.py` (`_guard_patrol_loop`)
+- Guard patrol: `guardian/guard_patrol.py` (`_guard_patrol_loop`, mixed into `Guardian`)
 
 ---
 
