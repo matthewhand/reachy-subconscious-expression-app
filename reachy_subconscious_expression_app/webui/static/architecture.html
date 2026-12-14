@@ -546,7 +546,7 @@
         <rect x="1098" y="475" width="280" height="65" rx="6" fill="rgba(120, 53, 15, 0.3)" stroke="#fbbf24" stroke-width="1.5"/>
         <text x="1238" y="493" fill="white" font-size="11" font-weight="600" text-anchor="middle">FastAPI / Uvicorn Server</text>
         <text x="1238" y="509" fill="#fbbf24" font-size="9" text-anchor="middle">Glance Mode Pad (Sleep/Active/Guard/Puppet)</text>
-        <text x="1238" y="524" fill="#94a3b8" font-size="8" text-anchor="middle">server • schemas • middleware • 14 routers</text>
+        <text x="1238" y="524" fill="#94a3b8" font-size="8" text-anchor="middle">server • schemas • middleware • 31 routers</text>
 
         <!-- Telemetry & REST APIs -->
         <rect x="1098" y="550" width="280" height="75" rx="6" fill="#0f172a"/>
@@ -715,7 +715,7 @@
         </div>
         <ul>
           <li>• <strong>Acyclic Core Layer:</strong> <code>core/</code> holds shared contracts (<code>sdk_limits.py</code>, <code>conscious_hook.py</code>, <code>motor_lock.py</code>, <code>queue.py</code>, <code>live_contracts.py</code>) with zero top-level sibling imports or 2-cycles (enforced by <code>test_architecture_dag.py</code>).</li>
-          <li>• <strong>WebUI Split:</strong> <code>webui/server.py</code> (FastAPI <code>lifespan</code>), <code>schemas.py</code>, <code>middleware.py</code>, and 14 domain routers separate HTTP surface from telemetry and auth helpers.</li>
+          <li>• <strong>WebUI Split:</strong> <code>webui/server.py</code> (FastAPI <code>lifespan</code>), <code>schemas.py</code>, <code>middleware.py</code>, and 31 router modules separate HTTP surface from telemetry and auth helpers.</li>
           <li>• <strong>Guarded Peripherals:</strong> <code>rover/charge_session.py</code> &amp; <code>rover/link.py</code> isolate serial/interlock safety underneath <code>integrations/rover_charge.py</code>.</li>
         </ul>
       </div>
