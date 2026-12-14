@@ -14,6 +14,7 @@ import logging
 import json
 import os
 import signal
+import subprocess  # noqa: F401
 import threading
 import time
 import weakref
