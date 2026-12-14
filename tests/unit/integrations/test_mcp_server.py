@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+pytest.importorskip("mcp.server.fastmcp")
+
 pytest.importorskip("mcp")
 
 from reachy_subconscious_expression_app.mcp_server import server as srv
