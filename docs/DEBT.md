@@ -17,10 +17,10 @@ Actions: **fix** (implement), **delete** (remove residue), **leave** (intentiona
 
 | ID | Location | Severity | Summary | Action |
 |----|----------|----------|---------|--------|
-| M1 | `guardian/orchestrator.py` | medium | Was 8,445-line monolith | **mitigated (#486)**: extracted `guard_patrol.py`, `wave_tracking.py`, `verb_look_at.py`, `sleep_noise.py` mixins; facade now ~3,446 lines |
-| M2 | `conversation/local_pipeline.py` & `webui/server.py` | medium | Large mixed modules | **mitigated (#486)**: extracted `turn_latency.py`, `local_connection.py`, `webui/schemas.py`, `webui/middleware.py`; `LocalPipelineHandler` remains large pending hardware test |
-| M3 | `core/` & subpackage cycles | medium | `core/` lazily imports higher modules and ~21 subpackage cycles exist | **leave for now** — high monkeypatch blast radius; requires dedicated refactor with hardware gate |
-| M4 | `pyproject.toml` Ruff gate | low | Previously only `F821, F601, F811` | **fixed (#486)**: tightened to `F, E7, E9` across `reachy_subconscious_expression_app`, `scripts`, and `bin` |
+| M1 | `guardian/orchestrator.py` | medium | Was 8,445-line monolith | **mitigated (#486)**: extracted `guard_patrol.py`, `wave_tracking.py`, `verb_look_at.py`, `sleep_noise.py`, `subconscious_supervisor.py` mixins; facade now ~2,688 lines |
+| M2 | `conversation/local_pipeline.py` & `webui/server.py` | medium | Large mixed modules | **mitigated (#486)**: extracted `llm_helpers.py`, `stt_client.py`, `llm_streaming.py`, `tts_streaming.py`, `turn_latency.py`, `local_connection.py`, `webui/schemas.py`, `webui/middleware.py`; `local_pipeline.py` ~1,561 lines, `webui/server.py` ~1,441 lines |
+| M3 | `core/` & subpackage cycles | medium | `core/` and sibling subpackages had top-level import cycles | **fixed (#486)**: moved shared contracts (`core/sdk_limits.py`, `core/conscious_hook.py`, `rover/charge_session.py`), eliminated all 5 top-level 2-cycles and all top-level `core -> *` imports, enforced by `tests/unit/core/test_architecture_dag.py` |
+| M4 | `pyproject.toml` Ruff gate | low | Previously only `F821, F601, F811` | **fixed (#486)**: tightened to `F, E7, E9` across `reachy_subconscious_expression_app`, `scripts`, `bin`, and `tests` |
 
 ## Explicit `TODO:` markers (4)
 
@@ -83,7 +83,7 @@ Actions: **fix** (implement), **delete** (remove residue), **leave** (intentiona
 ## Recommended follow-ups
 
 1. ~~**D1+D2** flock + age prune~~ — **done** 2026-07-09.
-2. ~~**M1/M2/M4** macro decomposition & Ruff tightening~~ — **done** 2026-12-14 (#486).
+2. ~~**M1/M2/M3/M4** macro decomposition, DAG enforcement, & Ruff tightening~~ — **done** 2026-12-14 (#486).
 3. **D3** — counters now record all four tools (issue #45). After real sessions, read `agent-tool-usage.json` then consolidate (#301).
 4. **D5 full product** — if secondary active-mode persona is still desired, re-implement persistence + Settings wire-up; until then keep stubs honest (done).
 5. **D8 M65** — real HA assist pipeline behind `_handle_ha_assist_wake`.

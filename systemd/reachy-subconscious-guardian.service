@@ -15,6 +15,7 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
+# Default Reachy Mini OS user; adjust for custom deployments
 User=pollen
 WorkingDirectory=%h/reachy-subconscious-expression-app
 Environment="IDLE_SLEEP_SECONDS=300"
@@ -23,15 +24,12 @@ Environment="REACHY_ACTIVITY_FILE=/tmp/reachy-activity.ts"
 Environment="REACHY_CONV_INSTANCE_PATH=/venvs/apps_venv/lib/python3.12/site-packages/reachy_mini_conversation_app"
 Environment="EXPRESS_LLM_MODE=instructor"
 # Ambient-expression cadence: micro-express ~every 11 words of new transcript
-# (was 100). On the live host this is a drop-in (reachy-boot MODIFICATIONS.md
-# mod #5); baked in here so a fresh deploy gets the same cadence.
+# (was 100), matching the runtime cadence default cleanly.
 Environment="EXPRESS_WORD_THRESHOLD=11"
 # M16: load WebUI/.env-saved credentials (HF_TOKEN, OPENAI_API_KEY, ...) into
 # the env so in-process consumers (expression-LLM) see them. `-` => non-fatal
-# if missing. Restored 2026-06-05 (the M62 fold rewrite had dropped it, which
-# left the expression-LLM failing for lack of HF_TOKEN). On the live host this
-# is also a drop-in (MODIFICATIONS.md mod #6).
-EnvironmentFile=-%h/reachy-boot/.env
+# if missing.
+EnvironmentFile=-%h/.config/reachy-subconscious/.env
 # M22.6: ensure audible on (re)start (a prior mute must not carry over and
 # silence the boot announce). Issue #56 (C12): no longer an unconditional
 # 100% — audio.boot_volume applies the night level during night hours and

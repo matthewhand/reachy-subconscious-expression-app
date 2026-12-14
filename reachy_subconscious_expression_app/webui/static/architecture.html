@@ -407,7 +407,7 @@
         <text x="210" y="339" fill="#94a3b8" font-size="9" text-anchor="middle">openWakeWord ('reachy' / 'alexa')</text>
         <text x="210" y="354" fill="#22d3ee" font-size="8" text-anchor="middle">Post-sleep adaptive deaf curve (1h ramp)</text>
 
-        <!-- Volume & Fader Manager (Issue #16 & c4ea5d2) -->
+        <!-- Volume & Fader Manager (Issue #16) -->
         <rect x="70" y="385" width="280" height="70" rx="6" fill="#0f172a"/>
         <rect x="70" y="385" width="280" height="70" rx="6" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
         <text x="210" y="403" fill="white" font-size="11" font-weight="600" text-anchor="middle">Volume &amp; Fader Manager</text>
@@ -438,7 +438,7 @@
         <rect x="400" y="210" width="300" height="75" rx="6" fill="#0f172a"/>
         <rect x="400" y="210" width="300" height="75" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
         <text x="550" y="228" fill="white" font-size="11" font-weight="600" text-anchor="middle">Conversation Session Manager</text>
-        <text x="550" y="244" fill="#a78bfa" font-size="9" text-anchor="middle">conv_manager.py • Folded Realtime Loop</text>
+        <text x="550" y="244" fill="#a78bfa" font-size="9" text-anchor="middle">conv_manager • local_pipeline (+ mixins)</text>
         <text x="550" y="260" fill="#94a3b8" font-size="8" text-anchor="middle">VAD audio in • Disarms wake word in chat</text>
         <text x="550" y="273" fill="#94a3b8" font-size="8" text-anchor="middle">Persona injection &amp; subagent instructions</text>
 
@@ -546,7 +546,7 @@
         <rect x="1098" y="475" width="280" height="65" rx="6" fill="rgba(120, 53, 15, 0.3)" stroke="#fbbf24" stroke-width="1.5"/>
         <text x="1238" y="493" fill="white" font-size="11" font-weight="600" text-anchor="middle">FastAPI / Uvicorn Server</text>
         <text x="1238" y="509" fill="#fbbf24" font-size="9" text-anchor="middle">Glance Mode Pad (Sleep/Active/Guard/Puppet)</text>
-        <text x="1238" y="524" fill="#94a3b8" font-size="8" text-anchor="middle">Static Files (/static/*) • Diary History</text>
+        <text x="1238" y="524" fill="#94a3b8" font-size="8" text-anchor="middle">server • schemas • middleware • 14 routers</text>
 
         <!-- Telemetry & REST APIs -->
         <rect x="1098" y="550" width="280" height="75" rx="6" fill="#0f172a"/>
@@ -661,7 +661,7 @@
           <h3>Thread Roles &amp; Motor Exclusivity</h3>
         </div>
         <ul>
-          <li>• <strong>Guardian Supervisor:</strong> Manages lifecycle (sleep/idle/chat/guard), wake-words, volume fading/wake restoration, and the single-owner motor mutex (<code>motor_lock</code>).</li>
+          <li>• <strong>Guardian Supervisor (<code>orchestrator.py</code> + mixins):</strong> Manages lifecycle via domain mixins (<code>guard_patrol.py</code>, <code>wave_tracking.py</code>, <code>verb_look_at.py</code>, <code>sleep_noise.py</code>, <code>subconscious_supervisor.py</code>), <code>ConsciousHook</code> (<code>core/conscious_hook.py</code>), and the single-owner motor mutex (<code>core/motor_lock.py</code>).</li>
           <li>• <strong>Conscious Thread:</strong> Owns live microphone input, VAD speech streaming, conversational LLM sessions, tool execution, and emits motion desires as JSON-lines.</li>
           <li>• <strong>Subconscious Thread:</strong> Drains motion desires, coordinates a reference catalog of 105 primitives (20 dances and 85 emotions), with 101 mood-tagged, plays movement SFX, and executes announcement TTS.</li>
           <li>• <strong>Guard Patrol Thread:</strong> Autonomous sentry that takes sole motor ownership during GUARD mode, pans BASE, locks on targets via HEAD, and sets <code>_guard_motor_paused</code>.</li>
@@ -676,7 +676,7 @@
         <ul>
           <li>• <strong>SLEEP:</strong> Motors de-energized, microphone armed with post-sleep deafening curve; speaker volume smoothly faded to 0% silence.</li>
           <li>• <strong>IDLE:</strong> Subconscious owns motors. Animates every 45s with subtle head sways/dances, escalating to full sleep after 900s continuous inactivity.</li>
-          <li>• <strong>CHAT:</strong> Wake-word disarmed; live VAD streaming to conversational model; speaker playback volume forced to 100% on entry (<code>c4ea5d2</code>).</li>
+          <li>• <strong>CHAT:</strong> Wake-word disarmed; live VAD streaming through <code>local_pipeline.py</code> (<code>stt_client</code>, <code>llm_streaming</code>, <code>tts_streaming</code>, <code>llm_helpers</code>, <code>turn_latency</code>, <code>local_connection</code>) or WebRTC/Haru; speaker volume restored to preferred/night-capped level on entry.</li>
           <li>• <strong>GUARD:</strong> Activated via 'alexa' wake-word; runs 2-tier CV (Haar + YOLO); locks onto intruders; WebUI video stream unlocked (HTTP 403 otherwise).</li>
           <li>• <strong>NOTIFICATION:</strong> Non-blocking background queue drainer; under GUARD, speaks text only while motors remain strictly under patrol control.</li>
         </ul>
@@ -705,6 +705,18 @@
           <li>• <strong>SaaS Upgrade (Issue #11):</strong> <code>provider_mode(mode='upgrade')</code> checks network reachability and switches TTS to LiteLLM Breeze &amp; LLM to remote endpoints.</li>
           <li>• <strong>Subagent Offloading (Issue #17):</strong> <code>delegate_to_agent</code> offloads complex, long-running background tasks to Hermes over SSE streams.</li>
           <li>• <strong>Integrations:</strong> Home Assistant MCP bridge (+13 OpenAPI specs), HTTP <code>POST /notify</code> ingress, and MQTT generic event-bus subscriptions.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot amber"></div>
+          <h3>Modular Package Boundaries (#486)</h3>
+        </div>
+        <ul>
+          <li>• <strong>Acyclic Core Layer:</strong> <code>core/</code> holds shared contracts (<code>sdk_limits.py</code>, <code>conscious_hook.py</code>, <code>motor_lock.py</code>, <code>queue.py</code>, <code>live_contracts.py</code>) with zero top-level sibling imports or 2-cycles (enforced by <code>test_architecture_dag.py</code>).</li>
+          <li>• <strong>WebUI Split:</strong> <code>webui/server.py</code> (FastAPI <code>lifespan</code>), <code>schemas.py</code>, <code>middleware.py</code>, and 14 domain routers separate HTTP surface from telemetry and auth helpers.</li>
+          <li>• <strong>Guarded Peripherals:</strong> <code>rover/charge_session.py</code> &amp; <code>rover/link.py</code> isolate serial/interlock safety underneath <code>integrations/rover_charge.py</code>.</li>
         </ul>
       </div>
     </div>

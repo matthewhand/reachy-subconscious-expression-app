@@ -12,13 +12,14 @@ flowchart TB
         Wave["guardian/wave_tracking.py"]
         Verb["guardian/verb_look_at.py"]
         Sleep["guardian/sleep_noise.py"]
+        Sup["guardian/subconscious_supervisor.py"]
         VoiceProc["guardian/voice_process.py (allowlisted worker)"]
-        Orch --- Patrol & Wave & Verb & Sleep & VoiceProc
+        Orch --- Patrol & Wave & Verb & Sleep & Sup & VoiceProc
     end
 
     subgraph Cognition["Conscious & Conversation"]
         ConvMgr["conscious/conv_manager.py"]
-        LocalPipe["conversation/local_pipeline.py + turn_latency.py"]
+        LocalPipe["conversation/local_pipeline.py + stt_client + llm_streaming + tts_streaming + turn_latency"]
         Pipecat["conversation/pipecat_client.py"]
         Haru["conversation/haru_client.py + voice_worker.py"]
         ConvMgr --> LocalPipe & Pipecat & Haru
@@ -56,19 +57,21 @@ flowchart TB
 4. **Processing Scope Fail-Closed (`core/processing_scope.py`):** `device`, `lan`, and `cloud` scopes reject calls when required local/LAN endpoints are absent rather than silently falling back to cloud egress.
 5. **Ephemeral vs Persistent State (`core/ephemeral_paths.py`, `core/state_paths.py`):** Live runtime IPC files live on tmpfs (`/tmp/reachy-*`), while operator config and history persist under XDG (`~/.local/state/reachy/`).
 
+6. **Acyclic Core Layer (`tests/unit/core/test_architecture_dag.py`):** `core/` has zero top-level imports of sibling subpackages (`core/sdk_limits.py`, `core/conscious_hook.py`), and all top-level subpackage edges form a strict DAG with zero 2-cycles.
+
 ## Macro Package Layout
 
 | Package / Directory | Responsibility |
 |---|---|
-| `guardian/` | Lifecycle state machine (`orchestrator.py`) + domain mixins (`guard_patrol.py`, `wave_tracking.py`, `verb_look_at.py`, `sleep_noise.py`) + voice subprocess (`voice_process.py`) |
-| `subconscious/` | Desire queue consumer, expression LLM selector, and serialized motion executor |
-| `conscious/` | Conversation manager, tool registry/index, prompt builder, and async agent delegation |
-| `conversation/` | Local STT/LLM/TTS pipeline (`local_pipeline.py`, `turn_latency.py`, `local_connection.py`), WebRTC (`pipecat_client.py`), and Haru/GPT-Live voice clients |
+| `guardian/` | Lifecycle state machine (`orchestrator.py`) + domain mixins (`guard_patrol.py`, `wave_tracking.py`, `verb_look_at.py`, `sleep_noise.py`, `subconscious_supervisor.py`) + `conscious_hook.py` + voice subprocess (`voice_process.py`) |
+| `subconscious/` | Desire queue consumer, expression LLM selector, and serialized motion executor (`sdk_limits.py` facade -> `core/sdk_limits.py`) |
+| `conscious/` | Conversation manager (`hook.py` -> `core.conscious_hook`), tool registry/index, prompt builder, and async agent delegation |
+| `conversation/` | Local STT/LLM/TTS pipeline (`local_pipeline.py` facade + `llm_helpers.py`, `stt_client.py`, `llm_streaming.py`, `tts_streaming.py`, `turn_latency.py`, `local_connection.py`), WebRTC (`pipecat_client.py`), and Haru/GPT-Live voice clients |
 | `guard/` | Guard sweep controller, tiered CV (`Haar -> YOLO`), gallery store, and one-shot `look_at` |
-| `webui/` | FastAPI server (`server.py`, `schemas.py`, `middleware.py`), Companion & Workbench split UI, and 14 domain routers |
-| `core/` | Motor lock, state contracts (`live_contracts.py`), desire queue, credentials, voice profiles, processing scope |
+| `webui/` | FastAPI server (`server.py` with `lifespan`, `schemas.py`, `middleware.py`), Companion & Workbench split UI, and 14 domain routers |
+| `core/` | Pure bottom layer: `sdk_limits.py`, `conscious_hook.py`, motor lock, state contracts (`live_contracts.py`), desire queue, credentials, voice profiles, processing scope |
 | `behaviours/`, `expression/`, `audio/`, `tts/`, `wakewords/` | Antenna policies, primitive tags/clips, volume/night-amp control, TTS engines, and wake-word listener |
-| `rover/`, `ros2/`, `integrations/`, `notifications/`, `agents/`, `mcp_server/` | Guarded 6WD rover adapter, read-only ROS 2 JointState publisher, HA/Slack/MQTT bridges, Hermes async agents, and MCP stdio server |
+| `rover/`, `ros2/`, `integrations/`, `notifications/`, `agents/`, `mcp_server/` | Guarded 6WD rover adapter & charge interlock (`charge_session.py`, `link.py`), read-only ROS 2 JointState publisher, HA/Slack/MQTT bridges, Hermes async agents, and MCP stdio server |
 
 ## Related References
 

@@ -8,10 +8,9 @@ managed app running.
 ## Read-only diagnosis
 
 1. In Home Assistant, open **Settings → Devices & services → Reachy Mini**.
-   Check the entity registry and the saved dashboard view. The last verified
-   saved configuration was **AI Workbench → Best Combinations**, with the
-   **Reachy Mini (2848)** Entities card. Check the authenticated dashboard
-   render separately and preserve the other cards.
+   Check the entity registry and your saved Home Assistant dashboard view
+   and Reachy Mini Entities card. Check the authenticated dashboard render
+   separately and preserve the other cards.
 2. On the daemon host, query the official REST API with GET requests only.
    Compare `/api/apps/list-available/installed`, `/api/apps/current-app-status`
    and `/api/daemon/robot-app-lock-status`. The expected installed app ID is

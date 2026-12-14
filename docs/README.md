@@ -1,6 +1,6 @@
 # Reachy Documentation
 
-- [**System Architecture Overview**](ARCHITECTURE.md): Package topology (Mermaid), ownership invariants, and link to the interactive SVG diagram at [`/static/architecture.html`](/static/architecture.html).
+- [**System Architecture Overview**](ARCHITECTURE.md): Package topology (Mermaid), ownership invariants, and interactive SVG diagram ([`architecture.html`](../reachy_subconscious_expression_app/webui/static/architecture.html), served at `/static/architecture.html`).
 - [**Operational Modes & Motor Ownership**](OPERATIONAL_MODES.md): SLEEP, IDLE, CHAT, GUARD, and NOTIFICATION modes with the motor-group exclusivity matrix.
 - [**Provider Mode**](PROVIDER_MODE.md): Default onboard local models (Piper, Whisper, HuggingFace) vs. SaaS upgrade (LiteLLM, Breeze TTS).
 - [**Processing Scope**](PROCESSING_SCOPE.md): Device / LAN / cloud — one setting for where speech and chat may run.
