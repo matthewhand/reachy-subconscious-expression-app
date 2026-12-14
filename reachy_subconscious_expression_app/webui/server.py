@@ -1,9 +1,8 @@
 """FastAPI server for the Reachy Subconscious Expression WebUI.
 
-Twelve HTML nav tabs: overview, wake_words, backends, voice, personas, tools,
-skills, agents, credentials, prompts, mcp_bridges, signals. Plus a JSON
-discovery surface — /api (landing), /state (aggregator), /primitives,
-/primitives/by_mood/{cat}, /notify/vocabulary, /notify/queue_backend.
+Serves the Companion, Operations, Studio, and Settings UI views (plus 31 router
+modules and `/debug`), alongside the JSON discovery surface — `/api`, `/state`,
+`/primitives`, `/primitives/by_mood/{cat}`, `/notify/vocabulary`, `/notify/queue_backend`.
 
 Sidecar — does not modify the conv app. Reads-mostly + writes for prompts,
 credentials, MCP bridges, persona / voice / agent selection, notification

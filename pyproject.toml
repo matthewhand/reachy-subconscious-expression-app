@@ -104,6 +104,7 @@ reachy_subconscious_expression_app = [
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 markers = [
     "hardware: needs the robot SDK (reachy_mini / conversation / dances)",
