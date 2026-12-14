@@ -39,6 +39,7 @@ if os.environ.get("REACHY_DEMO", "").strip().lower() in {"1", "true", "yes", "on
 
 from ..core import live_contracts
 from ..core.ephemeral_paths import path_for
+from . import auth as _auth
 from . import rate_limit as _rl
 from . import state_source as src
 from .auth import require_tier
@@ -79,36 +80,37 @@ _STARTED_AT = time.time()
 
 # ---------- M49.2 — OpenAPI tags + shared error schema ------------------
 
-class ErrorResponse(BaseModel):
-    """Shared 4xx response shape across the WebUI HTTP API.
-
-    Every error-returning route in this module returns
-    `{"ok": False, "error": "...", "hint": "..."}`. Declaring this model
-    on routes via `responses={400: {"model": ErrorResponse, ...}}` lets
-    OpenAPI surface it so clients can generate typed error handlers.
-    """
-
-    ok: bool = False
-    error: str
-    hint: str | None = None
-
-
-tags_metadata = [
-    {"name": "notifications",
-     "description": "HA-compatible notify endpoints, pre-prompts, quiet mode + batch toggles."},
-    {"name": "expression",
-     "description": "Voice/persona/narrator routes that drive the body and TTS output."},
-    {"name": "state",
-     "description": "Liveness probe + live state feed (WebSocket /ws/state, /health)."},
-    {"name": "control",
-     "description": "Process lifecycle — sleep / wake the guardian."},
-    {"name": "admin",
-     "description": "Configuration writes — credentials, MCP bridges, backends, agents, prompts, skills."},
-    {"name": "primitives",
-     "description": "Machine-readable catalog of dance + emotion primitives and mood categories."},
-    {"name": "webui",
-     "description": "HTML pages that render the management UI (one per nav tab)."},
-]
+from .middleware import (  # noqa: F401
+    JSONContentTypeMiddleware,
+    NotifyRateLimitMiddleware,
+    _cors_origins_from_env,
+    _is_html_navigation,
+    _notify_validation_handler,
+    _token_cookie_middleware,
+    install_middlewares,
+)
+from .schemas import (  # noqa: F401
+    _ERR_400,
+    _ERR_403,
+    _ERR_404,
+    _ERR_409,
+    ErrorResponse,
+    StateResponse,
+    TranscriptResponse,
+    _StateAmbientNoise,
+    _StateAutoQuietEntry,
+    _StateConscious,
+    _StateConvBackend,
+    _StateGuardian,
+    _StateMood,
+    _StatePersona,
+    _StateQueue,
+    _StateQuiet,
+    _StateRoverCharge,
+    _StateSubconscious,
+    _StateTranscriptEvent,
+    tags_metadata,
+)
 
 
 # Issue #56 (C3): the interactive docs + schema were public (they map every
@@ -151,28 +153,6 @@ except Exception:
 # not session cookies — so we never need the browser to forward
 # credentials, and disallowing them lets us safely allow specific
 # origins without opening the CSRF door.
-
-def _cors_origins_from_env() -> list[str]:
-    raw = os.environ.get("REACHY_CORS_ORIGINS", "")
-    return [o.strip() for o in raw.split(",") if o.strip()]
-
-
-_CORS_ORIGINS = _cors_origins_from_env()
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_CORS_ORIGINS,
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Reachy-Token"],
-)
-
-if _CORS_ORIGINS:
-    log.info("CORS: whitelisting origins=%s", _CORS_ORIGINS)
-else:
-    log.info(
-        "CORS: no origins whitelisted (REACHY_CORS_ORIGINS empty); "
-        "all cross-origin requests will be blocked by the browser"
-    )
 
 
 # ---------- M49.9 — JSON Content-Type enforcement (option B) -------------
@@ -226,196 +206,7 @@ _FORM_EXEMPT_PATHS = frozenset({
     "/simulate/text",   # M71
 })
 
-_MUTATING_METHODS = frozenset({"POST", "PUT", "DELETE"})
-
-
-class JSONContentTypeMiddleware(BaseHTTPMiddleware):
-    """Reject non-JSON POST/PUT/DELETE bodies on non-exempt routes.
-
-    Skipped when:
-      - method is not mutating (GET/HEAD/OPTIONS)
-      - path is in the form-exempt set (HTMX/Alpine admin tabs)
-      - request has no body (Content-Length=0, or absent w/o chunked)
-      - Content-Type starts with `application/json` (the happy path)
-
-    Everything else -> 415 Unsupported Media Type with the standard
-    `{ok, error, hint}` envelope.
-    """
-
-    async def dispatch(self, request: Request, call_next):
-        method = request.method.upper()
-        if method not in _MUTATING_METHODS:
-            return await call_next(request)
-        if request.url.path in _FORM_EXEMPT_PATHS:
-            return await call_next(request)
-        clen = request.headers.get("content-length")
-        if clen is not None and clen.strip() == "0":
-            return await call_next(request)
-        if clen is None and "transfer-encoding" not in request.headers:
-            return await call_next(request)
-        ctype = (request.headers.get("content-type") or "").lower()
-        if ctype.startswith("application/json"):
-            return await call_next(request)
-        return JSONResponse(
-            {
-                "ok": False,
-                "error": (
-                    f"Unsupported Content-Type {ctype!r}: this endpoint "
-                    "requires application/json"
-                ),
-                "hint": (
-                    "Set `Content-Type: application/json` and send a JSON "
-                    "body. Form-encoded posts are accepted only on the "
-                    "legacy HTMX admin endpoints."
-                ),
-            },
-            status_code=415,
-        )
-
-
-app.add_middleware(JSONContentTypeMiddleware)
-
-
-# ---------- issue #56 (C4) — token out of URLs, into a cookie -------------
-#
-# The browser auth flow used to carry ``?token=`` on every page + fetch URL,
-# so the secret landed in the uvicorn access log, Referer headers and browser
-# history. Now the first HTML navigation with a VALID ``?token=`` is answered
-# with a 303 to the same URL minus the token plus an HttpOnly, SameSite=Strict
-# cookie; later page loads, fetches and same-origin WebSocket handshakes
-# authenticate with the cookie. Header / query auth for scripts (HA
-# rest_command, curl) is unchanged. The access log is scrubbed regardless.
-
-from . import auth as _auth  # noqa: E402
-
-_auth.install_log_redaction()
-
-
-def _is_html_navigation(request: Request) -> bool:
-    if request.method not in ("GET", "HEAD"):
-        return False
-    if request.url.path.startswith("/static"):
-        return False
-    mode = (request.headers.get("sec-fetch-mode") or "").lower()
-    if mode and mode != "navigate":
-        return False
-    return "text/html" in (request.headers.get("accept") or "").lower()
-
-
-@app.middleware("http")
-async def _token_cookie_middleware(request: Request, call_next):
-    raw = request.query_params.get("token")
-    tok = raw.strip() if raw else ""
-    if tok and _is_html_navigation(request) and _auth.token_valid(tok):
-        from urllib.parse import urlencode
-        from fastapi.responses import RedirectResponse
-        rest = [(k, v) for k, v in request.query_params.multi_items()
-                if k != "token"]
-        target = request.url.path + (("?" + urlencode(rest)) if rest else "")
-        resp = RedirectResponse(target, status_code=303)
-        resp.set_cookie(
-            _auth.COOKIE_NAME, tok, max_age=_auth.COOKIE_MAX_AGE_S,
-            httponly=True, samesite="strict", path="/",
-        )
-        resp.headers["Referrer-Policy"] = "no-referrer"
-        resp.headers["Cache-Control"] = "no-store"
-        return resp
-    response = await call_next(request)
-    # Never leak a URL (and any token still in it) to other origins.
-    response.headers.setdefault("Referrer-Policy", "same-origin")
-    return response
-
-
-# ---------- M49.8 — sliding-window rate-limit on /notify -----------------
-#
-# Closes critic 4: unauthenticated, unrate-limited /notify lets a bad
-# tab on the LAN drain the queue / blast the TTS speaker. The limiter
-# defaults to 10/min per (source, ip); env REACHY_NOTIFY_RATE_LIMIT_PER_MIN
-# tunes the limit, REACHY_RATE_LIMIT_MODE=enforce flips it on. Localhost
-# always bypasses so the on-box subconscious + the in-process TestClient
-# keep working.
-
-# Routes the limiter watches. /notify is the critical one (free-text
-# TTS + LLM input); /notify/ack and /notify/mark_delivered also touch
-# the queue and are cheap to throttle the same way.
-_RATE_LIMITED_PATHS = frozenset({
-    "/notify",
-    "/notify/ack",
-    "/notify/mark_delivered",
-})
-
-
-class NotifyRateLimitMiddleware(BaseHTTPMiddleware):
-    """Per-(source, ip) sliding window on /notify-family POSTs.
-
-    No-op unless REACHY_RATE_LIMIT_MODE=enforce; loopback IPs always
-    bypass. On deny: 429 with `Retry-After` seconds + the standard
-    `{ok, error, hint}` envelope.
-    """
-
-    async def dispatch(self, request: Request, call_next):
-        if request.method.upper() != "POST":
-            return await call_next(request)
-        if request.url.path not in _RATE_LIMITED_PATHS:
-            return await call_next(request)
-        if not _rl._enforce_mode():
-            return await call_next(request)
-        ip = _rl.client_ip(request)
-        if _rl.is_localhost(ip) or ip == "testclient":
-            return await call_next(request)
-        source = await _rl.extract_source(request)
-        allowed, count, limit, retry_after = _rl.get_limiter().check(source, ip)
-        if allowed:
-            return await call_next(request)
-        body = _rl.too_many_requests_payload(
-            count=count, limit=limit, source=source, ip=ip,
-        )
-        return JSONResponse(
-            body,
-            status_code=429,
-            headers={"Retry-After": str(retry_after)},
-        )
-
-
-app.add_middleware(NotifyRateLimitMiddleware)
-
-
-# Short alias for the most common error-response declaration.
-_ERR_400 = {"model": ErrorResponse, "description": "Bad request (validation or shape error)."}
-_ERR_403 = {"model": ErrorResponse, "description": "Forbidden (policy refused; not an auth failure)."}
-_ERR_404 = {"model": ErrorResponse, "description": "Resource not found."}
-_ERR_409 = {"model": ErrorResponse, "description": "State conflict."}
-
-
-# ---------- M49.1 — request-validation exception handler ----------------
-#
-# The legacy `POST /notify` returned `{ok: false, error: "bad payload: ...",
-# hint: "..."}` with status 400 on bad shape. With M49.1 the handler now
-# declares a Pydantic body (`req: NotificationRequest`) so the schema lands
-# in `components/schemas` — but FastAPI's default for body-validation
-# failures is a 422 with a different envelope, which would break the
-# legacy contract (and the tests). We intercept RequestValidationError for
-# /notify ONLY and map it back to the old 400 + hint shape. Every other
-# route keeps FastAPI's default 422 behaviour.
-
-@app.exception_handler(RequestValidationError)
-async def _notify_validation_handler(request: Request, exc: RequestValidationError):
-    """Map body-validation failures on `POST /notify` back to the pre-M49.1
-    `{ok: false, error, hint}` shape so the HA integration + existing
-    callers + tests don't break. The sibling routes (/notify/quiet,
-    /notify/batch_summary_llm, /notify/intro_pool_mode) and every other
-    route keep FastAPI's default 422 envelope — M49.1 explicitly wants
-    those to surface invalid bodies through the schema layer rather than
-    via custom 400 envelopes."""
-    from fastapi.exception_handlers import request_validation_exception_handler
-    if request.url.path != "/notify":
-        return await request_validation_exception_handler(request, exc)
-    return JSONResponse(
-        {"ok": False,
-         "error": f"bad payload: {exc.errors()}",
-         "hint": "Expected {message: str, title?: str, urgency?: low|medium|high|critical}"},
-        status_code=400,
-    )
+_CORS_ORIGINS = install_middlewares(app, form_exempt_paths=_FORM_EXEMPT_PATHS)
 
 
 # ---------- helpers -------------------------------------------------------
@@ -699,195 +490,6 @@ _AUTO_QUIET_HISTORY_FILE_DEFAULT = "/tmp/reachy-auto-quiet-history.jsonl"
 _AUTO_QUIET_HISTORY_TAIL = 10  # /state surfaces only the last N entries
 
 
-class _StateSubconscious(BaseModel):
-    alive: bool
-    tick_interval_s: float
-    queue_depth: int
-    current_primitive: str | None
-    kind: str | None
-    started_at: float | None
-    duration_s: float | None
-    completed_count: int
-    # None = unknown (no fresh motor-state record and the daemon could not
-    # be asked) — never guess "at rest".
-    motors_at_rest: bool | None
-    motors_rest_source: str | None = None  # "daemon" | "file" | None
-    holding_for_silence: bool | None  # M47 future; null until wired
-
-
-class _StateConscious(BaseModel):
-    alive: bool
-    last_heartbeat_ts: float | None
-    session_id: str | None
-
-
-class _StateGuardian(BaseModel):
-    state: str  # SLEEPING / IDLE / LISTENING / unknown
-    wake_word_armed: bool | None  # null when the guardian file is missing
-    # Issue #68: the same fields the 1 Hz /ws/state push already carries, so a
-    # one-shot GET /state client (the /workspace Inspector) can show them too.
-    # Additive + optional; same family-tier auth as the rest of /state.
-    online: bool | None = None
-    liveness: str | None = None
-    updated_at: float | None = None
-    guard_mode_engaged: bool = False
-    sleep_locked: bool = False
-    timed_sleep_remaining_s: int | None = None
-    motor_estop: bool = False
-    # How the robot last left SLEEPING (noise / wake_word / wave / web_ui /
-    # schedule / boot). None when never woken this run or the file is old.
-    wake_origin: str | None = None
-    # Seconds since the last face/person. None when vision is down or never ran.
-    person_absent_s: float | None = None
-
-
-class _StateConvBackend(BaseModel):
-    """M59.3 — which realtime API the conversation app is using.
-
-    Populated from ``live_contracts.read_conv_backend()`` (written by the
-    conv app); ``None`` for the whole sub-block when the file is missing.
-    """
-
-    backend: str
-    display: str | None
-    model: str | None
-    connection_mode: str | None
-
-
-class _StateTranscriptEvent(BaseModel):
-    """M59.2 — one heard-utterance + its LLM categorisation, as surfaced
-    in the compact recent slice inside /state. Mirrors the
-    ``live_contracts.read_transcript_events`` row shape."""
-
-    ts: float | None
-    role: str | None
-    text: str | None
-    intent: str | None
-    primitives: list[str]
-    intensity: float | None
-    model: str | None
-    latency_s: float | None
-    announce_text: str | None
-
-
-class _StateMood(BaseModel):
-    valence: float
-    arousal: float
-    engagement: float
-    last_decay_at: float | None
-    # M27.1 — derived fields (same mapping the WS push carries) so the
-    # Signals mood card can paint the full card from GET /state on first
-    # load instead of waiting for the next ~1 Hz WS tick.
-    top_categories: list[str] = []
-    candidate_primitives: list[str] = []
-    # M66 — recency-decayed selection weights, parallel to
-    # candidate_primitives (1.0 = fresh, lower = recently/frequently played).
-    candidate_weights: list[float] = []
-
-
-class _StateQueue(BaseModel):
-    backend: str  # "jsonl" | "mqtt"
-    pending: int
-    delivered_count: int | None
-    urgent_pending: int
-
-
-class _StateQuiet(BaseModel):
-    active: bool
-    until: float | None
-    seconds_remaining: int | None
-
-
-class _StatePersona(BaseModel):
-    id: str
-    name: str
-
-
-class _StateAmbientNoise(BaseModel):
-    """M50.3 — live ambient-noise snapshot read from the M50.1 file.
-
-    Fields mirror the M50.1 publisher contract documented in
-    ``wakewords/ambient_noise.py``:
-
-    * ``rms_now``: most recent ~500 ms RMS (0.0–1.0). ``None`` when
-      suppressed (mic owned by the conv app).
-    * ``rms_5min_avg`` / ``rms_30min_avg``: rolling means the auto-quiet
-      controller uses to decide sustained-loud triggers.
-    * ``classification``: one of silent / quiet / normal / loud / very_loud.
-    * ``suppressed``: ``true`` while the conv-app owns the mic — the
-      Signals tab renders "muted: conv active" instead of stale numbers.
-    * ``thresholds``: the {silent, quiet, normal, loud} cut-points so the
-      UI can draw the right tick marks even after env retuning.
-    * ``ts``: publisher's epoch timestamp at the snapshot.
-    * ``samples_n``: total RMS slots stored since the publisher started —
-      a "warmup" indicator (low sample counts mean averages are noisy).
-    """
-
-    ts: float | None
-    rms_now: float | None
-    rms_5min_avg: float | None
-    rms_30min_avg: float | None
-    classification: str  # silent | quiet | normal | loud | very_loud
-    suppressed: bool
-    samples_n: int | None
-    thresholds: dict[str, float] | None
-
-
-class _StateAutoQuietEntry(BaseModel):
-    ts: float
-    rms_avg_at_trigger: float
-    duration_s: float
-    classification: str
-
-
-class _StateRoverCharge(BaseModel):
-    state: str
-    locked: bool
-    message: str
-
-
-class StateResponse(BaseModel):
-    """M49.4 — aggregated live system state.
-
-    One call instead of 5+ separate GETs. Surfaces the three-thread
-    architecture the project name promises but the URL tree previously hid
-    (subconscious, conscious, guardian — plus mood, notification queue,
-    quiet-mode, persona, voice, model).
-
-    Sub-block isolation: if any sub-helper raises, that block is `null`
-    instead of taking the whole response down. Clients can rely on
-    top-level keys always being present.
-    """
-
-    ts: str
-    subconscious: _StateSubconscious | None
-    conscious: _StateConscious | None
-    guardian: _StateGuardian | None
-    mood: _StateMood | None
-    queue: _StateQueue | None
-    quiet_mode: _StateQuiet | None
-    intro_pool_mode: str | None
-    current_persona: _StatePersona | None
-    current_voice_engine: str | None
-    current_model_id: str | None
-    # M50.3 — ambient noise + auto-quiet history sub-blocks. Both default
-    # to None / [] when their producer file is missing so the Signals tab
-    # can degrade gracefully (no sub-block → "sensor offline" hint).
-    ambient_noise: _StateAmbientNoise | None
-    auto_quiet_history: list[_StateAutoQuietEntry]
-    # M59 — live conversation-pipeline sub-blocks. `conv_backend` is the
-    # realtime-API identity; `transcript` is a compact tail of the
-    # heard-text + categorisation feed (full feed lives on GET /transcript).
-    # Both degrade to None / [] when their producer file is missing.
-    conv_backend: _StateConvBackend | None
-    transcript: list[_StateTranscriptEvent]
-    # Dual-audio status (announcement TTS gate + animation pick filter).
-    audio: dict | None
-    processing_scope: str | None
-    processing_plan: dict | None
-    think_cue: dict | None
-    voice_path: str | None
-    rover_charge: _StateRoverCharge | None = None
 
 
 # M59.2 — how many recent transcript rows /state inlines. The full feed
@@ -1402,11 +1004,6 @@ def _safe(fn, *, default=None):
 # model stays here next to `_StateTranscriptEvent` (shared with
 # StateResponse) and is captured by the router's register().
 
-class TranscriptResponse(BaseModel):
-    """Shape of GET /transcript."""
-    model_id: str | None
-    count: int
-    events: list[_StateTranscriptEvent]
 
 
 # ---------- M86: Guard-mode camera stream --------------------------------

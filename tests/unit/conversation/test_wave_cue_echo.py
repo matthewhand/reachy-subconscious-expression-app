@@ -20,7 +20,7 @@ from reachy_subconscious_expression_app.conversation import directive_echo as de
 from test_llm_stream_markdown import LP, _handler, _stub_modules
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
-ORCH = ROOT / "reachy_subconscious_expression_app" / "guardian" / "orchestrator.py"
+ORCH = ROOT / "reachy_subconscious_expression_app" / "guardian" / "wave_tracking.py"
 
 
 def _wave_prompt() -> str:
