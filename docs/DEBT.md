@@ -1,8 +1,7 @@
 # Code debt inventory
 
-Sweep date: 2026-07-09  
+Updated: 2026-12-14  
 Scope: production package + docs (not vendor, not test stubs).  
-Policy: inventory everything; only **low-risk** comment/stub honesty cleanups applied in this pass. No product features.
 
 Severity:
 
@@ -15,6 +14,13 @@ Severity:
 Actions: **fix** (implement), **delete** (remove residue), **leave** (intentional / out of scope).
 
 ---
+
+| ID | Location | Severity | Summary | Action |
+|----|----------|----------|---------|--------|
+| M1 | `guardian/orchestrator.py` | medium | Was 8,445-line monolith | **mitigated (#486)**: extracted `guard_patrol.py`, `wave_tracking.py`, `verb_look_at.py`, `sleep_noise.py` mixins; facade now ~3,446 lines |
+| M2 | `conversation/local_pipeline.py` & `webui/server.py` | medium | Large mixed modules | **mitigated (#486)**: extracted `turn_latency.py`, `local_connection.py`, `webui/schemas.py`, `webui/middleware.py`; `LocalPipelineHandler` remains large pending hardware test |
+| M3 | `core/` & subpackage cycles | medium | `core/` lazily imports higher modules and ~21 subpackage cycles exist | **leave for now** — high monkeypatch blast radius; requires dedicated refactor with hardware gate |
+| M4 | `pyproject.toml` Ruff gate | low | Previously only `F821, F601, F811` | **fixed (#486)**: tightened to `F, E7, E9` across `reachy_subconscious_expression_app`, `scripts`, and `bin` |
 
 ## Explicit `TODO:` markers (4)
 
@@ -77,11 +83,12 @@ Actions: **fix** (implement), **delete** (remove residue), **leave** (intentiona
 ## Recommended follow-ups
 
 1. ~~**D1+D2** flock + age prune~~ — **done** 2026-07-09.
-2. **D3** — counters now record all four tools (issue #45). After real sessions, read `agent-tool-usage.json` then consolidate (options A/B/C).
-3. **D5 full product** — if secondary active-mode persona is still desired, re-implement persistence + Settings wire-up; until then keep stubs honest (done).
-4. **D8 M65** — real HA assist pipeline behind `_handle_ha_assist_wake`.
-5. **D4** — only if Hermes adds webhooks; polling is fine for now.
-6. **D12** — announcement TTS vs conversation voice alignment — see `docs/VOICE_UNIFICATION.md`.
+2. ~~**M1/M2/M4** macro decomposition & Ruff tightening~~ — **done** 2026-12-14 (#486).
+3. **D3** — counters now record all four tools (issue #45). After real sessions, read `agent-tool-usage.json` then consolidate (#301).
+4. **D5 full product** — if secondary active-mode persona is still desired, re-implement persistence + Settings wire-up; until then keep stubs honest (done).
+5. **D8 M65** — real HA assist pipeline behind `_handle_ha_assist_wake`.
+6. **D4** — only if Hermes adds webhooks; polling is fine for now (#311).
+7. **D12** — announcement TTS vs conversation voice alignment — see `docs/VOICE_UNIFICATION.md` (#312).
 
 ---
 
