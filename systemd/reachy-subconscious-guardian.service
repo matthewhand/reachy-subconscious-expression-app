@@ -16,7 +16,7 @@ StartLimitBurst=5
 [Service]
 Type=simple
 User=pollen
-WorkingDirectory=/home/pollen/reachy-subconscious-expression-app
+WorkingDirectory=%h/reachy-subconscious-expression-app
 Environment="IDLE_SLEEP_SECONDS=300"
 Environment="REACHY_DESIRES_PATH=/tmp/reachy-desires.jsonl"
 Environment="REACHY_ACTIVITY_FILE=/tmp/reachy-activity.ts"
@@ -31,7 +31,7 @@ Environment="EXPRESS_WORD_THRESHOLD=11"
 # if missing. Restored 2026-06-05 (the M62 fold rewrite had dropped it, which
 # left the expression-LLM failing for lack of HF_TOKEN). On the live host this
 # is also a drop-in (MODIFICATIONS.md mod #6).
-EnvironmentFile=-/home/pollen/reachy-boot/.env
+EnvironmentFile=-%h/reachy-boot/.env
 # M22.6: ensure audible on (re)start (a prior mute must not carry over and
 # silence the boot announce). Issue #56 (C12): no longer an unconditional
 # 100% — audio.boot_volume applies the night level during night hours and

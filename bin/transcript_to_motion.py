@@ -12,7 +12,7 @@ subconscious-body remains the single motor owner (M1.7).
 Run (after conv_motorless.py is up and the body service is active):
 
   /venvs/apps_venv/bin/python \
-    /home/pollen/reachy-subconscious-expression-app/bin/transcript_to_motion.py
+    "$HOME/reachy-subconscious-expression-app/bin/transcript_to_motion.py"
 
 Options:
   --log PATH     conv app log to tail (default /tmp/conv_motorless.log)

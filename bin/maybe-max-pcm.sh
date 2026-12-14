@@ -20,7 +20,7 @@
 #
 # WIRING:
 #   Called from systemd/reachy-subconscious-body.service via
-#       ExecStartPre=/home/pollen/reachy-subconscious-expression-app/bin/maybe-max-pcm.sh
+#       ExecStartPre=%h/reachy-subconscious-expression-app/bin/maybe-max-pcm.sh
 #   The `ExecStartPre=` (no `-` prefix) is fine because we always
 #   exit 0 ourselves.
 

@@ -4,7 +4,7 @@ Keep this short. Details live in `docs/` and `DEVELOPER.md`.
 
 ## Rules that always apply
 
-- Private repo only. No secrets, LAN addresses or device home paths in commits, issues, PRs or screenshots.
+- Never commit secrets, LAN addresses, personal hostnames, or device home paths in commits, issues, PRs, or screenshots.
 - One REQ issue (Intent / Success / Constraints / Owner) before each PR or epic; commit small, on `feat/wave-to-chat`.
 - Never touch the user's own checkout. Never wake the robot, play audio or record the room mic to test something.
 - Tests must not read or write the real state dir (`tests/conftest.py` redirects it).

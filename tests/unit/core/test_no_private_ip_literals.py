@@ -30,6 +30,14 @@ LAN_HOSTNAME = re.compile(
 )
 
 HOME_POLLEN = re.compile("/" + "home" + "/" + "pollen")
+WORKSTATION_HOST = re.compile(
+    r"\b(?:" + "ubuntu" + "-" + "max" + r"|" + "team" + "stinky" + r")\b",
+    re.IGNORECASE,
+)
+PRIVATE_REPO_URL = re.compile(
+    r"https?://github\.com/[^/\s]+/[^/\s)]+" + "-" + "private",
+    re.IGNORECASE,
+)
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -41,19 +49,7 @@ ALLOWED_LAN_HOSTNAME_PATHS: frozenset[str] = frozenset({
     "tests/unit/core/test_no_private_ip_literals.py",
 })
 
-# Home-path leftovers already documented. This PR does not grow that set.
-# The home-path scan stays limited to app/tests/docs/deploy (the previous
-# roots) so systemd/bin scripts are out of scope here.
-HOME_SCAN_PREFIXES = (
-    "reachy_subconscious_expression_app/",
-    "tests/",
-    "docs/",
-    "deploy/",
-)
-ALLOWED_HOME_PATHS: frozenset[str] = frozenset({
-    "docs/DEPLOY.md",
-    "docs/UI_SCREENSHOT_ITERATE_LATEST.md",
-})
+ALLOWED_HOME_PATHS: frozenset[str] = frozenset()
 
 SKIP_PATH_PARTS = (
     "/vendor/",
@@ -83,6 +79,8 @@ def test_tracked_files_have_no_private_ip_or_lan_hostname_literals():
     bad_ip: list[str] = []
     bad_host: list[str] = []
     bad_home: list[str] = []
+    bad_workstation: list[str] = []
+    bad_private_repo: list[str] = []
     for rel in _tracked():
         if _skip(rel):
             continue
@@ -97,12 +95,12 @@ def test_tracked_files_have_no_private_ip_or_lan_hostname_literals():
             bad_ip.append(rel)
         if LAN_HOSTNAME.search(text) and rel not in ALLOWED_LAN_HOSTNAME_PATHS:
             bad_host.append(rel)
-        if (
-            any(rel.startswith(p) for p in HOME_SCAN_PREFIXES)
-            and HOME_POLLEN.search(text)
-            and rel not in ALLOWED_HOME_PATHS
-        ):
+        if HOME_POLLEN.search(text) and rel not in ALLOWED_HOME_PATHS:
             bad_home.append(rel)
+        if WORKSTATION_HOST.search(text):
+            bad_workstation.append(rel)
+        if PRIVATE_REPO_URL.search(text):
+            bad_private_repo.append(rel)
     assert bad_ip == [], (
         "private IP literals (RFC1918) in tracked files: " + ", ".join(bad_ip[:12])
     )
@@ -110,6 +108,8 @@ def test_tracked_files_have_no_private_ip_or_lan_hostname_literals():
         "LAN mDNS hostnames in tracked files: " + ", ".join(bad_host[:12])
     )
     assert bad_home == [], f"device home paths in {bad_home[:8]}"
+    assert bad_workstation == [], f"personal workstation hostnames in {bad_workstation[:8]}"
+    assert bad_private_repo == [], f"private repo URLs in {bad_private_repo[:8]}"
 
 
 def test_new_scope_docs_and_module_have_no_private_ips():

@@ -206,7 +206,7 @@ def test_prefix_identical_across_two_consecutive_turns(lp, monkeypatch, dest):
         assert first["messages"][0]["role"] == "system"
         blob = json.dumps(_prefix(first))
         assert "10.0." not in blob
-        assert "ubuntu-max" not in blob
+        assert ("ubuntu" + "-" + "max") not in blob
         assert ("/" + "home" + "/" + "pollen") not in blob
     finally:
         core.ALL_TOOLS, core.ALL_TOOL_SPECS = saved

@@ -9,9 +9,8 @@
 #   See `man execve`, "Interpreter scripts" section.
 #
 # THREE WORKING ALTERNATIVES:
-#   1. The sudoers drop-in at bin/reachy-restart.sudoers — copy to
-#      /etc/sudoers.d/reachy-restart, chmod 0440, then run this script
-#      as the pollen user (it calls `sudo` internally, NOPASSWD).
+#   1. Configure a narrow sudoers or polkit rule allowing the service account to
+#      restart the listed services without a password.
 #   2. The C wrapper at bin/reachy-restart.c — compile + chown root
 #      + chmod 4755. Then `bin/reachy-restart` works directly without
 #      sudo.
@@ -48,4 +47,4 @@ for svc in "${SERVICES[@]}"; do
 done
 
 echo ""
-echo "Picked up commits — verify with: git -C /home/pollen/reachy-subconscious-expression-app log --oneline -5"
+echo "Picked up commits — verify with: git -C \"${HOME}/reachy-subconscious-expression-app\" log --oneline -5"

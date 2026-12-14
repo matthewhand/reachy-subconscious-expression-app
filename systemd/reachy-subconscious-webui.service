@@ -9,12 +9,12 @@ StartLimitBurst=5
 [Service]
 Type=simple
 User=pollen
-WorkingDirectory=/home/pollen/reachy-subconscious-expression-app
+WorkingDirectory=%h/reachy-subconscious-expression-app
 Environment="WEBUI_PORT=8082"
 # M16 fix: load credentials saved via WebUI (HF_TOKEN, etc.) into the
 # service env so in-process consumers see them. `-` makes this non-fatal
 # if the file is missing (e.g. fresh checkout).
-EnvironmentFile=-/home/pollen/reachy-boot/.env
+EnvironmentFile=-%h/reachy-boot/.env
 ExecStart=/bin/bash -lc 'source /venvs/apps_venv/bin/activate && python -m reachy_subconscious_expression_app.webui'
 Restart=on-failure
 RestartSec=5

@@ -1,6 +1,6 @@
 # Rover charging interlock
 
-The charge detector and wheel lock are tracked in [ugv_rpi_private #44](https://github.com/matthewhand/ugv_rpi_private/issues/44). This app's Rover USB startup worker verifies chassis telemetry before using the selected serial by-id port. Optional charge monitoring shares that worker with hotspot shutdown, and it starts after hotspot shutdown releases the port. Both features retain the same stop and cleanup event.
+The charge detector and wheel lock are tracked in the companion rover repository (issue #44). This app's Rover USB startup worker verifies chassis telemetry before using the selected serial by-id port. Optional charge monitoring shares that worker with hotspot shutdown, and it starts after hotspot shutdown releases the port. Both features retain the same stop and cleanup event.
 
 With charge monitoring configured, the protected `GET /state` snapshot includes `rover_charge` and Workspace shows it in Inspector. The monitor makes only telemetry queries. Its tmpfs snapshot expires after 1.5 seconds, and Workspace expires a last clear display if polling stalls. The snapshot contains state, lock and message fields. Keep the monitor optional and unset `UGV_ESP32_CHARGE_MONITOR` until the verified chassis path and hardware acceptance are available. A future approved monitor run needs the optional `rover` Python dependency and the existing `UGV_ESP32_SERIAL_PORT` by-id setting.
 
