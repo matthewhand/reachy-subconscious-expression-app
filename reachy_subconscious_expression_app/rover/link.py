@@ -23,7 +23,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from ..integrations.rover_charge import ChargeSession, InterlockStatus
+from .charge_session import ChargeSession, InterlockStatus
 from . import protocol as P
 
 BY_ID_DIR = "/dev/serial/by-id"

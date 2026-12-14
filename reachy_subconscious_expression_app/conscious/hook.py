@@ -16,7 +16,7 @@ import logging
 import threading
 import time
 
-from ..guardian.orchestrator import ConsciousHook
+from ..core.conscious_hook import ConsciousHook
 from ..core.queue import DesiresQueue
 from .conv_manager import ConvManager, prepare_hf_conv_environment, _restore_env_snapshot
 

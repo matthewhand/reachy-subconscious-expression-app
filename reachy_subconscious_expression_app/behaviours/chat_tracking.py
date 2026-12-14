@@ -50,8 +50,8 @@ import os
 from dataclasses import dataclass
 from typing import Optional, Sequence
 
+from ..core import sdk_limits
 from ..core import setpoint_filter as spf
-from ..subconscious import sdk_limits
 
 ENABLE_ENV = "REACHY_CHAT_TRACKING"
 
