@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import huggingface_hub.errors as hfe
-import pytest
 
 
 def test_ensure_installs_missing_symbol(monkeypatch):

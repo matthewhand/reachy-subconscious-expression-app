@@ -23,8 +23,8 @@ python -m reachy_subconscious_expression_app.webui --demo
 All pull requests must pass the offline lint and test suite with zero robot motion, audio playback, or microphone capture:
 
 ```bash
-python -m ruff check reachy_subconscious_expression_app scripts bin
-python -m pytest tests -q --continue-on-collection-errors
+python -m ruff check reachy_subconscious_expression_app scripts bin tests
+python -m pytest tests -q
 ```
 
 `tests/conftest.py` redirects ephemeral and persistent state paths into temporary directories so tests never touch live robot state.

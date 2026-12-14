@@ -82,7 +82,8 @@ class Routing(unittest.IsolatedAsyncioTestCase):
                     wait = asyncio.create_task(played.wait())
                     try:
                         done, _ = await asyncio.wait((task, wait), timeout=2, return_when=asyncio.FIRST_COMPLETED)
-                        if task in done: task.result()
+                        if task in done:
+                            task.result()
                         self.assertTrue(played.is_set())
                     finally:
                         wait.cancel()

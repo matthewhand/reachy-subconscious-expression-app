@@ -10,7 +10,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import List, Optional, Sequence
 
-import pytest
 
 from reachy_subconscious_expression_app.audio import volume
 from reachy_subconscious_expression_app.audio.volume import VolumeController

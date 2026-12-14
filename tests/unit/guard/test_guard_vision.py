@@ -167,7 +167,7 @@ def test_dedupe_keeps_yolo_drops_overlapping_haar():
     fake_clf.empty.return_value = False
     with patch("cv2.CascadeClassifier", return_value=fake_clf, create=True), \
          patch("cv2.data.haarcascades", "/nonexistent/", create=True):
-        det = TieredDetector(yolo_loader=_fake_yolo(yolo))
+        _det = TieredDetector(yolo_loader=_fake_yolo(yolo))
     # haar overlaps the yolo box heavily (body, not face -> dropped)
     det_haar = [Detection("body", 0.5, (102, 100, 48, 98), "haar")]
     merged = vision._merge(det_haar, yolo)

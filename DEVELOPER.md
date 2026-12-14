@@ -101,8 +101,8 @@ Run the off-robot gate from the repository root with isolated state and
 loopback available for headless browser tests.
 
 ```bash
-python -m ruff check reachy_subconscious_expression_app scripts bin &&
-  python -m pytest tests -q --continue-on-collection-errors
+python -m ruff check reachy_subconscious_expression_app scripts bin tests &&
+  python -m pytest tests -q
 ```
 
 The gate expects no lint errors, pytest failures or collection errors.

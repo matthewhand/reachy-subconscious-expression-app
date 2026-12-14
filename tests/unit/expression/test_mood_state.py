@@ -12,7 +12,6 @@ from reachy_subconscious_expression_app.expression.mood_state import (
     MoodState,
     record_event,
 )
-from reachy_subconscious_expression_app.expression.primitive_tags import MoodAxes
 
 
 @pytest.fixture
@@ -223,7 +222,8 @@ def test_decay_is_lazy_split_reads_equal_single_read(tmp_path):
     s2 = MoodState(state_path=tmp_path / "b.json", decay_halflife_s=90.0, clock=c2)
     s1.on_event(valence_delta=+0.8)
     s2.on_event(valence_delta=+0.8)
-    c1.advance(45.0); s1.snapshot()
+    c1.advance(45.0)
+    s1.snapshot()
     c1.advance(45.0)
     c2.advance(90.0)
     assert s1.snapshot().valence == pytest.approx(s2.snapshot().valence, abs=1e-9)
@@ -278,7 +278,6 @@ def test_load_clamps_engagement_lower_bound_to_zero(tmp_path):
 
 from reachy_subconscious_expression_app.expression.mood_state import (  # noqa: E402
     classify_turn_sentiment,
-    record_user_turn,
 )
 
 

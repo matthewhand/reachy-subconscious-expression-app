@@ -5,7 +5,6 @@ Drives shipped entry points under isolated persona/voice/gate files.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
@@ -15,7 +14,6 @@ from reachy_subconscious_expression_app.tts import announce_policy as pol
 from reachy_subconscious_expression_app.tts import engines as eng
 from reachy_subconscious_expression_app.tts import gate as tts_gate
 from reachy_subconscious_expression_app.tts import speak as tts_speak
-from reachy_subconscious_expression_app.core.schema import MotionDesire
 from reachy_subconscious_expression_app.core.queue import DesiresQueue
 from reachy_subconscious_expression_app.subconscious.state_machine import State, StateMachine
 from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
@@ -198,7 +196,6 @@ def test_enqueue_announce_desire_uses_system_policy(iso):
     items = queue.drain() if hasattr(queue, "drain") else None
     # DesiresQueue may use different read API
     if items is None:
-        from pathlib import Path
         import json
         lines = (iso / "desires.jsonl").read_text().strip().splitlines()
         desires = [json.loads(ln) for ln in lines if ln.strip()]

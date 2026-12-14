@@ -204,7 +204,7 @@ def test_cache_hit_skips_synth(monkeypatch, fake_reachy):
     voice = "en_US-lessac-low"
 
     # Seed the cache so the executor sees a hit on lookup.
-    cached_path = _seed_cache("Yes?", voice)
+    _cached_path = _seed_cache("Yes?", voice)
 
     # Force the executor's persona lookup to return our test voice + use
     # piper as the engine (cache only applies to piper).

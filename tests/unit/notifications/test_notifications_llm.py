@@ -1,7 +1,6 @@
 """Tests for notifications LLM integration and analysis endpoint routing (Issue #19)."""
 
 from __future__ import annotations
-import pytest
 from unittest.mock import MagicMock
 
 from reachy_subconscious_expression_app.notifications import (

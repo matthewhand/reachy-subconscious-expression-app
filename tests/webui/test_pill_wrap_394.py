@@ -28,7 +28,7 @@ def test_pill_bar_no_overflow_at_320():
         "<style>body{margin:0}.wrap{display:flex;gap:4px;flex-wrap:wrap;max-width:320px}"
         ".ambient-pill{min-height:44px}</style></head><body>"
         "<div class='wrap'>"
-        + "".join(f"<button class='ambient-pill'>{l}</button>" for l in
+        + "".join(f"<button class='ambient-pill'>{label}</button>" for label in
                   ["5 min", "30 min", "1 h", "5 h max"])
         + "</div></body></html>"
     )

@@ -17,9 +17,7 @@ isolates it for every test), so nothing here touches the live robot's
 
 from __future__ import annotations
 
-import importlib
 from pathlib import Path
-import os
 from dataclasses import dataclass
 
 import pytest

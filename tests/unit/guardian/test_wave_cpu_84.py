@@ -11,7 +11,6 @@ import threading
 from types import SimpleNamespace
 
 import numpy as np
-import pytest
 
 from reachy_subconscious_expression_app.core import user_settings as us
 from reachy_subconscious_expression_app.guardian.orchestrator import Guardian

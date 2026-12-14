@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -12,7 +11,6 @@ pytest.importorskip("mcp.server.fastmcp")
 pytest.importorskip("mcp")
 
 from reachy_subconscious_expression_app.mcp_server import server as srv
-from reachy_subconscious_expression_app.core.queue import DesiresQueue
 
 
 @pytest.fixture

@@ -10,9 +10,7 @@ more valid MotionDesires than the raw-parse path on the same inputs.
 from __future__ import annotations
 
 import json
-from unittest.mock import MagicMock
 
-import pytest
 
 from reachy_subconscious_expression_app.core.schema import MotionDesire
 from reachy_subconscious_expression_app.subconscious.expression_llm import (

@@ -6,7 +6,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import numpy as np
-import pytest
 
 from reachy_subconscious_expression_app.behaviours import camera_stream
 from reachy_subconscious_expression_app.core import user_settings as us

@@ -149,7 +149,7 @@ def test_head_pose_absent_when_not_supplied(monkeypatch, tmp_path):
     monkeypatch.setenv("REACHY_JOINT_POSITIONS_FILE", str(f))
     # write without pose (valid lists)
     ms.write_joint_positions([0.0]*6, [0.0, 0.0])
-    read = ms.read_joint_positions()
+    _read = ms.read_joint_positions()
     # may or may not have pose; just no crash and snapshot works
     snap = src.signals_snapshot()
     assert "joint_positions" in snap

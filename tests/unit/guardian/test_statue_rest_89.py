@@ -21,7 +21,6 @@ from reachy_subconscious_expression_app.subconscious.state_machine import (
     State, StateMachine)
 from tests.unit.guardian.test_sleep_lock import (  # noqa: F401
     _DaemonReachy, _FakeMixer, _FakeVolume, _StubListener, env)
-from tests.unit.guardian.test_unlocked_boot_59 import _RestingSvc
 from tests.unit.guardian.test_wave_wiring import _Hook
 
 

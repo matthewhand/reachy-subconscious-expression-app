@@ -21,7 +21,6 @@ singleton, restored after each test so global state doesn't leak.
 
 from __future__ import annotations
 
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient

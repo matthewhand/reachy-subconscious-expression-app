@@ -89,7 +89,7 @@ class TestGetStates:
         call_kwargs = mock_get.call_args
         assert "ha.example:8123/api/states" in str(call_kwargs)
         # Bearer header
-        headers = call_kwargs.kwargs.get("headers") or call_kwargs.args[1] if len(call_kwargs.args) > 1 else {}
+        _headers = call_kwargs.kwargs.get("headers") or call_kwargs.args[1] if len(call_kwargs.args) > 1 else {}
         # accept either kw or pos; we just need to find it somewhere
         all_str = str(call_kwargs)
         assert "Bearer test-bearer-token" in all_str
@@ -162,7 +162,7 @@ class TestCallService:
     def test_with_extra_service_data(self, env):
         from home_assistant_call_service import HomeAssistantCallService
         with patch("httpx.post", return_value=_mock_response(200, [])) as mock_post:
-            res = asyncio.run(HomeAssistantCallService()(
+            _res = asyncio.run(HomeAssistantCallService()(
                 _fake_deps(),
                 domain="light", service="turn_on", entity_id="light.kitchen",
                 service_data={"brightness": 200, "color_name": "blue"},

@@ -20,7 +20,6 @@ itself part of the M61 contract (configured route, not liveness).
 
 from __future__ import annotations
 
-import json
 
 import pytest
 from pathlib import Path

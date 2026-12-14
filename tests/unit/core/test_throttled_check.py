@@ -62,7 +62,8 @@ def test_epoch_change_invalidates_at_once():
     clock, calls, ep = _Clock(), [], [0]
     gate = ThrottledCheck(lambda: calls.append(1) or True, interval_s=10.0,
                           clock=clock, epoch=lambda: ep[0])
-    gate(); gate()
+    gate()
+    gate()
     ep[0] += 1
     gate()
     assert len(calls) == 2

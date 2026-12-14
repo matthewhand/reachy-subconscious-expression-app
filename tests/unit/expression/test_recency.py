@@ -15,9 +15,7 @@ REACHY_RECENCY_FILE per test).
 from __future__ import annotations
 
 import json
-import math
 import random
-from pathlib import Path
 
 import pytest
 
@@ -174,7 +172,7 @@ def test_record_rejects_unknown_kind_and_empty_name(store, tmp_path):
 
 def test_ring_buffer_caps_per_name(store, tmp_path):
     s, clock = store
-    for _ in range(MAX := R.MAX_TIMESTAMPS_PER_NAME + 7):
+    for _ in range(R.MAX_TIMESTAMPS_PER_NAME + 7):
         s.record("yes1", "emotion")
         clock.advance(1)
     data = json.loads((tmp_path / "recency.json").read_text())
@@ -385,7 +383,6 @@ def test_pick_for_mood_pool_of_one_still_fires(monkeypatch, tmp_path):
 
 def test_recency_failure_degrades_to_uniform_choice(monkeypatch, tmp_path):
     """A blown-up recency layer must never break a pick."""
-    import reachy_subconscious_expression_app.expression.primitives as P
 
     def _boom():
         raise RuntimeError("store exploded")

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 
 from reachy_subconscious_expression_app.wakewords import registry
 

@@ -24,7 +24,7 @@ import json
 import threading
 import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -167,7 +167,7 @@ def test_low_urgency_produces_silent_desire_and_pre_prompt(
     assert d.urgent_broadcast is False
     # Pre-prompt entry written
     assert pre_prompt_redirect.exists()
-    rows = [json.loads(l) for l in pre_prompt_redirect.read_text().splitlines() if l.strip()]
+    rows = [json.loads(line) for line in pre_prompt_redirect.read_text().splitlines() if line.strip()]
     assert len(rows) == 1
     assert rows[0]["message"] == "Pick up milk"
     assert rows[0]["urgency"] == "low"
@@ -453,7 +453,7 @@ def test_drained_desire_is_schema_valid_motiondesire(
     assert out["drained"] == 1
 
     # Re-parse the raw queue file to assert schema-validity from the wire.
-    raw_lines = [l for l in desires_q.path.read_text().splitlines() if l.strip()]
+    raw_lines = [line for line in desires_q.path.read_text().splitlines() if line.strip()]
     assert len(raw_lines) == 1
     d = MotionDesire.model_validate_json(raw_lines[0])
     assert d.source == "reaction"
@@ -1998,7 +1998,7 @@ def test_max_reannounce_cap_stops_loop_after_three(
 
     assert play_count == notif_mod.MAX_REANNOUNCE_COUNT == 3
     # The notification stays in the on-disk row marked burnedin.
-    raw_lines = [l for l in notif_q.path.read_text().splitlines() if l.strip()]
+    raw_lines = [line for line in notif_q.path.read_text().splitlines() if line.strip()]
     assert len(raw_lines) == 1
     d = json.loads(raw_lines[0])
     assert d["burnedin"] is True
@@ -2029,7 +2029,7 @@ def test_critical_urgency_never_burns_in(
             notif_queue=notif_q, desires_queue=desires_q,
             coalesce_state={},
         )
-    raw_lines = [l for l in notif_q.path.read_text().splitlines() if l.strip()]
+    raw_lines = [line for line in notif_q.path.read_text().splitlines() if line.strip()]
     d = json.loads(raw_lines[0])
     # Critical: still NOT burnedin even after 5 plays.
     assert d.get("burnedin") is False or d.get("burnedin") is None, (
@@ -2107,7 +2107,7 @@ def test_persistent_coalesce_state_survives_re_import(
 
     # Simulate process restart: fresh dict, hydrated from disk.
     from reachy_subconscious_expression_app.notifications import (
-        _load_persisted_coalesce, _str_key, _normalize_source, _normalize_message,
+        _load_persisted_coalesce, _normalize_source, _normalize_message,
     )
     hydrated = _load_persisted_coalesce()
     fresh_state: dict = {}
@@ -2146,7 +2146,7 @@ def test_content_hash_observability_logs_warn_without_blocking(
     # leak entries that would change the "is this a dupe" decision here.
     notif_mod._CONTENT_HASH_STATE.clear()
 
-    state: dict = {}
+    _state: dict = {}
     # Two distinct sources but identical (normalized) message → SAME
     # content_hash. We use the exact same source-string in both — the
     # ids differ because the queue assigns a fresh uuid on each enqueue.
@@ -2488,7 +2488,7 @@ def test_m2013_critical_urgency_uses_strict_closer(
     """Critical urgency must NOT end with a gentle settle1 — picks from
     NOTIFY_CLOSER_POOL_CRITICAL instead, and never from the gentle pool."""
     from reachy_subconscious_expression_app.notifications import (
-        NOTIFY_CLOSER_POOL, NOTIFY_CLOSER_POOL_CRITICAL,
+        NOTIFY_CLOSER_POOL_CRITICAL,
     )
     _force_content_loud(monkeypatch, mood="fearful",
                         urgency="critical", intent="alert", prosody="serious")
@@ -3018,8 +3018,8 @@ def test_skip_branch_still_collapses_true_duplicates(
         notif_queue=notif_q, desires_queue=desires_q,
         coalesce_state=shared_state)
     assert out2["skipped_coalesced"] >= 1
-    rows = {json.loads(l)["id"]: json.loads(l)
-            for l in notif_q.path.read_text().splitlines() if l.strip()}
+    rows = {json.loads(line)["id"]: json.loads(line)
+            for line in notif_q.path.read_text().splitlines() if line.strip()}
     assert rows[str(dup.id)]["delivered"] is True
 
 
@@ -3057,16 +3057,16 @@ def test_quiet_bypass_coalesces_duplicate_critical_flood(
     # are resolved (delivered+acked), but the ONE played critical stays
     # delivered-but-UNACKED — it must keep nagging on the M21 backoff
     # schedule until explicitly ACKed, even during quiet hours.
-    rows = [json.loads(l) for l in notif_q.path.read_text().splitlines()
-            if l.strip()]
+    rows = [json.loads(line) for line in notif_q.path.read_text().splitlines()
+            if line.strip()]
     assert all(r["delivered"] for r in rows)
     unacked = [r for r in rows if not r["acknowledged"]]
     assert len(unacked) == 1
     assert unacked[0]["announce_count"] == 1
     # … and exactly ONE play reached the motors. A remote-source play is
     # the M20.7 intro+content desire PAIR, so assert one pair, not 4 pairs.
-    desire_lines = [l for l in desires_q.path.read_text().splitlines()
-                    if l.strip()] if desires_q.path.exists() else []
+    desire_lines = [line for line in desires_q.path.read_text().splitlines()
+                    if line.strip()] if desires_q.path.exists() else []
     assert len(desire_lines) <= 2, f"{len(desire_lines)} desires for 1 play"
 
 
@@ -3158,8 +3158,8 @@ def test_classified_critical_without_explicit_urgency_bypasses_quiet(
         notif_queue=notif_q, desires_queue=desires_q,
         coalesce_state={})
     assert out["drained"] == 1 and out["errors"] == 0
-    rows = [json.loads(l) for l in notif_q.path.read_text().splitlines()
-            if l.strip()]
+    rows = [json.loads(line) for line in notif_q.path.read_text().splitlines()
+            if line.strip()]
     assert rows[0]["classified"]["urgency"] == "critical"
     assert rows[0]["delivered"] is True
     assert rows[0]["acknowledged"] is False   # obs 4a: no auto-ACK
@@ -3239,8 +3239,8 @@ def test_quiet_critical_refires_on_backoff_until_acked(
     out3 = drain_notifications_to_desires(
         notif_queue=notif_q, desires_queue=desires_q, coalesce_state=state)
     assert out3["drained"] == 1
-    row = [json.loads(l) for l in notif_q.path.read_text().splitlines()
-           if l.strip()][0]
+    row = [json.loads(line) for line in notif_q.path.read_text().splitlines()
+           if line.strip()][0]
     assert row["announce_count"] == 2 and row["acknowledged"] is False
 
     # Next backoff is 180s — 61s is no longer enough.
@@ -3301,8 +3301,8 @@ def test_classified_critical_not_swept_into_quiet_expiry_batch(
     drain_notifications_to_desires(
         notif_queue=notif_q, desires_queue=desires_q, coalesce_state={})
 
-    rows = {r["id"]: r for r in (json.loads(l) for l in
-            notif_q.path.read_text().splitlines() if l.strip())}
+    rows = {r["id"]: r for r in (json.loads(line) for line in
+            notif_q.path.read_text().splitlines() if line.strip())}
     # the classified-critical must NOT have been force-acked by the batch path
     assert rows[crit_id]["acknowledged"] is False
 

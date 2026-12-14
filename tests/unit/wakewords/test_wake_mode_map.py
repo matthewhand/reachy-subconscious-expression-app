@@ -16,7 +16,6 @@ import logging
 import pytest
 from fastapi.testclient import TestClient
 
-from reachy_subconscious_expression_app.core import capabilities
 from reachy_subconscious_expression_app.core.capabilities import (
     GUARD_WAKE_MODEL,
     HA_ASSIST_MODE_LABEL,

@@ -8,21 +8,20 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 
 from tests.webui.test_camera_dash_ui_105 import (  # noqa: E402
-    _click_live, _open_cam, _seed_dash,
+    _open_cam, _seed_dash,
 )
 from tests.webui.test_camera_dash_ui_107 import _stub_16x9  # noqa: E402
 from tests.webui.test_camera_dash_ui_109 import (  # noqa: E402
     _PANE_JS, _open_live, _shot,
 )
 from tests.webui.test_workspace_ui_68 import (  # noqa: E402
-    _inside, _no_overflow, base_url, browser, mk,
+    _inside, _no_overflow, base_url, browser, mk,  # noqa: F401
 )
 
 SHOTS = os.environ.get("REACHY_UI_SHOTS")

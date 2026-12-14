@@ -357,7 +357,7 @@ def test_guard_zone_membership(client):
 
 def test_guard_m107_preserves_every_prior_testid(client):
     """Guard contract + live ids (simplified)."""
-    html = _guard_html_text(client)
+    _html = _guard_html_text(client)
 
 
 # --------------------------------------------------------------------------
@@ -366,19 +366,19 @@ def test_guard_m107_preserves_every_prior_testid(client):
 
 
 def test_guard_m109_panorama_mode_testids_in_gallery_zone(client):
-    html = _guard_html_text(client)
+    _html = _guard_html_text(client)
 
 
 def test_guard_m109_quick_toggle_puts_registry_key(client):
-    html = _guard_html_text(client)
+    _html = _guard_html_text(client)
 
 
 def test_guard_m109_session_view_uses_session_routes(client):
-    html = _guard_html_text(client)
+    _html = _guard_html_text(client)
 
 
 def test_guard_m109_off_state_recent_strip_preserved(client):
-    html = _guard_html_text(client)
+    _html = _guard_html_text(client)
 
 
 def test_guard_content_moved_off_signals(client):
@@ -1376,8 +1376,10 @@ def test_active_detection_meta_and_image_endpoints(client, tmp_path, monkeypatch
     """New endpoints for active image+vector component return data when persisted, 404/empty otherwise."""
     import os
     for fn in ("/tmp/active_last_detection.json", "/tmp/active_last_detection.jpg"):
-        try: os.unlink(fn)
-        except: pass
+        try:
+            os.unlink(fn)
+        except Exception:
+            pass
     # no data
     r = client.get("/active/last_detection")
     assert r.status_code == 200
@@ -1385,8 +1387,6 @@ def test_active_detection_meta_and_image_endpoints(client, tmp_path, monkeypatch
     assert j.get("present") is False
 
     # persist fake via SHIPPED _persist_active_detection (drives real path, not direct write)
-    import time
-    from pathlib import Path
     from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
     jpeg = b"\xff\xd8\xff" + b"fakejpeg" + b"\xff\xd9"
     g = object.__new__(Guardian)
@@ -1417,7 +1417,8 @@ def test_active_detection_meta_and_image_endpoints(client, tmp_path, monkeypatch
     g2._reachy.media.get_frame.return_value = fake_frame
 
     def _y(f): return [Detection("person", 0.9, (100, 190, 90, 120), "yolo")]
-    fake_clf = MagicMock(); fake_clf.empty.return_value = False
+    fake_clf = MagicMock()
+    fake_clf.empty.return_value = False
     with patch("cv2.CascadeClassifier", return_value=fake_clf, create=True), patch("cv2.data.haarcascades", "/", create=True):
         tdet = TieredDetector(yolo_loader=lambda: _y)
         tdet._haar_pass = lambda fr: [Detection("face", 0.7, (105, 195, 50, 55), "haar")]
@@ -1440,8 +1441,10 @@ def test_active_detection_meta_and_image_endpoints(client, tmp_path, monkeypatch
 
     # also: when no jpeg (encode fail case), metadata still serves present+has_face so vectors show (x-show on present now)
     for fn in ("/tmp/active_last_detection.json", "/tmp/active_last_detection.jpg"):
-        try: os.unlink(fn)
-        except: pass
+        try:
+            os.unlink(fn)
+        except Exception:
+            pass
     g3 = object.__new__(Guardian)
     g3._persist_from_res({"present": True, "center_offset": 0.05, "vertical_offset": -0.1, "has_person": True, "has_face": True}, None)
     rj3 = client.get("/active/last_detection")
@@ -1591,7 +1594,7 @@ def test_ui_density_spectrum_control(client):
     assert 'data-testid="sleep-wake-pad"' in t
     # Navbar wake toggle is gone — no replacement control
     assert 'data-testid="sleep-wakeup-toggle"' not in t
-    css = Path(
+    _css = Path(
         "reachy_subconscious_expression_app/webui/static/style.css"
     ).read_text(encoding="utf-8")
     assert 'data-testid="sleep-wake-pad"' in t
@@ -1907,7 +1910,7 @@ def test_simple_kiosk_refined(client):
     )
     assert kiosk_cat < 0
     assert 'html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="ui-density-simple"]' in css
-    dens = css.find('html[data-ui-density="simple"][data-stage="kiosk"] .ui-density')
+    _dens = css.find('html[data-ui-density="simple"][data-stage="kiosk"] .ui-density')
     # Prefer header chip over the old right-edge LED stack.
     assert 'html[data-ui-density="simple"] .ui-density' in css
 

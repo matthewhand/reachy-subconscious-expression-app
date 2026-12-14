@@ -19,8 +19,6 @@ from reachy_subconscious_expression_app.core import processing_scope as ps
 from reachy_subconscious_expression_app.core import user_settings as us
 
 from tests.unit.conversation.test_pipecat_client import (
-    APPLICATION_MLINE,
-    _FakeChannel,
     _OfferPC,
     _Resp,
     _wait_ready,
@@ -177,11 +175,10 @@ def test_new_peer_connection_is_host_only_without_ice_config(monkeypatch):
             seen.append(config)
 
     monkeypatch.setattr(pc, "RTCConfiguration", _Cfg, raising=False)
-    import reachy_subconscious_expression_app.conversation.pipecat_client as mod
 
     def _new(ice=None):
         from aiortc import RTCConfiguration, RTCPeerConnection  # noqa: F401
-        cfg = _Cfg(iceServers=[] if not ice else [_Cfg(iceServers=ice)])
+        _cfg = _Cfg(iceServers=[] if not ice else [_Cfg(iceServers=ice)])
         # Call the real helper after we intercept constructors.
         return object()
 
@@ -206,7 +203,7 @@ def test_new_peer_connection_is_host_only_without_ice_config(monkeypatch):
     import sys
     monkeypatch.setitem(sys.modules, "aiortc", fake_aiortc)
     # Re-run helper with stubbed aiortc.
-    pc_obj = pc._new_peer_connection()
+    _pc_obj = pc._new_peer_connection()
     assert captured, "RTCConfiguration must be constructed"
     assert captured[0].iceServers == []
 
@@ -383,7 +380,6 @@ async def test_remote_answer_waits_for_local_description(monkeypatch):
     assert await _wait_ready(client, ticks=80)
     leftover = getattr(peer, "_ice_gather_task", None)
     if leftover is not None and not leftover.done():
-        import asyncio
         await leftover
     assert peer.local_done is True
     assert peer.remote_during_local is False

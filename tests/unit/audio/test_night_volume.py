@@ -469,7 +469,10 @@ def test_tick_reopens_quiet_window_on_new_scheduler():
     """A mid-night restart (new scheduler) still opens once."""
     nv.set_config(enabled=True, start="20:15", end="07:00", quiet_notifications=True)
     held = []
-    qfn = lambda secs: held.append(secs)
+
+    def qfn(secs):
+        held.append(secs)
+
     nv.NightVolumeScheduler(controller=FakeVolume(), quiet_fn=qfn).tick(at("21:00"))
     nv.NightVolumeScheduler(controller=FakeVolume(), quiet_fn=qfn).tick(at("23:00"))
     assert held == [10 * 3600, 8 * 3600]
@@ -488,7 +491,10 @@ def test_tick_refreshes_quiet_window_when_end_moves():
 
 def test_tick_does_not_hold_when_flag_off_or_daytime():
     held = []
-    qfn = lambda secs: held.append(secs)
+
+    def qfn(secs):
+        held.append(secs)
+
     nv.set_config(enabled=True, start="20:15", end="07:00", quiet_notifications=False)
     nv.NightVolumeScheduler(controller=FakeVolume(), quiet_fn=qfn).tick(at("21:00"))
     assert held == []  # flag off -> no hold

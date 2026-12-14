@@ -209,5 +209,5 @@ def test_express_fire_uses_real_route(client, tmp_path, monkeypatch):
     assert r.status_code == 200
     assert r.json()["ok"] is True
     assert r.json()["primitives"] == ["laughing1"]
-    lines = [json.loads(l) for l in p.read_text().splitlines() if l.strip()]
+    lines = [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
     assert lines[0]["primitives"] == ["laughing1"]

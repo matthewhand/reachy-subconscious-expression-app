@@ -334,7 +334,7 @@ async def test_completion_routes_to_llm_when_conv_alive(tmp_path, monkeypatch):
     alive = tmp_path / "alive"
     alive.touch()
     monkeypatch.setattr(completion_handler, "CONV_ALIVE_FILE", alive)
-    inj = tmp_path / "inject.jsonl"
+    _inj = tmp_path / "inject.jsonl"
     monkeypatch.setattr(completion_handler.Path, "__new__",
                         lambda cls, p: object.__new__(cls), raising=False)
     # Simpler: patch _inject_into_live_conv directly

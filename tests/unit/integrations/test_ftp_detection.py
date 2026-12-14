@@ -7,7 +7,6 @@ The ``_isolate_ftp_integration`` conftest fixture keeps config + secret per-test
 
 from __future__ import annotations
 
-from io import BytesIO
 
 import pytest
 
@@ -204,7 +203,8 @@ def test_feed_delivers_new_frames_oldest_first():
     feed = DetectionFeed(read_frames=lambda n: list(frames),
                          enabled_provider=lambda: [det])
     feed.tick()                                # prime on f1
-    frames.insert(0, _frame(3)); frames.insert(0, _frame(2))  # newest-first list
+    frames.insert(0, _frame(3))
+    frames.insert(0, _frame(2))  # newest-first list
     # wait — keep newest-first ordering: [f3? ] ; rebuild correctly below
     frames[:] = [_frame(3), _frame(2), _frame(1)]
     v = feed.tick()

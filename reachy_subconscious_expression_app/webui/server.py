@@ -15,6 +15,7 @@ Live updates come over the WebSocket at /ws/state.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import json
 import logging
 import os
@@ -109,12 +110,20 @@ from .schemas import (  # noqa: F401
 
 # Issue #56 (C3): the interactive docs + schema were public (they map every
 # route, incl. admin ones). Disabled here and re-served family-gated below.
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    await _install_token_log_redaction()
+    await _start_integrations_dispatcher()
+    yield
+
+
 app = FastAPI(
     title="Reachy Subconscious Expression",
     openapi_tags=tags_metadata,
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
+    lifespan=_lifespan,
 )
 app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 
@@ -1243,7 +1252,6 @@ def _warm_animation_audio_cache() -> None:
         log.debug("animation-audio: prewarm failed (non-fatal)", exc_info=True)
 
 
-@app.on_event("startup")
 async def _install_token_log_redaction() -> None:
     # uvicorn (re)configures its loggers when it starts; attach the
     # token-scrubbing filter again once that has happened (issue #56, C4).
@@ -1267,7 +1275,6 @@ async def _redoc_docs() -> HTMLResponse:
     return get_redoc_html(openapi_url="/openapi.json", title=app.title + " — redoc")
 
 
-@app.on_event("startup")
 async def _start_integrations_dispatcher() -> None:
     global _integrations_dispatcher
     # Prewarm animation-audio map off the event loop (disk scan ~seconds).

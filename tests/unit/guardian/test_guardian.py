@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import threading
 import time
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -369,7 +368,7 @@ def test_wake_switches_persona_and_self_announces(queue, tmp_path, monkeypatch):
     assert personas.current_persona().name == boris.name
     # greet desire = ack-flick then Boris self-announce in Boris's voice
     drained = queue.drain()
-    ack, greet = drained[0], drained[-1]
+    _ack, greet = drained[0], drained[-1]
     assert greet.intent == "greet"
     assert greet.announce_text == boris.greeting
     assert greet.announce_voice == boris.voice
@@ -1794,7 +1793,7 @@ import numpy as _np  # noqa: E402 — local to the M19 block
 import cv2 as _cv2  # noqa: E402
 
 from reachy_subconscious_expression_app.guard.vision import Detection  # noqa: E402
-from reachy_subconscious_expression_app.guardian import orchestrator as _orch  # noqa: E402
+# uses _orch imported above
 from reachy_subconscious_expression_app.guardian import wake_models as _wm  # noqa: E402
 
 
@@ -2252,7 +2251,7 @@ def test_active_uses_fast_prelim_and_two_stage_on_first_person(queue, monkeypatc
                  queue=queue, conscious=RecordingHook())
 
     # Spy on queue for shock + announce desires
-    drained_before = len(queue.drain() or [])
+    _drained_before = len(queue.drain() or [])
     # (we'll drain after)
 
     # Mock LLM client

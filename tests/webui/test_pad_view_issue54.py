@@ -10,7 +10,6 @@ bodies from glance_mode.js under node with a stub component.
 from __future__ import annotations
 
 import json
-import re
 import shutil
 import subprocess
 from pathlib import Path

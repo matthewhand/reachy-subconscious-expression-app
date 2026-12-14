@@ -9,7 +9,6 @@ everything), 1920x1080. Live off and on. One light shot.
 """
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 
@@ -19,12 +18,11 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 
-from reachy_subconscious_expression_app.guardian import statue_peek  # noqa: E402
 from tests.webui.test_camera_dash_ui_105 import (  # noqa: E402
     VIEWPORTS, _CONTRAST_JS, _click_live, _open_cam, _seed_dash,
 )
 from tests.webui.test_workspace_ui_68 import (  # noqa: E402
-    _inside, _no_overflow, base_url, browser, mk,
+    _inside, _no_overflow, base_url, browser, mk,  # noqa: F401
 )
 
 SHOTS = os.environ.get("REACHY_UI_SHOTS")

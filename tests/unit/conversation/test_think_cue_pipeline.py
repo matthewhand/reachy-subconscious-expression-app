@@ -159,7 +159,6 @@ async def test_accepted_transcript_starts_cue(lp, caplog):
         started.append(True)
         return orig(*a, **k)
 
-    import reachy_subconscious_expression_app.expression.think_cue as cue
     # Patch through the pipeline's imported name after handler import.
     caplog.set_level(logging.INFO)
     _wire_fast_llm(h, _pcm_wav_24k())

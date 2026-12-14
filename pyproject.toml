@@ -126,3 +126,5 @@ select = ["F", "E7", "E9"]
 
 [tool.ruff.lint.per-file-ignores]
 "reachy_subconscious_expression_app/notifications/__init__.py" = ["F401"]
+# Pytest fixture parameters intentionally shadow imported/local fixture definitions
+"tests/**/*.py" = ["F811"]

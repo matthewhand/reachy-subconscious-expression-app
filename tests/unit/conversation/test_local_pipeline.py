@@ -8,7 +8,6 @@ import json
 import wave
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
 import numpy as np
 import pytest
 
@@ -301,8 +300,8 @@ async def test_turn_processing_and_streaming_tts():
         async def __aexit__(self, *args):
             pass
         async def aiter_lines(self):
-            for l in sse_lines:
-                yield l
+            for line in sse_lines:
+                yield line
 
     class FakeTTSStreamContext:
         def __init__(self, status_code=200):

@@ -13,7 +13,7 @@ from tests.webui.test_camera_dash_ui_105 import _open_cam, _seed_dash  # noqa: E
 from tests.webui.test_camera_dash_ui_107 import _stub_16x9  # noqa: E402
 from tests.webui.test_camera_dash_ui_109 import _open_live, _shot  # noqa: E402
 from tests.webui.test_workspace_ui_68 import (  # noqa: E402
-    _inside, _no_overflow, base_url, browser, mk,
+    _inside, _no_overflow, base_url, browser, mk,  # noqa: F401
 )
 
 VIEWPORTS = [

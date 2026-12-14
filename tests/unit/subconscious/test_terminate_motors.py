@@ -124,7 +124,7 @@ def _run_service_until(svc, predicate, timeout=3.0):
     """Run svc.run() in a thread; stop once predicate() is true (or timeout)."""
     t = threading.Thread(target=svc.run, daemon=True)
     t.start()
-    deadline = threading.Event()
+    _deadline = threading.Event()
     # Poll predicate without a leading sleep loop.
     import time
     start = time.monotonic()

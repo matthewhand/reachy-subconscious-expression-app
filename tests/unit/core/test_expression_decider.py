@@ -5,7 +5,6 @@ All tests are hermetic, use fake clock/recency, and never access robot SDK.
 
 from __future__ import annotations
 
-import os
 import pytest
 
 from reachy_subconscious_expression_app.core.expression_decider import (

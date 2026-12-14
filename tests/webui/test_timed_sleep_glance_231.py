@@ -5,7 +5,7 @@ import pytest
 
 from reachy_subconscious_expression_app.behaviours import timed_sleep
 from tests.webui.test_workspace_ui_68 import (
-    SHOTS, VIEWPORTS, _inside, _no_overflow, base_url, browser, mk,
+    SHOTS, VIEWPORTS, _inside, _no_overflow, base_url, browser, mk,  # noqa: F401
 )
 
 

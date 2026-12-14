@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from reachy_subconscious_expression_app.notifications import (
-    NotificationClassification,
     NotificationQueue,
     NotificationRequest,
     fallback_classification,
@@ -202,7 +201,6 @@ def test_peek_due_deduplicates_when_delivered_between_reads(q, monkeypatch):
     """peek_due_for_announce() does two locked reads; a HIGH notification
     delivered between them could appear as both pending (first read) and
     urgent_unacked (second read).  The result must contain it exactly once."""
-    import reachy_subconscious_expression_app.notifications.nqueue as _nq
 
     a = q.enqueue(NotificationRequest(message="fire alert", urgency="high"))
 
@@ -722,8 +720,8 @@ def _terminal_row(i: int, *, ack_at: float | None = None) -> dict:
 
 def _read_ids(q) -> list[str]:
     return [
-        json.loads(l)["id"]
-        for l in q.path.read_text().splitlines() if l.strip()
+        json.loads(line)["id"]
+        for line in q.path.read_text().splitlines() if line.strip()
     ]
 
 
@@ -956,7 +954,7 @@ def test_rewrite_is_atomic_no_tmp_leftover(tmp_path):
     item = q.enqueue(NotificationRequest(message="x", urgency="low", source="t"))
     assert q.mark_delivered(item.id) is True
     assert not (tmp_path / "n.jsonl.tmp").exists()
-    rows = [json.loads(l) for l in q.path.read_text().splitlines() if l.strip()]
+    rows = [json.loads(line) for line in q.path.read_text().splitlines() if line.strip()]
     assert rows and rows[0]["delivered"] is True
 
 
@@ -990,8 +988,8 @@ def test_concurrent_append_during_rewrite_not_lost(tmp_path):
     stop.set()
     t.join(timeout=10)
 
-    ids_on_disk = {json.loads(l)["id"]
-                   for l in q1.path.read_text().splitlines() if l.strip()}
+    ids_on_disk = {json.loads(line)["id"]
+                   for line in q1.path.read_text().splitlines() if line.strip()}
     missing = [i for i in appended if i not in ids_on_disk]
     assert not missing, f"lost {len(missing)}/{len(appended)} concurrent appends"
 
@@ -1060,7 +1058,6 @@ def test_set_quiet_window_atomic_no_tmp_leftover(tmp_path, monkeypatch):
 
 def test_critical_keeps_nagging_within_budget(q):
     """Within the generous critical budget, a critical still re-announces."""
-    import time
     a = q.enqueue(NotificationRequest(message="fire", urgency="critical"))
     q.mark_delivered(a.id)
     q.mark_delivered(a.id)  # a re-fire

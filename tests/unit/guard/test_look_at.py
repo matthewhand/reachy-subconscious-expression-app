@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import numpy as np
 
-from reachy_subconscious_expression_app.core import feature_budget
-from reachy_subconscious_expression_app.guard import look_at as look_mod
 from reachy_subconscious_expression_app.guard.look_at import (
     LocateHit,
     SEEK_DOWN_DEG,
@@ -17,9 +15,7 @@ from reachy_subconscious_expression_app.guard.look_at import (
     normalize_query,
     seek_enabled,
     seek_plan,
-    unload_world_model,
     world_prompts,
-    world_ready,
 )
 from reachy_subconscious_expression_app.guard.vision import Detection
 

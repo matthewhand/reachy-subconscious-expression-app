@@ -26,7 +26,7 @@ from tests.webui.test_camera_dash_ui_107 import (  # noqa: E402
     _stub_16x9,
 )
 from tests.webui.test_workspace_ui_68 import (  # noqa: E402
-    _inside, _no_overflow, base_url, browser, mk,
+    _inside, _no_overflow, base_url, browser, mk,  # noqa: F401
 )
 
 SHOTS = os.environ.get("REACHY_UI_SHOTS")

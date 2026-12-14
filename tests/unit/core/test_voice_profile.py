@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 
 import pytest
 
@@ -230,7 +229,7 @@ def test_egress_classification(monkeypatch):
     vp.clear_options_cache()
     monkeypatch.setenv("REACHY_PROCESSING_SCOPE", "device")
 
-    profile = vp.VoiceProfile(
+    _profile = vp.VoiceProfile(
         pipeline="local",
         stt="onboard_tiny",
         llm=ps.device_llm_model() or "test",

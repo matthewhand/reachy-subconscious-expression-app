@@ -3,7 +3,6 @@
 camera pipeline stalls into all-black frames — vacation robustness so an
 unattended guard recovers a dead camera on its own. Pure function, no I/O.
 """
-import pytest
 
 from reachy_subconscious_expression_app.guardian.orchestrator import (
     GUARD_BLACK_MEAN,

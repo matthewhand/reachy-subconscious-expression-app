@@ -15,7 +15,6 @@ Covers the politeness-wait in ``subconscious/motion_executor.py``:
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -380,7 +379,9 @@ def _pipeline_stubs(monkeypatch, tmp_path):
     played: list[str] = []
 
     class _Sink:
-        def play_blocking(self, p): played.append(str(p)); return True
+        def play_blocking(self, p):
+            played.append(str(p))
+            return True
         def play_async(self, p):
             played.append(str(p))
             h = MagicMock()

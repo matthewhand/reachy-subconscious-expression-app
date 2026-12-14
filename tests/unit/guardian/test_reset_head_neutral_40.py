@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-from pathlib import Path
 
 from reachy_subconscious_expression_app.guardian import orchestrator
 

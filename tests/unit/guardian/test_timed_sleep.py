@@ -7,7 +7,7 @@ from reachy_subconscious_expression_app.audio import mic_inject, night_volume
 from reachy_subconscious_expression_app.behaviours import sleep_lock, timed_sleep
 from reachy_subconscious_expression_app.core import live_contracts
 from reachy_subconscious_expression_app.subconscious.state_machine import State
-from tests.unit.guardian.test_sleep_lock import _guardian, _join_fade, env
+from tests.unit.guardian.test_sleep_lock import _guardian, _join_fade, env  # noqa: F401
 
 
 @pytest.fixture

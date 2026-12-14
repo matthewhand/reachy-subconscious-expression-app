@@ -204,7 +204,7 @@ def test_chat_reassert_does_not_force_100_percent():
         Path(__file__).resolve().parents[3]
         / "reachy_subconscious_expression_app"
         / "guardian"
-        / "orchestrator.py"
+        / "subconscious_supervisor.py"
     ).read_text(encoding="utf-8")
     chunk = src.split("def _chat_volume_reassert")[1].split(
         "def _chat_volume_restore")[0]

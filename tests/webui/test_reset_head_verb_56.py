@@ -4,7 +4,6 @@ pose, and the guardian verb + neutral desire were never queued."""
 
 from __future__ import annotations
 
-import pytest
 from fastapi.testclient import TestClient
 
 import reachy_subconscious_expression_app.webui.server as server

@@ -12,7 +12,6 @@ Persistence: a single JSON state file. Defaults: all preloaded → disabled.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -150,7 +149,7 @@ def test_set_prompt_fragment_persists(registry, state_path):
 
 def test_default_prompt_fragment_used_when_unset(registry):
     """Preloaded server has a sensible default fragment; if user hasn't customized, use the default."""
-    s = registry.get("notion")
+    _s = registry.get("notion")
     # The effective fragment = user override or default
     eff = registry.effective_prompt_fragment("notion")
     assert eff  # either user text or the seed default — never empty for known servers

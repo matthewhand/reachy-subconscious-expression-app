@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-import time
 
 logging.basicConfig(
     level=logging.INFO,
@@ -85,7 +84,6 @@ def phase_c(reachy) -> None:
     phase_a_partial_up(reachy)
 
     log.info("phase c -- play dance %r", DANCE)
-    from reachy_mini_dances_library.collection.dance import AVAILABLE_MOVES
     from reachy_mini_conversation_app.dance_emotion_moves import DanceQueueMove
 
     reachy.play_move(DanceQueueMove(DANCE))

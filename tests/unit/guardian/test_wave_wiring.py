@@ -104,8 +104,15 @@ def test_chat_entry_forces_volume_100_and_restores_after(make):
     class _Vol:
         def __init__(self): self.pct, self.sets = 30, []
         def current_percent(self): return self.pct
-        def restore_full(self): self.pct = 100; self.sets.append(100); return True
-        def set_percent(self, p): self.pct = p; self.sets.append(p); return True
+        def restore_full(self):
+            self.pct = 100
+            self.sets.append(100)
+            return True
+
+        def set_percent(self, p):
+            self.pct = p
+            self.sets.append(p)
+            return True
 
     g._volume = _Vol()
     g._start_conversation(reason="wakeword")

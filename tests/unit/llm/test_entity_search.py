@@ -8,7 +8,6 @@ pytest.importorskip("haystack")
 
 from reachy_subconscious_expression_app.llm.entity_search import (
     EntityIndex,
-    search_entities,
 )
 
 

@@ -73,7 +73,7 @@ def test_drain_respects_cap_per_wake():
     async def go():
         loop, tr, pr = await _endpoint()
         udp_tuning.enable_drain(tr, max_per_wake=10)
-        sock = tr.get_extra_info("socket")
+        _sock = tr.get_extra_info("socket")
         # bypass the loop: queue 30 then run exactly one read callback
         _blast(tr.get_extra_info("sockname")[1], 30)
         time.sleep(0.02)

@@ -352,8 +352,10 @@ def test_concurrent_append_no_event_lost(tmp_path, monkeypatch):
 
     t1 = threading.Thread(target=writer, args=("A",))
     t2 = threading.Thread(target=writer, args=("B",))
-    t1.start(); t2.start()
-    t1.join(); t2.join()
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
 
     assert not errors, errors
     events = lc.read_transcript_events(path=p)
