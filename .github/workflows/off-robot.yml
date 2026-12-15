@@ -4,11 +4,13 @@ on:
   push:
     branches: [master, feat/wave-to-chat]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
     name: off-robot suite
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
