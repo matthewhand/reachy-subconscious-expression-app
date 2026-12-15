@@ -2,9 +2,11 @@
 
 All notable changes to `reachy-subconscious-expression-app` are recorded here.
 
-## Unreleased
+## v0.0.3 — 2026-12-15
 
-- **Macro Architecture & Publication Hygiene (#486):**
+- **Release & CI Publication Readiness (#488 / #489):**
+  - Restored canonical SPDX Apache-2.0 text in `LICENSE`, set `asyncio_default_fixture_loop_scope = "function"` in `pyproject.toml`, aligned router counts (`31` modules) across architecture docs/WebUI map, and enabled hosted `off-robot` CI (`workflow_dispatch` + `timeout-minutes: 45`).
+- **Macro Architecture & Publication Hygiene (#486 / #487):**
   - Decomposed `guardian/orchestrator.py` into focused mixins (`guard_patrol.py`, `wave_tracking.py`, `verb_look_at.py`, `sleep_noise.py`, `subconscious_supervisor.py`), extracted `llm_helpers.py`, `stt_client.py`, `llm_streaming.py`, `tts_streaming.py`, `turn_latency.py`, and `local_connection.py` from `conversation/local_pipeline.py`, and extracted `webui/schemas.py` and `webui/middleware.py` from `server.py` (with FastAPI `lifespan` startup handling).
   - Eliminated all module-level subpackage import N-cycles (`core/sdk_limits.py`, `core/conscious_hook.py`, `rover/charge_session.py`) enforced by `tests/unit/core/test_architecture_dag.py`.
   - Added root `LICENSE` (Apache-2.0), `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `.github/` issue/PR templates, and `docs/ARCHITECTURE.md`.
